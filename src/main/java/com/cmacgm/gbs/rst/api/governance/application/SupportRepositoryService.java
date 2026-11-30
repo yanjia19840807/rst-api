@@ -80,7 +80,8 @@ public class SupportRepositoryService {
      * @return one page of filtered rows, summaries from all matches, and unfiltered dropdown options
      */
     @Transactional(readOnly = true)
-    public SupportRepositoryView listApproved(SupportRepositoryQuery query, int page, int pageSize) {
+    public SupportRepositoryView listApproved(
+            SupportRepositoryQuery query, int page, int pageSize, String sort, String direction) {
         FilteredSupport rows = filteredRows(query);
         if (rows.source().isEmpty()) {
             return emptyView(page, pageSize);
@@ -88,7 +89,8 @@ public class SupportRepositoryService {
         List<SupportRepositoryRow> source = rows.source();
         List<SupportRepositoryRow> items = rows.items();
         SupportRepositoryMath.Summary summary = SupportRepositoryMath.summarize(items);
-        PageResponse<SupportRepositoryRow> paged = PageResponse.ofList(items, page, pageSize);
+        PageResponse<SupportRepositoryRow> paged = PageResponse.ofList(
+                GovernanceListSort.support(items, sort, direction), page, pageSize);
         List<SupportCategoryOption> categoryOptions = supportCategories.listActive();
         return new SupportRepositoryView(
                 summary.totalSupportFte(),
@@ -117,8 +119,9 @@ public class SupportRepositoryService {
      * @return filtered rows
      */
     @Transactional(readOnly = true)
-    public List<SupportRepositoryRow> listApprovedAll(SupportRepositoryQuery query) {
-        return filteredRows(query).items();
+    public List<SupportRepositoryRow> listApprovedAll(
+            SupportRepositoryQuery query, String sort, String direction) {
+        return GovernanceListSort.support(filteredRows(query).items(), sort, direction);
     }
 
     private FilteredSupport filteredRows(SupportRepositoryQuery query) {

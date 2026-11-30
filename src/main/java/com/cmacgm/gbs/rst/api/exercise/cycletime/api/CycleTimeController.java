@@ -131,8 +131,10 @@ public class CycleTimeController {
             @AuthenticationPrincipal RstPrincipal principal,
             @PathVariable UUID exerciseId,
             @RequestParam(defaultValue = "1") int page,
-            @RequestParam(defaultValue = "10") int pageSize) {
-        return service.listTmsSessions(supervisor(principal), exerciseId, page, pageSize);
+            @RequestParam(defaultValue = "10") int pageSize,
+            @RequestParam(required = false) String sort,
+            @RequestParam(required = false) String direction) {
+        return service.listTmsSessions(supervisor(principal), exerciseId, page, pageSize, sort, direction);
     }
 
     /**

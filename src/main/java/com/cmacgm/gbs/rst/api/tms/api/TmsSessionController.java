@@ -94,7 +94,9 @@ public class TmsSessionController {
             @RequestParam(required = false) String pl3Code,
             @RequestParam(required = false) String carrier,
             @RequestParam(required = false) String site,
-            @RequestParam(required = false) String customerCountry) {
+            @RequestParam(required = false) String customerCountry,
+            @RequestParam(required = false) String sort,
+            @RequestParam(required = false) String direction) {
         return excelResponse(
                 queryService.exportSessions(
                         agentCcgid(principal),
@@ -112,7 +114,9 @@ public class TmsSessionController {
                         carrier,
                         site,
                         customerCountry,
-                        principal.center()),
+                        principal.center(),
+                        sort,
+                        direction),
                 "tms-sessions.xlsx");
     }
 
@@ -144,7 +148,9 @@ public class TmsSessionController {
             @RequestParam(required = false) String site,
             @RequestParam(required = false) String customerCountry,
             @RequestParam(defaultValue = "1") int page,
-            @RequestParam(defaultValue = "10") int pageSize) {
+            @RequestParam(defaultValue = "10") int pageSize,
+            @RequestParam(required = false) String sort,
+            @RequestParam(required = false) String direction) {
         return queryService.sessions(
                 agentCcgid(principal),
                 status,
@@ -163,7 +169,9 @@ public class TmsSessionController {
                 customerCountry,
                 page,
                 pageSize,
-                principal.center());
+                principal.center(),
+                sort,
+                direction);
     }
 
     @PostMapping("/sessions")

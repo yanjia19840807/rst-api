@@ -158,7 +158,8 @@ public class ApprovalService {
      * @return one page of filtered rows, filter options, and awaiting-me metrics
      */
     @Transactional(readOnly = true)
-    public ApprovalQueueView queue(RstPrincipal principal, QueueQuery query, int page, int pageSize) {
+    public ApprovalQueueView queue(
+            RstPrincipal principal, QueueQuery query, int page, int pageSize, String sort, String direction) {
         if (principal == null) {
             throw new ApiException(
                     HttpStatus.UNAUTHORIZED, "unauthenticated", "Authentication is required.");
@@ -179,7 +180,8 @@ public class ApprovalService {
         List<ApprovalQueueItem> items = source.stream()
                 .filter(item -> matches(item, query))
                 .toList();
-        PageResponse<ApprovalQueueItem> paged = PageResponse.ofList(items, page, pageSize);
+        PageResponse<ApprovalQueueItem> paged = PageResponse.ofList(
+                ApprovalQueueSort.order(items, sort, direction), page, pageSize);
         return new ApprovalQueueView(
                 paged.items(),
                 paged.page(),

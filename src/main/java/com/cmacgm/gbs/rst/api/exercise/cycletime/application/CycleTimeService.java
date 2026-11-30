@@ -28,8 +28,6 @@ import com.cmacgm.gbs.rst.api.exercise.cycletime.persistence.ExerciseTmsSessionR
 import com.cmacgm.gbs.rst.api.exercise.application.ExerciseAccess;
 import com.cmacgm.gbs.rst.api.exercise.domain.RstExercise;
 import com.cmacgm.gbs.rst.api.workforce.WorkforceRead;
-import org.springframework.data.domain.Page;
-import org.springframework.data.domain.PageRequest;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -236,19 +234,20 @@ public class CycleTimeService {
      */
     @Transactional(readOnly = true)
     public PageResponse<ExerciseTmsSessionResponse> listTmsSessions(
-            String ownerCcgid, UUID exerciseId, int page, int pageSize) {
+            String ownerCcgid, UUID exerciseId, int page, int pageSize, String sort, String direction) {
         exercises.requireReadable(ownerCcgid, exerciseId);
-        int safePage = Math.max(1, page);
-        int safePageSize = Math.min(100, Math.max(1, pageSize));
-        var pageable = PageRequest.of(safePage - 1, safePageSize);
 
         List<ExerciseTmsSessionRow> allRows = exerciseTmsSessions.findAllSessionRowsByExerciseId(exerciseId);
         ZScoreStats stats = computeZScoreStats(allRows);
-
-        Page<ExerciseTmsSessionRow> pageRows =
-                exerciseTmsSessions.findSessionRowsByExerciseId(exerciseId, pageable);
+        PageResponse<ExerciseTmsSessionRow> paged = PageResponse.ofList(
+                ExerciseTmsListSort.order(allRows, sort, direction), page, pageSize);
         Map<String, String> names = new HashMap<>();
-        return PageResponse.from(pageRows, row -> toSessionResponse(row, stats, names));
+        return new PageResponse<>(
+                paged.items().stream().map(row -> toSessionResponse(row, stats, names)).toList(),
+                paged.page(),
+                paged.pageSize(),
+                paged.total(),
+                paged.totalPages());
     }
 
     /**

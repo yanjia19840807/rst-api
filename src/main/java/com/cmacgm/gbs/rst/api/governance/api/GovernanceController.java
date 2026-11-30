@@ -132,7 +132,9 @@ public class GovernanceController {
                     @DateTimeFormat(iso = DateTimeFormat.ISO.DATE)
                     LocalDate validatedTo,
             @RequestParam(defaultValue = "1") int page,
-            @RequestParam(defaultValue = "10") int pageSize) {
+            @RequestParam(defaultValue = "10") int pageSize,
+            @RequestParam(required = false) String sort,
+            @RequestParam(required = false) String direction) {
         return rstRepository.listApproved(
                 principal.realCcgid(),
                 new RepositoryListQuery(
@@ -150,7 +152,9 @@ public class GovernanceController {
                         validatedFrom,
                         validatedTo),
                 page,
-                pageSize);
+                pageSize,
+                sort,
+                direction);
     }
 
     /**
@@ -176,7 +180,9 @@ public class GovernanceController {
                     LocalDate validatedFrom,
             @RequestParam(required = false)
                     @DateTimeFormat(iso = DateTimeFormat.ISO.DATE)
-                    LocalDate validatedTo) {
+                    LocalDate validatedTo,
+            @RequestParam(required = false) String sort,
+            @RequestParam(required = false) String direction) {
         return excelResponse(
                 excel.exportRepository(rstRepository.listApprovedAll(
                         principal.realCcgid(),
@@ -193,7 +199,9 @@ public class GovernanceController {
                                 cluster,
                                 sizingMonth,
                                 validatedFrom,
-                                validatedTo))),
+                                validatedTo),
+                        sort,
+                        direction)),
                 "rst-repository.xlsx");
     }
 
@@ -249,7 +257,9 @@ public class GovernanceController {
                     @DateTimeFormat(iso = DateTimeFormat.ISO.DATE)
                     LocalDate validatedTo,
             @RequestParam(defaultValue = "1") int page,
-            @RequestParam(defaultValue = "10") int pageSize) {
+            @RequestParam(defaultValue = "10") int pageSize,
+            @RequestParam(required = false) String sort,
+            @RequestParam(required = false) String direction) {
         return supportRepositoryService.listApproved(
                 new SupportRepositoryQuery(
                         exerciseCode,
@@ -265,7 +275,9 @@ public class GovernanceController {
                         validatedFrom,
                         validatedTo),
                 page,
-                pageSize);
+                pageSize,
+                sort,
+                direction);
     }
 
     /**
@@ -289,7 +301,9 @@ public class GovernanceController {
                     LocalDate validatedFrom,
             @RequestParam(required = false)
                     @DateTimeFormat(iso = DateTimeFormat.ISO.DATE)
-                    LocalDate validatedTo) {
+                    LocalDate validatedTo,
+            @RequestParam(required = false) String sort,
+            @RequestParam(required = false) String direction) {
         return excelResponse(
                 excel.exportSupportRepository(supportRepositoryService.listApprovedAll(
                         new SupportRepositoryQuery(
@@ -304,7 +318,9 @@ public class GovernanceController {
                                 customerCountry,
                                 sizingMonth,
                                 validatedFrom,
-                                validatedTo))),
+                                validatedTo),
+                        sort,
+                        direction)),
                 "support-repository.xlsx");
     }
 
@@ -348,7 +364,9 @@ public class GovernanceController {
                     @DateTimeFormat(iso = DateTimeFormat.ISO.DATE)
                     LocalDate validatedTo,
             @RequestParam(defaultValue = "1") int page,
-            @RequestParam(defaultValue = "10") int pageSize) {
+            @RequestParam(defaultValue = "10") int pageSize,
+            @RequestParam(required = false) String sort,
+            @RequestParam(required = false) String direction) {
         return benchmarkingService.listApproved(
                 new BenchmarkingQuery(
                         exerciseCode,
@@ -364,7 +382,9 @@ public class GovernanceController {
                         validatedFrom,
                         validatedTo),
                 page,
-                pageSize);
+                pageSize,
+                sort,
+                direction);
     }
 
     /**
@@ -388,7 +408,9 @@ public class GovernanceController {
                     LocalDate validatedFrom,
             @RequestParam(required = false)
                     @DateTimeFormat(iso = DateTimeFormat.ISO.DATE)
-                    LocalDate validatedTo) {
+                    LocalDate validatedTo,
+            @RequestParam(required = false) String sort,
+            @RequestParam(required = false) String direction) {
         return excelResponse(
                 excel.exportBenchmarking(benchmarkingService.listApprovedAll(
                         new BenchmarkingQuery(
@@ -403,7 +425,9 @@ public class GovernanceController {
                                 customerCountry,
                                 sizingMonth,
                                 validatedFrom,
-                                validatedTo))),
+                                validatedTo),
+                        sort,
+                        direction)),
                 "benchmarking.xlsx");
     }
 
@@ -451,7 +475,9 @@ public class GovernanceController {
                     @DateTimeFormat(iso = DateTimeFormat.ISO.DATE)
                     LocalDate submittedTo,
             @RequestParam(defaultValue = "1") int page,
-            @RequestParam(defaultValue = "10") int pageSize) {
+            @RequestParam(defaultValue = "10") int pageSize,
+            @RequestParam(required = false) String sort,
+            @RequestParam(required = false) String direction) {
         return validationWorkflowService.listUnderReview(
                 new ValidationWorkflowQuery(
                         exerciseCode,
@@ -469,7 +495,9 @@ public class GovernanceController {
                         submittedFrom,
                         submittedTo),
                 page,
-                pageSize);
+                pageSize,
+                sort,
+                direction);
     }
 
     /**

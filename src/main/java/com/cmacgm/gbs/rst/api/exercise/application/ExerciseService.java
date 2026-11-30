@@ -193,7 +193,8 @@ public class ExerciseService {
      * @return one page of filtered rows and filter options for the current tab
      */
     @Transactional(readOnly = true)
-    public ExerciseListView list(String ownerCcgid, ExerciseListQuery query, int page, int pageSize) {
+    public ExerciseListView list(
+            String ownerCcgid, ExerciseListQuery query, int page, int pageSize, String sort, String direction) {
         List<RstExercise> owned =
                 exercises.findByOwnerCcgidAndDeletedFalseOrderByCreatedAtDescIdAsc(ownerCcgid);
         Map<UUID, ProcessInstance> processes = processesOf(owned);
@@ -220,7 +221,8 @@ public class ExerciseService {
         List<ExerciseResponse> items = source.stream()
                 .filter(item -> matches(item, query))
                 .toList();
-        PageResponse<ExerciseResponse> paged = PageResponse.ofList(items, page, pageSize);
+        PageResponse<ExerciseResponse> paged = PageResponse.ofList(
+                ExerciseListSort.order(items, sort, direction), page, pageSize);
         return new ExerciseListView(
                 paged.items(),
                 paged.page(),

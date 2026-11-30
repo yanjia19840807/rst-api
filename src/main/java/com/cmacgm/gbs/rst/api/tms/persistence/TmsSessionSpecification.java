@@ -8,9 +8,11 @@ import java.util.UUID;
 
 import com.cmacgm.gbs.rst.api.common.time.CenterZones;
 
+import jakarta.persistence.criteria.CriteriaQuery;
 import jakarta.persistence.criteria.Join;
 import jakarta.persistence.criteria.JoinType;
 import jakarta.persistence.criteria.Predicate;
+import jakarta.persistence.criteria.Root;
 
 import com.cmacgm.gbs.rst.api.tms.domain.TmsSession;
 import com.cmacgm.gbs.rst.api.tms.domain.TmsSessionStatus;
@@ -119,6 +121,10 @@ public final class TmsSessionSpecification {
                         root.get("startedAt"),
                         filter.dateTo().plusDays(1).atStartOfDay(zone).toInstant()));
             }
+            if (query instanceof CriteriaQuery<?> criteria && !isCountQuery(criteria)) {
+                TmsSessionSort sort = filter.sort() == null ? TmsSessionSort.DEFAULT : filter.sort();
+                criteria.orderBy(sort.orders(criteria, root, builder));
+            }
             return builder.and(predicates.toArray(Predicate[]::new));
         };
     }
@@ -162,7 +168,8 @@ public final class TmsSessionSpecification {
             String carrier,
             String site,
             String customerCountry,
-            String positionId) {
+            String positionId,
+            TmsSessionSort sort) {
         public Filter(
                 String agentCcgid,
                 Collection<UUID> toolkitIds,
@@ -185,6 +192,7 @@ public final class TmsSessionSpecification {
                     queryText,
                     dateFrom,
                     dateTo,
+                    null,
                     null,
                     null,
                     null,
@@ -225,6 +233,7 @@ public final class TmsSessionSpecification {
                     null,
                     null,
                     null,
+                    null,
                     null);
         }
 
@@ -259,12 +268,41 @@ public final class TmsSessionSpecification {
                     null,
                     null,
                     null,
+                    null,
                     null);
+        }
+
+        public Filter withSort(TmsSessionSort sort) {
+            return new Filter(
+                    agentCcgid,
+                    toolkitIds,
+                    toolkitId,
+                    pl3Code,
+                    status,
+                    sessionNo,
+                    reference,
+                    queryText,
+                    dateFrom,
+                    dateTo,
+                    enabled,
+                    dateCenter,
+                    center,
+                    domain,
+                    carrier,
+                    site,
+                    customerCountry,
+                    positionId,
+                    sort);
         }
     }
 
+    private static boolean isCountQuery(CriteriaQuery<?> query) {
+        Class<?> type = query.getResultType();
+        return type == Long.class || type == long.class;
+    }
+
     private static Join<TmsSession, Toolkit> toolkitJoin(
-            jakarta.persistence.criteria.Root<TmsSession> root, Join<TmsSession, Toolkit> existing) {
+            Root<TmsSession> root, Join<TmsSession, Toolkit> existing) {
         return existing != null ? existing : root.join("toolkit", JoinType.INNER);
     }
 

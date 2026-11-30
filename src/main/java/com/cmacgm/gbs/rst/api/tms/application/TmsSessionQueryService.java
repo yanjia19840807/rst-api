@@ -35,7 +35,8 @@ import com.cmacgm.gbs.rst.api.tms.persistence.TmsSessionSpecification.Filter;
 import com.cmacgm.gbs.rst.api.toolkit.api.dto.ToolkitResponse;
 import com.cmacgm.gbs.rst.api.toolkit.application.ToolkitService;
 import org.springframework.data.domain.PageRequest;
-import org.springframework.data.domain.Sort;
+
+import com.cmacgm.gbs.rst.api.tms.persistence.TmsSessionSort;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -169,7 +170,9 @@ public class TmsSessionQueryService {
             String customerCountry,
             int page,
             int pageSize,
-            String dateCenter) {
+            String dateCenter,
+            String sort,
+            String direction) {
         return pageSessions(
                 agentFilter(
                         agentCcgid,
@@ -187,7 +190,7 @@ public class TmsSessionQueryService {
                         carrier,
                         site,
                         customerCountry,
-                        dateCenter),
+                        dateCenter).withSort(TmsSessionSort.parse(sort, direction)),
                 page,
                 pageSize);
     }
@@ -215,7 +218,9 @@ public class TmsSessionQueryService {
             String customerCountry,
             int page,
             int pageSize,
-            String dateCenter) {
+            String dateCenter,
+            String sort,
+            String direction) {
         return pageSessions(teamFilter(
                 ccgid,
                 agentCcgid,
@@ -233,7 +238,7 @@ public class TmsSessionQueryService {
                 carrier,
                 site,
                 customerCountry,
-                dateCenter), page, pageSize);
+                dateCenter).withSort(TmsSessionSort.parse(sort, direction)), page, pageSize);
     }
 
     /**
@@ -256,7 +261,9 @@ public class TmsSessionQueryService {
             String carrier,
             String site,
             String customerCountry,
-            String dateCenter) {
+            String dateCenter,
+            String sort,
+            String direction) {
         return excel.export(listSessions(agentFilter(
                 agentCcgid,
                 status,
@@ -273,7 +280,7 @@ public class TmsSessionQueryService {
                 carrier,
                 site,
                 customerCountry,
-                dateCenter)));
+                dateCenter).withSort(TmsSessionSort.parse(sort, direction))));
     }
 
     /**
@@ -297,7 +304,9 @@ public class TmsSessionQueryService {
             String carrier,
             String site,
             String customerCountry,
-            String dateCenter) {
+            String dateCenter,
+            String sort,
+            String direction) {
         return excel.export(listSessions(teamFilter(
                 ccgid,
                 agentCcgid,
@@ -315,7 +324,7 @@ public class TmsSessionQueryService {
                 carrier,
                 site,
                 customerCountry,
-                dateCenter)));
+                dateCenter).withSort(TmsSessionSort.parse(sort, direction))));
     }
 
     /**
@@ -404,7 +413,8 @@ public class TmsSessionQueryService {
                 carrier,
                 site,
                 customerCountry,
-                vacantPositionId());
+                vacantPositionId(),
+                null);
     }
 
     private Filter teamFilter(
@@ -483,6 +493,7 @@ public class TmsSessionQueryService {
                 carrier,
                 site,
                 customerCountry,
+                null,
                 null);
     }
 
@@ -503,10 +514,7 @@ public class TmsSessionQueryService {
         validateDateRange(filter);
         int safePage = Math.max(1, page);
         int safePageSize = Math.min(100, Math.max(1, pageSize));
-        var pageable = PageRequest.of(
-                safePage - 1,
-                safePageSize,
-                Sort.by(Sort.Direction.DESC, "startedAt"));
+        var pageable = PageRequest.of(safePage - 1, safePageSize);
         var result = sessionRepository.findAll(TmsSessionSpecification.filtered(filter), pageable);
         var now = clock.instant();
         Map<String, String> names = new HashMap<>();
@@ -522,8 +530,7 @@ public class TmsSessionQueryService {
         validateDateRange(filter);
         var now = clock.instant();
         Map<String, String> names = new HashMap<>();
-        List<TmsSession> sessions = sessionRepository
-                .findAll(TmsSessionSpecification.filtered(filter), Sort.by(Sort.Direction.DESC, "startedAt"));
+        List<TmsSession> sessions = sessionRepository.findAll(TmsSessionSpecification.filtered(filter));
         Map<UUID, AuditActorView> created = audits.createdBy(
                 AuditEntityType.TMS_SESSION,
                 sessions.stream().map(TmsSession::getId).toList());

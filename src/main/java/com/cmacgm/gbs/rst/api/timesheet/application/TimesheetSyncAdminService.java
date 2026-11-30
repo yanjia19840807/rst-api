@@ -18,7 +18,6 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
-import org.springframework.data.domain.Sort;
 import org.springframework.data.jpa.domain.Specification;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.core.Authentication;
@@ -120,6 +119,8 @@ public class TimesheetSyncAdminService {
             LocalDate dateTo,
             int page,
             int pageSize,
+            String sort,
+            String direction,
             RstPrincipal principal) {
         int safePageSize = Math.min(100, Math.max(1, pageSize));
         int safePage = Math.max(1, page);
@@ -146,7 +147,7 @@ public class TimesheetSyncAdminService {
             }
         }
         Page<SourceSnapshot> runs = syncRuns.findAll(
-                spec, PageRequest.of(safePage - 1, safePageSize, Sort.by(Sort.Direction.DESC, "startedAt")));
+                spec, PageRequest.of(safePage - 1, safePageSize, SourceSnapshotListSort.toSort(sort, direction)));
         return new Overview(snapshots("DAILY", onlyCenter), snapshots("MONTHLY", onlyCenter), headers(runs));
     }
 

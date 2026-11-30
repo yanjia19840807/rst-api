@@ -69,8 +69,11 @@ public class TimesheetSyncController {
             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate dateFrom,
             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate dateTo,
             @RequestParam(defaultValue = "1") int page,
-            @RequestParam(defaultValue = "10") int pageSize) {
-        return admin.overview(kind, status, center, sourceType, dateFrom, dateTo, page, pageSize, principal);
+            @RequestParam(defaultValue = "10") int pageSize,
+            @RequestParam(required = false) String sort,
+            @RequestParam(required = false) String direction) {
+        return admin.overview(
+                kind, status, center, sourceType, dateFrom, dateTo, page, pageSize, sort, direction, principal);
     }
 
     @GetMapping("/tables/filters")

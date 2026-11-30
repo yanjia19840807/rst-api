@@ -85,7 +85,8 @@ public class BenchmarkingService {
      * @return one page of rows, cards from all matches, and unfiltered cascade paths
      */
     @Transactional(readOnly = true)
-    public BenchmarkingView listApproved(BenchmarkingQuery query, int page, int pageSize) {
+    public BenchmarkingView listApproved(
+            BenchmarkingQuery query, int page, int pageSize, String sort, String direction) {
         FilteredBenchmarking rows = filteredRows(query);
         if (rows.source().isEmpty()) {
             return emptyView(page, pageSize);
@@ -94,7 +95,8 @@ public class BenchmarkingService {
         String selectedPl3 = selectedPl3Name(query, processPaths);
         List<BenchmarkRow> statsRows = BenchmarkingMath.collapseShares(rows.allocatedItems());
         BenchmarkingMath.Summary summary = BenchmarkingMath.summarize(selectedPl3, statsRows);
-        PageResponse<BenchmarkRow> paged = PageResponse.ofList(rows.allocatedItems(), page, pageSize);
+        PageResponse<BenchmarkRow> paged = PageResponse.ofList(
+                GovernanceListSort.benchmark(rows.allocatedItems(), sort, direction), page, pageSize);
         List<BenchmarkRow> source = rows.source();
         return new BenchmarkingView(
                 summary.selectedPl3(),
@@ -121,8 +123,8 @@ public class BenchmarkingService {
      * @return filtered rows
      */
     @Transactional(readOnly = true)
-    public List<BenchmarkRow> listApprovedAll(BenchmarkingQuery query) {
-        return filteredRows(query).allocatedItems();
+    public List<BenchmarkRow> listApprovedAll(BenchmarkingQuery query, String sort, String direction) {
+        return GovernanceListSort.benchmark(filteredRows(query).allocatedItems(), sort, direction);
     }
 
     private FilteredBenchmarking filteredRows(BenchmarkingQuery query) {

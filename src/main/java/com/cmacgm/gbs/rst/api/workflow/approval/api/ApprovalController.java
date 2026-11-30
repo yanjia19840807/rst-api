@@ -97,6 +97,8 @@ public class ApprovalController {
             @RequestParam(required = false) String decision,
             @RequestParam(defaultValue = "1") int page,
             @RequestParam(defaultValue = "10") int pageSize,
+            @RequestParam(required = false) String sort,
+            @RequestParam(required = false) String direction,
             @AuthenticationPrincipal RstPrincipal principal) {
         return approvals.queue(principal, new QueueQuery(
                 status,
@@ -114,7 +116,7 @@ public class ApprovalController {
                 submittedTo,
                 completedFrom,
                 completedTo,
-                decision), page, pageSize);
+                decision), page, pageSize, sort, direction);
     }
 
     /**

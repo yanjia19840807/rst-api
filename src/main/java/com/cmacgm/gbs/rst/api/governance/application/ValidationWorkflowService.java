@@ -110,7 +110,8 @@ public class ValidationWorkflowService {
      * @return one page of filtered rows and unfiltered dropdown options
      */
     @Transactional(readOnly = true)
-    public ValidationWorkflowView listUnderReview(ValidationWorkflowQuery query, int page, int pageSize) {
+    public ValidationWorkflowView listUnderReview(
+            ValidationWorkflowQuery query, int page, int pageSize, String sort, String direction) {
         List<RstExercise> underReview = exercises.findUnderReviewValidationExercises();
         if (underReview.isEmpty()) {
             return emptyView(page, pageSize);
@@ -136,7 +137,7 @@ public class ValidationWorkflowService {
                 .filter(row -> ValidationWorkflowFilters.matches(row, query))
                 .toList();
         return pagedView(
-                items,
+                GovernanceListSort.validation(items, sort, direction),
                 page,
                 pageSize,
                 ValidationWorkflowFilters.distinct(source, ValidationWorkflowRow::gbs),

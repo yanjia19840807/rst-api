@@ -85,7 +85,9 @@ public class ToolkitController {
             @RequestParam(required = false) String customerCountry,
             @RequestParam(required = false) Boolean enabled,
             @RequestParam(defaultValue = "1") int page,
-            @RequestParam(defaultValue = "10") int pageSize) {
+            @RequestParam(defaultValue = "10") int pageSize,
+            @RequestParam(required = false) String sort,
+            @RequestParam(required = false) String direction) {
         return toolkits.listManaged(
                 supervisor(principal),
                 name,
@@ -98,7 +100,9 @@ public class ToolkitController {
                 customerCountry,
                 enabled,
                 page,
-                pageSize);
+                pageSize,
+                sort,
+                direction);
     }
 
     @GetMapping("/{id}/export")

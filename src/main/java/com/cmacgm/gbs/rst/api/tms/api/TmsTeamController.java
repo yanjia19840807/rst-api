@@ -107,7 +107,9 @@ public class TmsTeamController {
             @RequestParam(required = false) String site,
             @RequestParam(required = false) String customerCountry,
             @RequestParam(defaultValue = "1") int page,
-            @RequestParam(defaultValue = "10") int pageSize) {
+            @RequestParam(defaultValue = "10") int pageSize,
+            @RequestParam(required = false) String sort,
+            @RequestParam(required = false) String direction) {
         return queryService.sessionsForTeam(
                 supervisor(principal),
                 agentCcgid,
@@ -127,7 +129,9 @@ public class TmsTeamController {
                 customerCountry,
                 page,
                 pageSize,
-                principal.center());
+                principal.center(),
+                sort,
+                direction);
     }
 
     /**
@@ -154,7 +158,9 @@ public class TmsTeamController {
             @RequestParam(required = false) String domain,
             @RequestParam(required = false) String carrier,
             @RequestParam(required = false) String site,
-            @RequestParam(required = false) String customerCountry) {
+            @RequestParam(required = false) String customerCountry,
+            @RequestParam(required = false) String sort,
+            @RequestParam(required = false) String direction) {
         return ResponseEntity.ok()
                 .header(HttpHeaders.CONTENT_DISPOSITION, "attachment; filename=\"tms-team-sessions.xlsx\"")
                 .contentType(MediaType.parseMediaType(
@@ -176,7 +182,9 @@ public class TmsTeamController {
                         carrier,
                         site,
                         customerCountry,
-                        principal.center()));
+                        principal.center(),
+                        sort,
+                        direction));
     }
 
     /**

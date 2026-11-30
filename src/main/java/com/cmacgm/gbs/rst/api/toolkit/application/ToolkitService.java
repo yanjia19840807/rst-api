@@ -107,7 +107,7 @@ public class ToolkitService {
     public ToolkitListView listManaged(
             String ccgid, String name, String pl3Name, Boolean enabled, int page, int pageSize) {
         return listManaged(
-                ccgid, name, pl3Name, null, null, null, null, null, null, enabled, page, pageSize);
+                ccgid, name, pl3Name, null, null, null, null, null, null, enabled, page, pageSize, null, null);
     }
 
     /**
@@ -126,7 +126,9 @@ public class ToolkitService {
             String customerCountry,
             Boolean enabled,
             int page,
-            int pageSize) {
+            int pageSize,
+            String sort,
+            String direction) {
         List<Toolkit> scoped = scopedManagedToolkits(ccgid);
         String nameQuery = name == null ? "" : name.trim().toLowerCase(Locale.ROOT);
         String pl3NameQuery = pl3Name == null ? "" : pl3Name.trim();
@@ -145,7 +147,8 @@ public class ToolkitService {
                 .filter(toolkit -> matchesKpi(toolkit, carrier, site, customerCountry))
                 .map(toolkit -> toAlignedResponse(toolkit, 0, true))
                 .toList();
-        PageResponse<ToolkitResponse> paged = PageResponse.ofList(items, page, pageSize);
+        PageResponse<ToolkitResponse> paged = PageResponse.ofList(
+                ToolkitListSort.order(items, sort, direction), page, pageSize);
         return new ToolkitListView(
                 paged.items(),
                 paged.page(),

@@ -93,7 +93,7 @@ public class RstRepositoryService {
      */
     @Transactional(readOnly = true)
     public RepositoryListView listApproved(
-            String ownerCcgid, RepositoryListQuery query, int page, int pageSize) {
+            String ownerCcgid, RepositoryListQuery query, int page, int pageSize, String sort, String direction) {
         FilteredRepository rows = filteredRows(ownerCcgid, query);
         if (rows.source().isEmpty()) {
             return pagedView(
@@ -109,7 +109,7 @@ public class RstRepositoryService {
                     List.of());
         }
         return pagedView(
-                rows.items(),
+                GovernanceListSort.repository(rows.items(), sort, direction),
                 page,
                 pageSize,
                 RepositoryRowFilters.distinct(rows.source(), RepositoryRow::country),
@@ -129,8 +129,9 @@ public class RstRepositoryService {
      * @return filtered rows
      */
     @Transactional(readOnly = true)
-    public List<RepositoryRow> listApprovedAll(String ownerCcgid, RepositoryListQuery query) {
-        return filteredRows(ownerCcgid, query).items();
+    public List<RepositoryRow> listApprovedAll(
+            String ownerCcgid, RepositoryListQuery query, String sort, String direction) {
+        return GovernanceListSort.repository(filteredRows(ownerCcgid, query).items(), sort, direction);
     }
 
     /**

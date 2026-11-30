@@ -145,6 +145,8 @@ public class ExerciseController {
                     LocalDate archivedTo,
             @RequestParam(defaultValue = "1") int page,
             @RequestParam(defaultValue = "10") int pageSize,
+            @RequestParam(required = false) String sort,
+            @RequestParam(required = false) String direction,
             @AuthenticationPrincipal RstPrincipal principal) {
         return service.list(supervisor(principal), new ExerciseListQuery(
                 tab,
@@ -166,7 +168,7 @@ public class ExerciseController {
                 submittedFrom,
                 submittedTo,
                 archivedFrom,
-                archivedTo), page, pageSize);
+                archivedTo), page, pageSize, sort, direction);
     }
 
     /**
