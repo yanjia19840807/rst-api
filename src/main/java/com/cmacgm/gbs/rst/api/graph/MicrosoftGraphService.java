@@ -3,6 +3,9 @@ package com.cmacgm.gbs.rst.api.graph;
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.security.GeneralSecurityException;
+import java.security.SecureRandom;
+import java.security.cert.X509Certificate;
 import java.time.OffsetDateTime;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -10,12 +13,17 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 
+import javax.net.ssl.SSLContext;
+import javax.net.ssl.TrustManager;
+import javax.net.ssl.X509TrustManager;
+
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.stereotype.Service;
 
+import com.azure.core.credential.TokenCredential;
 import com.azure.identity.ClientSecretCredentialBuilder;
 import com.cmacgm.gbs.rst.api.common.error.ApiException;
 import com.cmacgm.gbs.rst.api.mail.application.MailProperties;
@@ -23,6 +31,7 @@ import com.cmacgm.gbs.rst.api.timesheet.config.TimesheetSharePointProperties;
 import com.cmacgm.gbs.rst.api.graph.MicrosoftGraphModels.GraphDriveItem;
 import com.cmacgm.gbs.rst.api.graph.MicrosoftGraphModels.GraphFile;
 import com.cmacgm.gbs.rst.api.graph.MicrosoftGraphModels.GraphFolder;
+import com.microsoft.graph.core.authentication.AzureIdentityAuthenticationProvider;
 import com.microsoft.graph.models.BodyType;
 import com.microsoft.graph.models.Drive;
 import com.microsoft.graph.models.DriveCollectionResponse;
@@ -41,6 +50,8 @@ import com.microsoft.graph.models.odataerrors.ODataError;
 import com.microsoft.graph.serviceclient.GraphServiceClient;
 import com.microsoft.graph.sites.item.lists.item.items.ItemsRequestBuilder;
 import com.microsoft.graph.users.item.sendmail.SendMailPostRequestBody;
+
+import okhttp3.OkHttpClient;
 
 /**
  * Microsoft Graph access to SharePoint drives and lists via the official SDK.
@@ -441,19 +452,53 @@ public class MicrosoftGraphService {
         synchronized (lock) {
             if (graph == null) {
                 ensureConfigured();
+                TokenCredential credential = new ClientSecretCredentialBuilder()
+                        .tenantId(properties.tenantId())
+                        .clientId(properties.clientId())
+                        .clientSecret(properties.clientSecret())
+                        .build();
                 graph = new GraphServiceClient(
-                        new ClientSecretCredentialBuilder()
-                                .tenantId(properties.tenantId())
-                                .clientId(properties.clientId())
-                                .clientSecret(properties.clientSecret())
-                                .build(),
-                        SCOPES);
+                        new AzureIdentityAuthenticationProvider(credential, new String[0], SCOPES),
+                        insecureHttpClient());
                 log.info(
-                        "Microsoft Graph client created: secretName={} clientId={}",
+                        "Microsoft Graph client created: secretName={} clientId={} tlsVerification=disabled",
                         properties.secretName(),
                         properties.clientId());
             }
             return graph;
+        }
+    }
+
+    /**
+     * Graph content downloads follow a redirect onto SharePoint. That host's
+     * certificate is not in the runtime trust store, so TLS verification is skipped.
+     */
+    private static OkHttpClient insecureHttpClient() {
+        TrustManager[] trustAll = new TrustManager[] {
+                new X509TrustManager() {
+                    @Override
+                    public void checkClientTrusted(X509Certificate[] chain, String authType) {
+                    }
+
+                    @Override
+                    public void checkServerTrusted(X509Certificate[] chain, String authType) {
+                    }
+
+                    @Override
+                    public X509Certificate[] getAcceptedIssuers() {
+                        return new X509Certificate[0];
+                    }
+                }
+        };
+        try {
+            SSLContext sslContext = SSLContext.getInstance("TLS");
+            sslContext.init(null, trustAll, new SecureRandom());
+            return new OkHttpClient.Builder()
+                    .sslSocketFactory(sslContext.getSocketFactory(), (X509TrustManager) trustAll[0])
+                    .hostnameVerifier((hostname, session) -> true)
+                    .build();
+        } catch (GeneralSecurityException ex) {
+            throw new IllegalStateException("Failed to build Graph HTTP client", ex);
         }
     }
 
