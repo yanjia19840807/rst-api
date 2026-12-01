@@ -19,12 +19,13 @@ import com.cmacgm.gbs.rst.api.timesheet.domain.TimesheetSyncErrorCode;
 import com.cmacgm.gbs.rst.api.timesheet.domain.SourceIssue;
 
 /**
- * Daily people come from every complete identity on the file, including
- * Domain Head. Positions, parent edges and occupancies are built from
- * RST-applicable Production + Productive rows through Domain Head. A node
- * may have more than one parent; every distinct edge is kept. Date and
- * Center come from the file name. One person may hold more than one role
- * on the same position. {@code hc} is ignored.
+ * Daily people, positions, parent edges and occupancies come from every
+ * complete identity on the file, including Domain Head. PL3 applicability
+ * and Production / Productive do not limit the org tree. Monthly scope and
+ * Delivery HC still keep only RST-applicable Production + Productive rows.
+ * A node may have more than one parent; every distinct edge is kept. Date
+ * and Center come from the file name. One
+ * person may hold more than one role on the same position. {@code hc} is ignored.
  */
 @Component
 public class TimesheetDailyCalculator {
@@ -134,9 +135,6 @@ public class TimesheetDailyCalculator {
         Map<String, ParentEdge> parents = new LinkedHashMap<>();
         Map<String, SeatDraft> seats = new LinkedHashMap<>();
         for (ReportRow row : kept) {
-            if (!processes.applies(row.pl3Code()) || !TimesheetRowValidator.isProductionLine(row)) {
-                continue;
-            }
             addPosition(positions, row.empPositionId(), "AGENT");
             addPosition(positions, row.supervisorPositionId(), "SUPERVISOR");
             addPosition(positions, row.srManagerPositionId(), "SR_MANAGER");

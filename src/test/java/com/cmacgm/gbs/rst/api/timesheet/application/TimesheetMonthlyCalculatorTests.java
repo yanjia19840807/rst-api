@@ -69,14 +69,15 @@ class TimesheetMonthlyCalculatorTests {
                 runId,
                 List.of(
                         row("S00000001", "EMP-1", "POS-SUP-1", "PL3", "GBS INDIA", "1"),
-                        row("", "EMP-2", "POS-SUP-1", "PL3", "GBS INDIA", "1", "management", "non-productive")),
+                        row("", "EMP-2", "POS-SUP-1", "PL3", "GBS INDIA", "1", "production", "productive"),
+                        row("", "EMP-3", "POS-SUP-1", "PL3", "GBS INDIA", "1", "management", "non-productive")),
                 Instant.parse("2026-08-24T00:00:00Z"),
                 null,
                 RST_YES);
 
         assertThat(result.issues())
                 .extracting(SourceIssue::getMessage)
-                .contains("Missing emp_ccgid.");
+                .containsExactly("Missing emp_ccgid.");
         assertThat(result.issues()).allMatch(issue -> !TimesheetRowValidator.isAdvisory(issue, "MONTHLY"));
         assertThat(result.scopes())
                 .extracting(SupervisorProcess::getSupervisorPositionId)
@@ -129,7 +130,7 @@ class TimesheetMonthlyCalculatorTests {
     }
 
     @Test
-    void mapsScopeAndKpiFromEveryCompleteRow() {
+    void skipsRowsThatAreNotProductionProductive() {
         UUID runId = UUID.randomUUID();
         TimesheetMonthlyCalculator.Result result = calculator.compute(
                 runId,
@@ -160,16 +161,10 @@ class TimesheetMonthlyCalculatorTests {
         assertThat(result.issues()).isEmpty();
         assertThat(result.scopes())
                 .extracting(SupervisorProcess::getSupervisorPositionId, SupervisorProcess::getPl3Code)
-                .containsExactly(
-                        org.assertj.core.groups.Tuple.tuple("POS-SUP-1", "PL3"),
-                        org.assertj.core.groups.Tuple.tuple("POS-SUP-2", "PL3"),
-                        org.assertj.core.groups.Tuple.tuple("182894", "344"));
+                .containsExactly(org.assertj.core.groups.Tuple.tuple("POS-SUP-1", "PL3"));
         assertThat(result.kpis())
                 .extracting(SupervisorDeliveryHc::getSupervisorPositionId, SupervisorDeliveryHc::getHc)
-                .containsExactly(
-                        org.assertj.core.groups.Tuple.tuple("POS-SUP-1", new BigDecimal("1")),
-                        org.assertj.core.groups.Tuple.tuple("POS-SUP-2", new BigDecimal("1")),
-                        org.assertj.core.groups.Tuple.tuple("182894", new BigDecimal("0.5")));
+                .containsExactly(org.assertj.core.groups.Tuple.tuple("POS-SUP-1", new BigDecimal("1")));
     }
 
     @Test

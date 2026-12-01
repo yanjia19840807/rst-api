@@ -92,7 +92,7 @@ class TimesheetDailyCalculatorTests {
     }
 
     @Test
-    void skipsRowsWhenPl3IsNotRstApplicable() {
+    void buildsPositionsWhenPl3IsNotRstApplicable() {
         UUID runId = UUID.randomUUID();
         TimesheetDailyCalculator.Result result = calculator.compute(
                 runId,
@@ -104,13 +104,17 @@ class TimesheetDailyCalculatorTests {
         assertThat(result.people())
                 .extracting(OrgPerson::getCcgid)
                 .contains("S00000002", "S00000003", "S00000004");
-        assertThat(result.positions()).isEmpty();
-        assertThat(result.seats()).isEmpty();
+        assertThat(result.positions())
+                .extracting(OrgPosition::getPositionId)
+                .contains("POS-SUP-1");
+        assertThat(result.seats())
+                .extracting(OrgSeat::getCcgid, OrgSeat::getPositionId)
+                .contains(org.assertj.core.groups.Tuple.tuple("S00000002", "POS-SUP-1"));
         assertThat(result.issues()).extracting(SourceIssue::getCode).doesNotContain("EMPTY_FILE");
     }
 
     @Test
-    void skipsPositionsWhenRstApplicableButNotProductionLine() {
+    void buildsPositionsWhenRowIsNotProductionProductive() {
         UUID runId = UUID.randomUUID();
         TimesheetDailyCalculator.Result result = calculator.compute(
                 runId,
@@ -122,8 +126,12 @@ class TimesheetDailyCalculatorTests {
         assertThat(result.people())
                 .extracting(OrgPerson::getCcgid)
                 .contains("S00000001", "S00000002", "S00000003", "S00000004");
-        assertThat(result.positions()).isEmpty();
-        assertThat(result.seats()).isEmpty();
+        assertThat(result.positions())
+                .extracting(OrgPosition::getPositionId, OrgPosition::getRoleType)
+                .contains(org.assertj.core.groups.Tuple.tuple("EMP-POS-1", "AGENT"));
+        assertThat(result.seats())
+                .extracting(OrgSeat::getCcgid, OrgSeat::getPositionId, OrgSeat::getRoleType)
+                .contains(org.assertj.core.groups.Tuple.tuple("S00000001", "EMP-POS-1", "AGENT"));
         assertThat(result.issues()).extracting(SourceIssue::getCode).doesNotContain("MISSING_FIELD");
     }
 
@@ -138,7 +146,9 @@ class TimesheetDailyCalculatorTests {
                 GbsProcessCatalog.allowing("OTHER"));
 
         assertThat(result.people()).extracting(OrgPerson::getCcgid).contains("S00000002");
-        assertThat(result.positions()).isEmpty();
+        assertThat(result.positions())
+                .extracting(OrgPosition::getPositionId)
+                .contains("POS-SUP-1");
         assertThat(result.issues()).extracting(SourceIssue::getCode).doesNotContain("MISSING_FIELD");
     }
 
@@ -375,7 +385,7 @@ class TimesheetDailyCalculatorTests {
     }
 
     @Test
-    void skipsUnknownCenterWhenPl3IsNotRstApplicable() {
+    void keepsPositionsWhenPl3IsNotRstApplicable() {
         UUID runId = UUID.randomUUID();
         TimesheetDailyCalculator.Result result = calculator.compute(
                 runId,
@@ -393,7 +403,9 @@ class TimesheetDailyCalculatorTests {
                 GbsProcessCatalog.allowing("OTHER"));
 
         assertThat(result.issues()).extracting(SourceIssue::getCode).doesNotContain("UNKNOWN_CENTER");
-        assertThat(result.positions()).isEmpty();
+        assertThat(result.positions())
+                .extracting(OrgPosition::getPositionId)
+                .contains("EMP-POS-1");
     }
 
     @Test
@@ -550,7 +562,7 @@ class TimesheetDailyCalculatorTests {
     }
 
     @Test
-    void ignoresSecondSeatWhenItIsNotProductionProductive() {
+    void keepsSeatWhenRowIsNotProductionProductive() {
         UUID runId = UUID.randomUUID();
         TimesheetDailyCalculator.Result result = calculator.compute(
                 runId,
@@ -565,11 +577,12 @@ class TimesheetDailyCalculatorTests {
         assertThat(result.people()).extracting(OrgPerson::getCcgid).contains("S00000001");
         assertThat(result.seats())
                 .extracting(OrgSeat::getCcgid, OrgSeat::getPositionId)
-                .contains(org.assertj.core.groups.Tuple.tuple("S00000001", "EMP-POS-1"));
+                .contains(
+                        org.assertj.core.groups.Tuple.tuple("S00000001", "EMP-POS-1"),
+                        org.assertj.core.groups.Tuple.tuple("S00000001", "EMP-POS-2"));
         assertThat(result.positions())
                 .extracting(OrgPosition::getPositionId)
-                .contains("EMP-POS-1")
-                .doesNotContain("EMP-POS-2");
+                .contains("EMP-POS-1", "EMP-POS-2");
     }
 
     @Test
@@ -604,7 +617,7 @@ class TimesheetDailyCalculatorTests {
                 RST_YES);
 
         assertThat(result.issues()).extracting(SourceIssue::getCode).doesNotContain("HIERARCHY_CONFLICT");
-        assertThat(parentIds(result, "EMP-POS-1", "AGENT")).containsExactly("POS-SUP-1");
+        assertThat(parentIds(result, "EMP-POS-1", "AGENT")).containsExactlyInAnyOrder("POS-SUP-1", "POS-SUP-2");
     }
 
     @Test
@@ -640,7 +653,7 @@ class TimesheetDailyCalculatorTests {
     }
 
     @Test
-    void collectsHierarchyPeopleFromNonProductionRowsWithoutPositions() {
+    void collectsHierarchyPeopleAndPositionsFromNonProductionRows() {
         UUID runId = UUID.randomUUID();
         TimesheetDailyCalculator.Result result = calculator.compute(
                 runId,
@@ -652,8 +665,12 @@ class TimesheetDailyCalculatorTests {
         assertThat(result.people())
                 .extracting(OrgPerson::getCcgid)
                 .contains("S00000001", "S00000002", "S00000003", "S00000004");
-        assertThat(result.positions()).isEmpty();
-        assertThat(result.seats()).isEmpty();
+        assertThat(result.positions())
+                .extracting(OrgPosition::getPositionId, OrgPosition::getRoleType)
+                .contains(org.assertj.core.groups.Tuple.tuple("EMP-POS-1", "AGENT"));
+        assertThat(result.seats())
+                .extracting(OrgSeat::getCcgid, OrgSeat::getPositionId, OrgSeat::getRoleType)
+                .contains(org.assertj.core.groups.Tuple.tuple("S00000001", "EMP-POS-1", "AGENT"));
         assertThat(result.issues()).extracting(SourceIssue::getCode).doesNotContain("MISSING_FIELD");
     }
 

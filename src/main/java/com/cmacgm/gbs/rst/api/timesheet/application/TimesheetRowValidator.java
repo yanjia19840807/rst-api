@@ -13,14 +13,14 @@ import com.cmacgm.gbs.rst.api.timesheet.domain.SourceIssue;
 /**
  * Shared row checks for Daily / Monthly.
  *
- * <p>Monthly checks RST-applicable rows only: required cells and typed
- * {@code hc}. Date and Center come from the file name.
+ * <p>Monthly checks RST-applicable Production + Productive rows only:
+ * required cells and typed {@code hc}. Date and Center come from the file name.
  *
  * <p>Daily person fields are checked on every row before people are
- * collected. Supervisor / Sr Manager fields, unique parent chain and
- * one-person-one-seat apply before positions are built (RST-applicable
- * Production + Productive). Daily date and Center come from the file
- * name. Daily never validates {@code hc}.
+ * collected. Supervisor / Sr Manager fields are checked only on
+ * RST-applicable Production + Productive rows; those rows and every other
+ * complete row still build positions. Daily date and Center come from the
+ * file name. Daily never validates {@code hc}.
  *
  * <p>Monthly {@code INVALID_HC} and Monthly {@code MISSING_FIELD} fail the
  * run. A Daily row missing employee id, CCGID, name, or position is
@@ -138,7 +138,9 @@ final class TimesheetRowValidator {
     }
 
     /**
-     * Whether this row is used for Daily positions / Monthly scope.
+     * Whether this row is checked for Daily hierarchy fields, or kept for
+     * Monthly scope and Delivery HC. Both require an RST-applicable
+     * Production + Productive line. Daily org rows are built either way.
      * Daily person fields are checked even when this is false.
      *
      * @param kind DAILY or MONTHLY
@@ -148,14 +150,17 @@ final class TimesheetRowValidator {
      */
     static boolean inScope(String kind, ReportRow row, GbsProcessCatalog catalog) {
         GbsProcessCatalog processes = catalog == null ? GbsProcessCatalog.allowing() : catalog;
+        if (!"DAILY".equals(kind) && !"MONTHLY".equals(kind)) {
+            return false;
+        }
         if (!processes.applies(row.pl3Code())) {
             return false;
         }
-        return !"DAILY".equals(kind) || isProductionLine(row);
+        return isProductionLine(row);
     }
 
     /**
-     * Daily position mapping uses Production + Productive rows.
+     * Daily hierarchy checks and Monthly scope use Production + Productive rows.
      *
      * @param row parsed row
      * @return true when the row is Production and Productive
@@ -201,8 +206,8 @@ final class TimesheetRowValidator {
 
     /**
      * Whether a Monthly row has every required cell. Date and Center come
-     * from the file name. Applies to every management / cost-type
-     * combination.
+     * from the file name. This check ignores management and cost type;
+     * callers keep only Production + Productive rows.
      *
      * @param row parsed row
      * @return true when the row can be persisted

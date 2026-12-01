@@ -19,11 +19,11 @@ import com.cmacgm.gbs.rst.api.timesheet.domain.SupervisorProcess;
 import com.cmacgm.gbs.rst.api.timesheet.domain.TimesheetSyncErrorCode;
 
 /**
- * Builds Monthly scope and Delivery HC from every complete RST-applicable
- * row. After Process filtering, Monthly only checks required cells and
- * typed {@code hc}. Date and Center come from the file name. A missing
- * or invalid required cell on an RST row fails the whole run. Agent
- * access is derived at read time from Daily positions and these scopes.
+ * Builds Monthly scope and Delivery HC from complete RST-applicable
+ * Production + Productive rows. Other rows are ignored. Date and Center
+ * come from the file name. A missing or invalid required cell on a kept
+ * row fails the whole run. Agent access is derived at read time from
+ * Daily positions and these scopes.
  */
 @Component
 public class TimesheetMonthlyCalculator {
@@ -110,7 +110,8 @@ public class TimesheetMonthlyCalculator {
             if (syncDate == null) {
                 syncDate = TimesheetRowValidator.rowDate(row);
             }
-            if (!TimesheetRowValidator.isCompleteMonthly(row) || !processes.applies(row.pl3Code())) {
+            if (!TimesheetRowValidator.inScope("MONTHLY", row, processes)
+                    || !TimesheetRowValidator.isCompleteMonthly(row)) {
                 continue;
             }
             String rowCenter = firstText(snapshotCenter, row.center());
