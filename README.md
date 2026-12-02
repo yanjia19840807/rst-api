@@ -171,7 +171,10 @@ with `AMBIGUOUS_SOURCE`. LTH uploads land in `{root}/Manual/Timesheet` and activ
 immediately when valid; they do not pause the Quartz schedule.
 An admin can start the same SharePoint pull from Source Data → Timesheet
 (`POST /api/v1/timesheet/sync/sharepoint`). The request returns while each center
-is still syncing, and the audit actor is the signed-in user.
+is still syncing, and the audit actor is the signed-in user. That start rebuilds
+the newest file for every center even when the etag and content hash already
+match the ACTIVE snapshot. A file whose name date is older than the ACTIVE
+snapshot stays unused. The Quartz job still skips unchanged etag and content.
 
 Recurring sync uses Quartz when `timesheet.sync.daily.enabled` or
 `timesheet.sync.monthly.enabled` is true. The uat profile turns both on and reads
@@ -197,10 +200,11 @@ also needs site access on `CMA-GlobalBusinessServices` (`Sites.Selected` grant
 or `Sites.Read.All`). Live check:
 `MicrosoftGraphProcessListIT`.
 
-Same `driveItemId` + `etag` on the same business date, or the same content
-hash, skips cutover. An older filename date than the ACTIVE snapshot is also
-skipped. Required-field and `DATE_MISMATCH` issues fail the run. Old ACTIVE
-headers are archived, not deleted.
+On a scheduled run, the same `driveItemId` + `etag` on the same business date,
+or the same content hash, skips cutover. An older filename date than the ACTIVE
+snapshot is also skipped, including when an admin starts the SharePoint sync.
+Required-field and `DATE_MISMATCH` issues fail the run. Old ACTIVE headers are
+archived, not deleted.
 
 ## Verification
 

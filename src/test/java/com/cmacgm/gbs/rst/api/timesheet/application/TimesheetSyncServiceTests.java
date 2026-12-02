@@ -343,6 +343,66 @@ class TimesheetSyncServiceTests {
     }
 
     @Test
+    void scheduledSyncSkipsTheSameEtagWithoutReadingTheFile() {
+        TimesheetSyncService.SyncResult first = service.sync("MONTHLY").getFirst();
+        service = serviceWith(sourceReturning(sameFile(unread())));
+
+        TimesheetSyncService.SyncResult second = service.sync("MONTHLY").getFirst();
+
+        assertThat(second.id()).isEqualTo(first.id());
+        assertThat(runStore).hasSize(1);
+    }
+
+    @Test
+    void scheduledSyncSkipsTheSameContentHash() {
+        TimesheetSyncService.SyncResult first = service.sync("MONTHLY").getFirst();
+        service = serviceWith(sourceReturning(new Source(
+                "Monthly Report of 202606(GBS INDIA).csv",
+                TimesheetSyncServiceTests.class.getResourceAsStream("/timesheet/monthly-sample.csv"),
+                "drive-monthly-changed",
+                "etag-monthly-changed",
+                "SHAREPOINT",
+                LocalDate.of(2026, 6, 30))));
+
+        TimesheetSyncService.SyncResult second = service.sync("MONTHLY").getFirst();
+
+        assertThat(second.id()).isEqualTo(first.id());
+        assertThat(runStore).hasSize(1);
+    }
+
+    @Test
+    void manualSharePointSyncRecomputesTheSameFile() {
+        TimesheetSyncService.SyncResult first = service.sync("MONTHLY").getFirst();
+        service = serviceWith(sourceReturning(monthlySource()));
+
+        TimesheetSyncService.SyncResult second = service.syncFromSharePoint("MONTHLY", true).getFirst();
+
+        assertThat(second.id()).isNotEqualTo(first.id());
+        assertThat(second.status()).isEqualTo("ACTIVE");
+        assertThat(runStore.get(first.id()).getStatus()).isEqualTo("ARCHIVED");
+        assertThat(runStore.get(second.id()).getStatus()).isEqualTo("ACTIVE");
+        assertThat(savedScopes).isNotEmpty().allMatch(scope -> scope.getSyncRunId().equals(second.id()));
+    }
+
+    @Test
+    void manualSharePointSyncStillSkipsAnOlderFile() {
+        TimesheetSyncService.SyncResult first = service.sync("MONTHLY").getFirst();
+        service = serviceWith(sourceReturning(new Source(
+                "Monthly Report of 202605(GBS INDIA).csv",
+                unread(),
+                "drive-monthly-old",
+                "etag-monthly-old",
+                "SHAREPOINT",
+                LocalDate.of(2026, 5, 31))));
+
+        TimesheetSyncService.SyncResult second = service.syncFromSharePoint("MONTHLY", true).getFirst();
+
+        assertThat(second.id()).isEqualTo(first.id());
+        assertThat(runStore).hasSize(1);
+        assertThat(runStore.get(first.id()).getStatus()).isEqualTo("ACTIVE");
+    }
+
+    @Test
     void validationFailureEmailsOnceAndDoesNotCreateASecondRun() {
         AtomicInteger mails = new AtomicInteger();
         List<SourceIssue> savedIssues = new ArrayList<>();
@@ -559,12 +619,70 @@ class TimesheetSyncServiceTests {
                                     && run.getStatus().equals(args[1])
                                     && run.getCenter().equals(args[2]))
                             .findFirst();
-                    case "findByKindAndStatusAndSourceDriveItemIdAndSourceEtag" -> Optional.empty();
+                    case "findByKindAndStatusAndSourceDriveItemIdAndSourceEtag" -> runStore.values().stream()
+                            .filter(run -> run.getKind().equals(args[0])
+                                    && run.getStatus().equals(args[1])
+                                    && args[2].equals(run.getSourceDriveItemId())
+                                    && args[3].equals(run.getSourceEtag()))
+                            .findFirst();
                     case "findMaxAttemptNo" -> null;
                     case "archiveOtherActive" -> archiveOther(
                             (String) args[0], (String) args[1], (UUID) args[2], (Instant) args[3]);
                     default -> unsupported(method);
                 });
+    }
+
+    private TimesheetSyncService serviceWith(TimesheetSourceResolver sources) {
+        return new TimesheetSyncService(
+                new TimesheetReportParser(),
+                new TimesheetDailyCalculator(),
+                new TimesheetMonthlyCalculator(),
+                sources,
+                GbsProcessCatalogSource.of(GbsProcessCatalog.allowing("PL3")),
+                syncRunRepository(),
+                unusedRepository(OrgPersonRepository.class),
+                unusedRepository(OrgPositionRepository.class),
+                unusedRepository(OrgPositionParentRepository.class),
+                unusedRepository(OrgSeatRepository.class),
+                capturingRepository(SupervisorProcessRepository.class, savedScopes),
+                capturingRepository(ProcessScopeRepository.class, savedProcesses),
+                capturingRepository(SupervisorDeliveryHcRepository.class, savedKpis),
+                proxy(SourceIssueRepository.class, (proxy, method, args) -> {
+                    throw new AssertionError("SharePoint short-circuit test must not persist issues: " + method.getName());
+                }),
+                noOpTransactions(),
+                Clock.fixed(NOW, ZoneOffset.UTC),
+                null,
+                stubAudits());
+    }
+
+    private static TimesheetSourceResolver sourceReturning(Source source) {
+        return new TimesheetSourceResolver(
+                new TimesheetSharePointProperties(null, null, "4.RST/2.UAT"), null) {
+            @Override
+            public java.util.List<Source> openAll(String kind) {
+                return java.util.List.of(source);
+            }
+        };
+    }
+
+    private static Source sameFile(InputStream content) {
+        return new Source(
+                "Monthly Report of 202606(GBS INDIA).csv",
+                content,
+                "drive-monthly-1",
+                "etag-monthly-1",
+                "SHAREPOINT",
+                LocalDate.of(2026, 6, 30));
+    }
+
+    private static InputStream unread() {
+        return new InputStream() {
+            @Override
+            public int read() {
+                throw new AssertionError("unchanged SharePoint file must not be parsed");
+            }
+        };
     }
 
     private static Source monthlySource() {

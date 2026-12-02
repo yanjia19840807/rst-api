@@ -3,6 +3,7 @@ package com.cmacgm.gbs.rst.api.timesheet.application;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.when;
 
 import java.time.Clock;
@@ -55,7 +56,7 @@ class TimesheetSharePointSyncTests {
     void runsDailyThenMonthlyAsTheSignedInUser() throws Exception {
         CountDownLatch both = new CountDownLatch(2);
         AtomicReference<Object> seenPrincipal = new AtomicReference<>();
-        when(syncService.syncFromSharePoint(anyString())).thenAnswer(invocation -> {
+        when(syncService.syncFromSharePoint(anyString(), eq(true))).thenAnswer(invocation -> {
             var authentication = SecurityContextHolder.getContext().getAuthentication();
             seenPrincipal.set(authentication == null ? null : authentication.getPrincipal());
             both.countDown();
@@ -76,7 +77,7 @@ class TimesheetSharePointSyncTests {
     void rejectsASecondStartWhileTheFirstIsRunning() throws Exception {
         CountDownLatch entered = new CountDownLatch(1);
         CountDownLatch release = new CountDownLatch(1);
-        when(syncService.syncFromSharePoint(anyString())).thenAnswer(invocation -> {
+        when(syncService.syncFromSharePoint(anyString(), eq(true))).thenAnswer(invocation -> {
             entered.countDown();
             assertThat(release.await(5, TimeUnit.SECONDS)).isTrue();
             return List.of();

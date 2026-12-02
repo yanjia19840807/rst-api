@@ -165,11 +165,27 @@ public class TimesheetSyncService {
     /**
      * Syncs every Center file of one kind from SharePoint.
      * A scheduled run has no login, so the audit actor is {@code SYSTEM}.
+     * Unchanged etag or content keeps the ACTIVE snapshot.
      *
      * @param kind DAILY or MONTHLY
      * @return one result per Center
      */
     public List<SyncResult> syncFromSharePoint(String kind) {
+        return syncFromSharePoint(kind, false);
+    }
+
+    /**
+     * Syncs every Center file of one kind from SharePoint.
+     * {@code recompute} is the admin button: the newest file is parsed and activated
+     * even when its etag and content hash match the ACTIVE snapshot. A file whose
+     * name date is older than that snapshot is still left in place. Scheduled runs
+     * pass {@code false} and keep both short-circuits.
+     *
+     * @param kind DAILY or MONTHLY
+     * @param recompute whether an admin asked to rebuild the current files
+     * @return one result per Center
+     */
+    public List<SyncResult> syncFromSharePoint(String kind, boolean recompute) {
         String normalized = normalizeKind(kind);
         List<Source> files;
         try {
@@ -184,12 +200,16 @@ public class TimesheetSyncService {
         }
         List<SyncResult> results = new ArrayList<>();
         for (Source source : files) {
-            results.add(syncFromSource(normalized, source));
+            results.add(syncFromSource(normalized, source, recompute));
         }
         return results;
     }
 
     private SyncResult syncFromSource(String kind, Source source) {
+        return syncFromSource(kind, source, false);
+    }
+
+    private SyncResult syncFromSource(String kind, Source source, boolean recompute) {
         String center = resolveCenter(source);
         if (syncRuns.findByKindAndStatusAndCenter(kind, "LOADING", center).isPresent()) {
             throw new ApiException(
@@ -205,7 +225,8 @@ public class TimesheetSyncService {
             log.info("Timesheet {} {} stale file skipped: {}", kind, center, source.fileName());
             return toResult(active.get());
         }
-        if (!isManual(source)
+        if (!recompute
+                && !isManual(source)
                 && source.filenameDate() != null
                 && active.isPresent()
                 && source.filenameDate().equals(active.get().getSyncDate())
@@ -232,16 +253,16 @@ public class TimesheetSyncService {
             failWithoutRows(kind, source, wrapped.code(), wrapped.getMessage());
             throw wrapped;
         }
-        return persist(kind, source, rows);
+        return persist(kind, source, rows, recompute);
     }
 
-    private SyncResult persist(String kind, Source source, List<ReportRow> rows) {
+    private SyncResult persist(String kind, Source source, List<ReportRow> rows, boolean recompute) {
         Instant now = clock.instant();
         String hash = hashRows(rows);
         String center = resolveCenter(source);
         var unchanged = syncRuns.findByKindAndStatusAndCenter(kind, "ACTIVE", center)
                 .filter(active -> hash.equals(active.getDataHash()));
-        if (unchanged.isPresent() && !isManual(source)) {
+        if (!recompute && unchanged.isPresent() && !isManual(source)) {
             log.info("Timesheet {} {} hash unchanged: id={}", kind, center, unchanged.get().getId());
             return toResult(unchanged.get());
         }

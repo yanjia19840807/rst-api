@@ -251,7 +251,8 @@ public class TimesheetSyncAdminService {
     /**
      * Starts a SharePoint Daily then Monthly sync for every center. Returns while the
      * work continues. The signed-in user stays on the worker thread so each run is
-     * audited as that person, not {@code SYSTEM}.
+     * audited as that person, not {@code SYSTEM}. Each newest file is recomputed
+     * even when its etag and content hash match the ACTIVE snapshot.
      *
      * @param principal global admin
      * @return running status
@@ -301,7 +302,7 @@ public class TimesheetSyncAdminService {
 
     private void runSharePointKind(String kind, String actor) {
         try {
-            syncService.syncFromSharePoint(kind);
+            syncService.syncFromSharePoint(kind, true);
         } catch (RuntimeException ex) {
             log.error(
                     "Manual SharePoint Timesheet sync failed: kind={} actor={} {}",
