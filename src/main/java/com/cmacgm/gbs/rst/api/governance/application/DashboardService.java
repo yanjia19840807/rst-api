@@ -27,20 +27,32 @@ import com.cmacgm.gbs.rst.api.exercise.associateddata.application.WorkingDaysSer
 import com.cmacgm.gbs.rst.api.exercise.scenario.application.sizing.SizingMath;
 import com.cmacgm.gbs.rst.api.exercise.scenario.domain.Scenario;
 import com.cmacgm.gbs.rst.api.exercise.scenario.persistence.ScenarioRepository;
+import com.cmacgm.gbs.rst.api.security.RstCenters;
+import com.cmacgm.gbs.rst.api.sourcedata.application.CenterSourceService;
+import com.cmacgm.gbs.rst.api.sourcedata.domain.CenterDeliveryHc;
+import com.cmacgm.gbs.rst.api.sourcedata.domain.CenterSource;
+import com.cmacgm.gbs.rst.api.sourcedata.persistence.CenterDeliveryHcRepository;
 import com.cmacgm.gbs.rst.api.timesheet.application.TimesheetReadService;
-import com.cmacgm.gbs.rst.api.timesheet.domain.SupervisorDeliveryHc;
 import com.cmacgm.gbs.rst.api.timesheet.domain.MonthlyScope;
+import com.cmacgm.gbs.rst.api.timesheet.domain.ProcessScope;
+import com.cmacgm.gbs.rst.api.timesheet.domain.SupervisorDeliveryHc;
+import com.cmacgm.gbs.rst.api.timesheet.persistence.ProcessScopeRepository;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 /**
- * Builds Global Dashboard cards and aging tables from ACTIVE Timesheet
- * KPI Delivery HC and APPROVED Exercise Shared KPI lines.
+ * Builds Global Dashboard cards and aging tables from the Delivery HC of every
+ * RST center. A Timesheet center uses its ACTIVE Monthly KPI. A MyHR + SKPI
+ * center uses the ACTIVE SKPI center Delivery HC. APPROVED Exercise lines age
+ * that HC.
  */
 @Service
 public class DashboardService {
 
     private final TimesheetReadService timesheet;
+    private final CenterSourceService centerSources;
+    private final CenterDeliveryHcRepository centerDeliveryHc;
+    private final ProcessScopeRepository processScopes;
     private final RstExerciseRepository exercises;
     private final ScenarioRepository scenarios;
     private final ExerciseProductionSupportItemRepository supportItems;
@@ -51,6 +63,9 @@ public class DashboardService {
 
     /**
      * @param timesheet ACTIVE Monthly KPI Delivery HC and scopes
+     * @param centerSources which centers read Timesheet or MyHR + SKPI
+     * @param centerDeliveryHc ACTIVE SKPI Delivery HC
+     * @param processScopes ACTIVE SKPI process domain
      * @param exercises APPROVED / UNDER_REVIEW Exercises
      * @param scenarios Official Scenario + Right Sizing HC
      * @param supportItems production support inputs
@@ -61,6 +76,9 @@ public class DashboardService {
      */
     public DashboardService(
             TimesheetReadService timesheet,
+            CenterSourceService centerSources,
+            CenterDeliveryHcRepository centerDeliveryHc,
+            ProcessScopeRepository processScopes,
             RstExerciseRepository exercises,
             ScenarioRepository scenarios,
             ExerciseProductionSupportItemRepository supportItems,
@@ -69,6 +87,9 @@ public class DashboardService {
             GeographyService geography,
             Clock clock) {
         this.timesheet = timesheet;
+        this.centerSources = centerSources;
+        this.centerDeliveryHc = centerDeliveryHc;
+        this.processScopes = processScopes;
         this.exercises = exercises;
         this.scenarios = scenarios;
         this.supportItems = supportItems;
@@ -90,11 +111,19 @@ public class DashboardService {
     public DashboardView build(String ownerCcgid, List<String> regions, List<String> clusters) {
         Set<String> domainCountries = geography.countryLimit(ownerCcgid, regions, clusters);
         LocalDate today = LocalDate.now(clock);
+        Set<String> myhrCenters = centerSources.centersWith(CenterSource.MYHR_SKPI);
         List<RstExercise> approved = exercises.findApprovedRepositoryExercises();
         Map<String, LocalDate> latestApproved = latestApprovedByKpiKey(approved);
+        Map<String, LocalDate> latestShared = latestApprovedBySharedKey(approved);
         Map<String, String> domainByObligation = domainByObligation();
+        Map<String, String> domainByProcess = domainByProcess(myhrCenters);
         List<DashboardMath.KpiCoverage> statuses = new ArrayList<>();
+        BigDecimal deliveryHc = BigDecimal.ZERO;
         for (SupervisorDeliveryHc row : timesheet.dashboardKpis()) {
+            if (usesSharedKpi(row.getCenter(), myhrCenters)) {
+                continue;
+            }
+            deliveryHc = deliveryHc.add(nz(row.getHc()));
             if (row.getHc() == null || row.getHc().signum() <= 0) {
                 continue;
             }
@@ -120,14 +149,59 @@ public class DashboardService {
                     row.getHc(),
                     row.getCustomerCountry()));
         }
+        for (CenterDeliveryHc row : centerDeliveryHc.findActive()) {
+            if (!usesSharedKpi(row.getCenter(), myhrCenters)) {
+                continue;
+            }
+            deliveryHc = deliveryHc.add(nz(row.getHc()));
+            if (row.getHc() == null || row.getHc().signum() <= 0) {
+                continue;
+            }
+            String coverageKey = DashboardMath.sharedKey(
+                    row.getCenter(),
+                    row.getPl3Code(),
+                    row.getCarrier(),
+                    row.getSite(),
+                    row.getCustomerCountry());
+            if (coverageKey.isEmpty()) {
+                continue;
+            }
+            String domain = domainByProcess.getOrDefault(row.getCenter() + '\u0001' + row.getPl3Code(), "");
+            statuses.add(new DashboardMath.KpiCoverage(
+                    row.getCenter(),
+                    domain,
+                    DashboardMath.bucket(latestShared.get(coverageKey), today),
+                    row.getHc(),
+                    row.getCustomerCountry()));
+        }
         return new DashboardView(
                 DashboardMath.metrics(
                         statuses,
                         exercises.countUnderReview(),
                         capacityYtd(approved, today.getYear()),
-                        nz(timesheet.sumActiveHeadcount())),
-                DashboardMath.centers(statuses),
+                        deliveryHc),
+                DashboardMath.centers(statuses, RstCenters.ALL),
                 DashboardMath.domainsByCenter(statuses, domainCountries));
+    }
+
+    private static boolean usesSharedKpi(String center, Set<String> myhrCenters) {
+        String canonical = RstCenters.canonicalize(center);
+        return canonical != null && myhrCenters.contains(canonical);
+    }
+
+    private Map<String, String> domainByProcess(Set<String> myhrCenters) {
+        Map<String, String> domains = new HashMap<>();
+        for (ProcessScope row : processScopes.findActiveShared()) {
+            if (!usesSharedKpi(row.getCenter(), myhrCenters)) {
+                continue;
+            }
+            String pl3 = row.getPl3Code();
+            if (pl3 == null || pl3.isBlank()) {
+                continue;
+            }
+            domains.put(row.getCenter() + '\u0001' + pl3, row.getDomain() == null ? "" : row.getDomain());
+        }
+        return domains;
     }
 
     private Map<String, String> domainByObligation() {
@@ -157,6 +231,36 @@ public class DashboardService {
                 String key = DashboardMath.kpiKey(
                         snapshot.getCenter(),
                         snapshot.getSupervisorPositionId(),
+                        snapshot.getPl3Code(),
+                        line.getCarrier(),
+                        line.getSite(),
+                        line.getCustomerCountry());
+                if (key.isEmpty()) {
+                    continue;
+                }
+                LocalDate previous = latest.get(key);
+                if (previous == null || validated.isAfter(previous)) {
+                    latest.put(key, validated);
+                }
+            }
+        }
+        return latest;
+    }
+
+    private static Map<String, LocalDate> latestApprovedBySharedKey(List<RstExercise> approved) {
+        Map<String, LocalDate> latest = new HashMap<>();
+        for (RstExercise exercise : approved) {
+            ExerciseToolkitSnapshot snapshot = exercise.getToolkitSnapshot();
+            if (snapshot == null || exercise.getValidatedAt() == null) {
+                continue;
+            }
+            LocalDate validated = CenterDates.dateOf(exercise.getValidatedAt(), snapshot.getCenter());
+            if (validated == null) {
+                continue;
+            }
+            for (ExerciseSharedKpiLine line : exercise.getSharedKpiLines()) {
+                String key = DashboardMath.sharedKey(
+                        snapshot.getCenter(),
                         snapshot.getPl3Code(),
                         line.getCarrier(),
                         line.getSite(),

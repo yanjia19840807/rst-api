@@ -55,6 +55,21 @@ public interface CenterDeliveryHcRepository extends JpaRepository<CenterDelivery
             @Param("center") String center, @Param("q") String q, Pageable pageable);
 
     /**
+     * Delivery HC lines in the ACTIVE SKPI snapshot.
+     *
+     * @return HC lines
+     */
+    @Query("""
+            select h
+            from CenterDeliveryHc h, SourceSnapshot r
+            where h.id.syncRunId = r.id
+              and r.kind = 'SHARED_KPI'
+              and r.status = 'ACTIVE'
+            order by h.id.center, h.id.pl3Code, h.id.carrier, h.id.site, h.id.customerCountry
+            """)
+    List<CenterDeliveryHc> findActive();
+
+    /**
      * Delivery HC lines for one center and process in the ACTIVE SKPI snapshot.
      *
      * @param center GBS center

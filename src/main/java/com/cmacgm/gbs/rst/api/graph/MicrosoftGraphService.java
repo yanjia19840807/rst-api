@@ -12,6 +12,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.concurrent.TimeUnit;
 
 import javax.net.ssl.SSLContext;
 import javax.net.ssl.TrustManager;
@@ -52,6 +53,7 @@ import com.microsoft.graph.sites.item.lists.item.items.ItemsRequestBuilder;
 import com.microsoft.graph.users.item.sendmail.SendMailPostRequestBody;
 
 import okhttp3.OkHttpClient;
+import okhttp3.Protocol;
 
 /**
  * Microsoft Graph access to SharePoint drives and lists via the official SDK.
@@ -496,6 +498,12 @@ public class MicrosoftGraphService {
             return new OkHttpClient.Builder()
                     .sslSocketFactory(sslContext.getSocketFactory(), (X509TrustManager) trustAll[0])
                     .hostnameVerifier((hostname, session) -> true)
+                    // SharePoint accepts the upload over HTTP/1.1. A MyHR workbook takes about a minute.
+                    .protocols(List.of(Protocol.HTTP_1_1))
+                    .connectTimeout(30, TimeUnit.SECONDS)
+                    .readTimeout(3, TimeUnit.MINUTES)
+                    .writeTimeout(3, TimeUnit.MINUTES)
+                    .callTimeout(3, TimeUnit.MINUTES)
                     .build();
         } catch (GeneralSecurityException ex) {
             throw new IllegalStateException("Failed to build Graph HTTP client", ex);

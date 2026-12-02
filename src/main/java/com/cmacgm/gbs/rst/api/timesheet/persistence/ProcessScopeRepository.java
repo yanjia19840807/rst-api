@@ -94,6 +94,21 @@ public interface ProcessScopeRepository extends JpaRepository<ProcessScope, Proc
     List<ProcessScope> findActiveSharedByCenter(@Param("center") String center);
 
     /**
+     * Processes in the ACTIVE SKPI snapshot.
+     *
+     * @return process rows
+     */
+    @Query("""
+            select p
+            from ProcessScope p, SourceSnapshot r
+            where p.id.syncRunId = r.id
+              and r.kind = 'SHARED_KPI'
+              and r.status = 'ACTIVE'
+            order by p.id.center, p.domain, p.id.pl3Code
+            """)
+    List<ProcessScope> findActiveShared();
+
+    /**
      * Whether this center still has the process in the ACTIVE SKPI snapshot.
      *
      * @param center GBS center

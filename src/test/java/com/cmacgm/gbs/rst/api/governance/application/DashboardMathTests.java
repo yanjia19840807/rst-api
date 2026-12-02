@@ -32,6 +32,9 @@ class DashboardMathTests {
                 .isEqualTo("GBS LEBANON\u0001SUP-1\u0001PL3-BANK\u0001CMA\u0001BEY\u0001LB");
         assertThat(DashboardMath.kpiKey("GBS LEBANON", "SUP-1", "PL3-BANK", " ", "BEY", "LB")).isEmpty();
         assertThat(DashboardMath.kpiKey("GBS LEBANON", "SUP-1", "PL3-BANK", "CMA", null, "LB")).isEmpty();
+        assertThat(DashboardMath.sharedKey("GBS LEBANON", "PL3-BANK", "CMA", "BEY", "LB"))
+                .isEqualTo("GBS LEBANON\u0001PL3-BANK\u0001CMA\u0001BEY\u0001LB");
+        assertThat(DashboardMath.sharedKey("GBS LEBANON", "PL3-BANK", "CMA", " ", "LB")).isEmpty();
     }
 
     @Test
@@ -86,6 +89,19 @@ class DashboardMathTests {
         assertThat(rows.get(0).applicableHc()).isEqualByComparingTo("8");
         assertThat(rows.get(0).neverDone()).isEqualByComparingTo("0");
         assertThat(rows.get(0).completionPct()).isEqualTo("100%");
+    }
+
+    @Test
+    void requiredCenterAppearsWithoutHc() {
+        List<DashboardCenterRow> rows = DashboardMath.centers(
+                List.of(status("GBS INDIA", "FINANCE", AgingBucket.NEVER_DONE, "8")),
+                Set.of("GBS CHINA", "GBS INDIA"));
+        assertThat(rows).extracting(DashboardCenterRow::center)
+                .containsExactly("GBS CHINA", "GBS INDIA");
+        assertThat(rows.get(0).applicableHc()).isEqualByComparingTo("0");
+        assertThat(rows.get(0).completionPct()).isEqualTo("—");
+        assertThat(rows.get(0).onTrack()).isFalse();
+        assertThat(rows.get(1).applicableHc()).isEqualByComparingTo("8");
     }
 
     @Test

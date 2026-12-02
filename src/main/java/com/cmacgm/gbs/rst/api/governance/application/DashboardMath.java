@@ -20,7 +20,8 @@ import com.cmacgm.gbs.rst.api.governance.api.dto.DashboardMetric;
 
 /**
  * Aging buckets, completion %, and header cards for Global Dashboard.
- * Coverage is weighted by current Timesheet Delivery HC at Shared KPI grain.
+ * Coverage is weighted by current Delivery HC at Shared KPI grain. Timesheet
+ * centers use Monthly HC. MyHR + SKPI centers use center Delivery HC.
  */
 public final class DashboardMath {
 
@@ -74,6 +75,27 @@ public final class DashboardMath {
         }
         return center.trim()
                 + '\u0001' + supervisorPositionId.trim()
+                + '\u0001' + pl3Code.trim()
+                + '\u0001' + carrier.trim()
+                + '\u0001' + site.trim()
+                + '\u0001' + country.trim();
+    }
+
+    /**
+     * KPI-line key for center Delivery HC, which has no supervisor.
+     *
+     * @param center GBS center
+     * @param pl3Code PL3 code
+     * @param carrier carrier
+     * @param site site
+     * @param country customer country
+     * @return stable key, or empty when any part is blank
+     */
+    public static String sharedKey(String center, String pl3Code, String carrier, String site, String country) {
+        if (!hasText(center) || !hasText(pl3Code) || !hasText(carrier) || !hasText(site) || !hasText(country)) {
+            return "";
+        }
+        return center.trim()
                 + '\u0001' + pl3Code.trim()
                 + '\u0001' + carrier.trim()
                 + '\u0001' + site.trim()
@@ -149,7 +171,26 @@ public final class DashboardMath {
      * @return center rows
      */
     public static List<DashboardCenterRow> centers(List<KpiCoverage> items) {
+        return centers(items, Set.of());
+    }
+
+    /**
+     * Rolls KPI coverage into GBS Center rows. Every required center is present,
+     * including one whose current source has no Delivery HC.
+     *
+     * @param items one status per applicable KPI line
+     * @param requiredCenters canonical centers that must appear
+     * @return center rows
+     */
+    public static List<DashboardCenterRow> centers(List<KpiCoverage> items, Set<String> requiredCenters) {
         Map<String, Counts> byCenter = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
+        if (requiredCenters != null) {
+            for (String center : requiredCenters) {
+                if (hasText(center)) {
+                    byCenter.computeIfAbsent(center.trim(), ignored -> new Counts());
+                }
+            }
+        }
         for (KpiCoverage item : items) {
             if (!hasText(item.center())) {
                 continue;
