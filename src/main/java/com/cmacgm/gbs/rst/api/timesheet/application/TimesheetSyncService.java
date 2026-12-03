@@ -23,6 +23,8 @@ import org.springframework.transaction.support.TransactionTemplate;
 
 import com.cmacgm.gbs.rst.api.audit.application.AuditRecorder;
 import com.cmacgm.gbs.rst.api.common.error.ApiException;
+import com.cmacgm.gbs.rst.api.country.CountryMap;
+import com.cmacgm.gbs.rst.api.country.CountryStandards;
 import com.cmacgm.gbs.rst.api.timesheet.application.TimesheetReportParser.ReportRow;
 import com.cmacgm.gbs.rst.api.timesheet.application.TimesheetSourceResolver.Source;
 import com.cmacgm.gbs.rst.api.timesheet.domain.TimesheetSyncErrorCode;
@@ -49,6 +51,7 @@ public class TimesheetSyncService {
     private final TimesheetReportParser parser;
     private final TimesheetDailyCalculator dailyCalculator;
     private final TimesheetMonthlyCalculator monthlyCalculator;
+    private final CountryStandards countries;
     private final TimesheetSourceResolver sources;
     private final GbsProcessCatalogSource processCatalogs;
     private final SourceSnapshotRepository syncRuns;
@@ -69,6 +72,7 @@ public class TimesheetSyncService {
      * @param parser report parser
      * @param dailyCalculator Daily compute
      * @param monthlyCalculator Monthly compute
+     * @param countries REF Customer Country and Country Mapping
      * @param sources SharePoint source
      * @param processCatalogs GBS Process catalog
      * @param syncRuns run repository
@@ -89,6 +93,7 @@ public class TimesheetSyncService {
             TimesheetReportParser parser,
             TimesheetDailyCalculator dailyCalculator,
             TimesheetMonthlyCalculator monthlyCalculator,
+            CountryStandards countries,
             TimesheetSourceResolver sources,
             GbsProcessCatalogSource processCatalogs,
             SourceSnapshotRepository syncRuns,
@@ -107,6 +112,7 @@ public class TimesheetSyncService {
         this.parser = parser;
         this.dailyCalculator = dailyCalculator;
         this.monthlyCalculator = monthlyCalculator;
+        this.countries = countries;
         this.sources = sources;
         this.processCatalogs = processCatalogs;
         this.syncRuns = syncRuns;
@@ -177,9 +183,9 @@ public class TimesheetSyncService {
     /**
      * Syncs every Center file of one kind from SharePoint.
      * {@code recompute} is the admin button: the newest file is parsed and activated
-     * even when its etag and content hash match the ACTIVE snapshot. A file whose
-     * name date is older than that snapshot is still left in place. Scheduled runs
-     * pass {@code false} and keep both short-circuits.
+     * even when its etag, content hash, or filename date match an older ACTIVE snapshot.
+     * Scheduled runs pass {@code false} and keep those short-circuits. Only a scheduled
+     * failure sends mail.
      *
      * @param kind DAILY or MONTHLY
      * @param recompute whether an admin asked to rebuild the current files
@@ -187,6 +193,7 @@ public class TimesheetSyncService {
      */
     public List<SyncResult> syncFromSharePoint(String kind, boolean recompute) {
         String normalized = normalizeKind(kind);
+        boolean alert = !recompute;
         List<Source> files;
         try {
             files = sources.openAll(normalized);
@@ -195,21 +202,37 @@ public class TimesheetSyncService {
                     normalized,
                     new Source(null, InputStream.nullInputStream(), null, null, "SHAREPOINT", null),
                     ex.code(),
-                    ex.getMessage());
+                    ex.getMessage(),
+                    alert);
             throw ex;
+        }
+        CountryMap countryMap = null;
+        if ("MONTHLY".equals(normalized)) {
+            try {
+                countryMap = countries.load();
+            } catch (ApiException ex) {
+                failWithoutRows(
+                        normalized,
+                        new Source(null, InputStream.nullInputStream(), null, null, "SHAREPOINT", null),
+                        ex.code(),
+                        ex.getMessage(),
+                        alert);
+                throw ex;
+            }
         }
         List<SyncResult> results = new ArrayList<>();
         for (Source source : files) {
-            results.add(syncFromSource(normalized, source, recompute));
+            results.add(syncFromSource(normalized, source, recompute, alert, countryMap));
         }
         return results;
     }
 
     private SyncResult syncFromSource(String kind, Source source) {
-        return syncFromSource(kind, source, false);
+        return syncFromSource(kind, source, false, false, null);
     }
 
-    private SyncResult syncFromSource(String kind, Source source, boolean recompute) {
+    private SyncResult syncFromSource(
+            String kind, Source source, boolean recompute, boolean alert, CountryMap countryMap) {
         String center = resolveCenter(source);
         if (syncRuns.findByKindAndStatusAndCenter(kind, "LOADING", center).isPresent()) {
             throw new ApiException(
@@ -218,7 +241,8 @@ public class TimesheetSyncService {
                     "A " + kind + " Timesheet sync is already running for " + displayCenter(center) + ".");
         }
         var active = syncRuns.findByKindAndStatusAndCenter(kind, "ACTIVE", center);
-        if (!isManual(source)
+        if (!recompute
+                && !isManual(source)
                 && source.filenameDate() != null
                 && active.isPresent()
                 && source.filenameDate().isBefore(active.get().getSyncDate())) {
@@ -243,22 +267,43 @@ public class TimesheetSyncService {
         try (InputStream in = source.content()) {
             rows = parser.parse(in, source.fileName());
         } catch (ApiException ex) {
-            failWithoutRows(kind, source, ex.code(), ex.getMessage());
+            failWithoutRows(kind, source, ex.code(), ex.getMessage(), alert);
             throw ex;
         } catch (IOException ex) {
             ApiException wrapped = new ApiException(
                     HttpStatus.BAD_REQUEST,
                     TimesheetSyncErrorCode.SOURCE_UNAVAILABLE.code(),
                     "Unable to read Timesheet file: " + ex.getMessage());
-            failWithoutRows(kind, source, wrapped.code(), wrapped.getMessage());
+            failWithoutRows(kind, source, wrapped.code(), wrapped.getMessage(), alert);
             throw wrapped;
         }
-        return persist(kind, source, rows, recompute);
+        return persist(kind, source, rows, recompute, alert, countryMap);
     }
 
-    private SyncResult persist(String kind, Source source, List<ReportRow> rows, boolean recompute) {
+    private SyncResult persist(
+            String kind,
+            Source source,
+            List<ReportRow> rows,
+            boolean recompute,
+            boolean alert,
+            CountryMap countryMap) {
         Instant now = clock.instant();
-        String hash = hashRows(rows);
+        GbsProcessCatalog catalog;
+        List<ReportRow> effective = rows;
+        List<PendingCountryIssue> countryIssues = List.of();
+        try {
+            catalog = processCatalogs.load();
+            if ("MONTHLY".equals(kind)) {
+                CountryMap map = countryMap != null ? countryMap : countries.load();
+                MappedMonthly mapped = mapMonthly(rows, map, catalog);
+                effective = mapped.rows();
+                countryIssues = mapped.issues();
+            }
+        } catch (ApiException ex) {
+            failWithoutRows(kind, source, ex.code(), ex.getMessage(), alert);
+            throw ex;
+        }
+        String hash = hashRows(effective);
         String center = resolveCenter(source);
         var unchanged = syncRuns.findByKindAndStatusAndCenter(kind, "ACTIVE", center)
                 .filter(active -> hash.equals(active.getDataHash()));
@@ -274,11 +319,10 @@ public class TimesheetSyncService {
         syncRuns.saveAndFlush(run);
         attachAudit(run);
         try {
-            GbsProcessCatalog catalog = processCatalogs.load();
             if ("DAILY".equals(kind)) {
                 TimesheetDailyCalculator.Result computed = dailyCalculator.compute(
-                        run.getId(), rows, now, source.filenameDate(), catalog, resolveCenter(source));
-                return activateOrFail(run, rows.size(), hash, computed.issues(), () -> {
+                        run.getId(), effective, now, source.filenameDate(), catalog, resolveCenter(source));
+                return activateOrFail(run, effective.size(), hash, computed.issues(), () -> {
                     people.saveAll(computed.people());
                     positions.saveAll(computed.positions());
                     parents.saveAll(computed.parents());
@@ -286,8 +330,22 @@ public class TimesheetSyncService {
                 });
             }
             TimesheetMonthlyCalculator.Result computed = monthlyCalculator.compute(
-                    run.getId(), rows, now, source.filenameDate(), catalog, resolveCenter(source));
-            return activateOrFail(run, rows.size(), hash, computed.issues(), () -> {
+                    run.getId(), effective, now, source.filenameDate(), catalog, resolveCenter(source));
+            List<SourceIssue> monthlyIssues = new ArrayList<>(computed.issues());
+            for (PendingCountryIssue pending : countryIssues) {
+                ReportRow row = pending.row();
+                monthlyIssues.add(SourceIssue.error(
+                        run.getId(),
+                        TimesheetSyncErrorCode.UNMAPPED_COUNTRY,
+                        pending.message(),
+                        row.empId(),
+                        row.empCcgid(),
+                        row.empPositionId(),
+                        row.pl3Code(),
+                        row.sourceRow(),
+                        now));
+            }
+            return activateOrFail(run, effective.size(), hash, monthlyIssues, () -> {
                 processes.saveAll(computed.processes());
                 scopes.saveAll(computed.scopes());
                 kpis.saveAll(computed.kpis());
@@ -304,9 +362,36 @@ public class TimesheetSyncService {
             } catch (RuntimeException persistIssue) {
                 log.warn("Timesheet {} could not persist a run-level issue: id={}", kind, run.getId(), persistIssue);
             }
-            notifyFailed(run.getId());
+            if (alert) {
+                notifyFailed(run.getId());
+            }
             throw ex instanceof ApiException ? ex : new ApiException(HttpStatus.CONFLICT, code, message);
         }
+    }
+
+    private MappedMonthly mapMonthly(List<ReportRow> rows, CountryMap map, GbsProcessCatalog catalog) {
+        List<ReportRow> kept = new ArrayList<>();
+        List<PendingCountryIssue> pending = new ArrayList<>();
+        for (ReportRow row : rows) {
+            if (!TimesheetRowValidator.inScope("MONTHLY", row, catalog)
+                    || !TimesheetRowValidator.isCompleteMonthly(row)) {
+                kept.add(row);
+                continue;
+            }
+            CountryMap.Outcome outcome = map.convert(row.carrier(), row.customerCountry());
+            if (!outcome.ok()) {
+                pending.add(new PendingCountryIssue(row, outcome.message()));
+                continue;
+            }
+            kept.add(row.withCustomerCountry(outcome.country()));
+        }
+        return new MappedMonthly(kept, pending);
+    }
+
+    private record MappedMonthly(List<ReportRow> rows, List<PendingCountryIssue> issues) {
+    }
+
+    private record PendingCountryIssue(ReportRow row, String message) {
     }
 
     private LocalDate previewDate(String kind, List<ReportRow> rows) {
@@ -408,7 +493,7 @@ public class TimesheetSyncService {
                 kpisDropped);
     }
 
-    private void failWithoutRows(String kind, Source source, String code, String message) {
+    private void failWithoutRows(String kind, Source source, String code, String message, boolean alert) {
         Instant now = clock.instant();
         LocalDate date = source.filenameDate() != null ? source.filenameDate() : LocalDate.now(clock);
         SourceSnapshot run = SourceSnapshot.startLoading(
@@ -419,7 +504,9 @@ public class TimesheetSyncService {
         syncRuns.save(run);
         attachAudit(run);
         persistRunIssueIfMissing(run.getId(), code, sanitize(message), now);
-        notifyFailed(run.getId());
+        if (alert) {
+            notifyFailed(run.getId());
+        }
     }
 
     private void attachAudit(SourceSnapshot run) {

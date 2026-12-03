@@ -89,9 +89,9 @@ JUnit uses `application-test.yml` only.
 
 Host, SSO callback, `SSO_ENV`, cookie `secure`, forecast base URL
 (`http://rst-forecast-svc.rightsizingtool-{dev,uat,pre,prd}.svc.cluster.local:8000`), and the Timesheet folder
-Dev and UAT read `4.RST/2.UAT`. Pre reads `4.RST/2.5.PRE`. Prod reads `4.RST/3.Production`.
+Dev, UAT, Pre, and Prod read `4.RST/3.Production`.
 SharePoint site, library, GBS Process list, mail from-address, and sync cron are fixed in `application.yml`.
-`mail.redirect-to` is empty in the shared file. Dev and UAT set it to `yanjiafelix@gmail.com`, so those environments send every message there and put the original recipient in the subject. Pre and prod leave it empty, so mail goes to the real recipients.
+`mail.redirect-to` is empty in the shared file. Dev, UAT, Pre, and Prod set it to `yanjiafelix@gmail.com`, so those environments send every message there and put the original recipient in the subject.
 
 dev / uat / pre / prod authenticate with Azure authorization-code + HttpOnly session.
 This machine uses profile `uat` as well. `./scripts/run-local-sso.sh` keeps the
@@ -172,19 +172,25 @@ immediately when valid; they do not pause the Quartz schedule.
 An admin can start the same SharePoint pull from Source Data → Timesheet
 (`POST /api/v1/timesheet/sync/sharepoint`). The request returns while each center
 is still syncing, and the audit actor is the signed-in user. That start rebuilds
-the newest file for every center even when the etag and content hash already
-match the ACTIVE snapshot. A file whose name date is older than the ACTIVE
-snapshot stays unused. The Quartz job still skips unchanged etag and content.
+the newest file for every center even when the etag, content hash, or filename
+date is older than the ACTIVE snapshot. The Quartz job still skips an unchanged
+etag, unchanged content, and an older filename date. Only a Quartz failure sends
+mail. A row that cannot be used is stored as an issue and left out of the result.
+The run fails when the file itself is unreadable or nothing usable remains.
+Monthly customer country comes from `country.mapping.folder`: Carrier plus
+Customer Country must convert to an active name on the REF Customer Country list.
 
 Recurring sync uses Quartz when `timesheet.sync.daily.enabled` or
 `timesheet.sync.monthly.enabled` is true. The uat profile turns both on and reads
-`4.RST/2.UAT`. Cron is system configuration only.
+`4.RST/3.Production`. Cron is system configuration only.
 
 | Property | Default | Purpose |
 | --- | --- | --- |
 | `timesheet.sharepoint.site` | `…/sites/CMA-SharedKPIAutomation` | Timesheet document-library site |
 | `timesheet.sharepoint.library` | `Timesheet` | Document library display name |
-| `timesheet.sharepoint.root` | dev/uat `4.RST/2.UAT`, pre `4.RST/2.5.PRE`, prod `4.RST/3.Production` | RST folder (`Daily`, `Monthly`, `Manual/{Timesheet,Volume,Calendar,Support,CycleTime}`, `Template`) |
+| `timesheet.sharepoint.root` | dev, uat, pre, prod `4.RST/3.Production` | RST folder (`Daily`, `Monthly`, `Manual/{Timesheet,Volume,Calendar,Support,CycleTime}`, `Template`) |
+| `country.sharepoint.list` | `REF Customer Country` | Active customer country names (`Title`, `Status=Active`) |
+| `country.mapping.folder` | `4.RST/3.Production/Country Mapping` | Carrier and Customer Country workbook shared by every runtime profile |
 | `timesheet.sync.daily.enabled` | `false` | Register Daily Quartz job |
 | `timesheet.sync.daily.cron` | `0 0 6 * * ?` | Daily Quartz cron |
 | `timesheet.sync.monthly.enabled` | `false` | Register Monthly Quartz job |
@@ -202,9 +208,9 @@ or `Sites.Read.All`). Live check:
 
 On a scheduled run, the same `driveItemId` + `etag` on the same business date,
 or the same content hash, skips cutover. An older filename date than the ACTIVE
-snapshot is also skipped, including when an admin starts the SharePoint sync.
-Required-field and `DATE_MISMATCH` issues fail the run. Old ACTIVE headers are
-archived, not deleted.
+snapshot is skipped for that scheduled run. An admin SharePoint start replaces
+the ACTIVE snapshot with the newest file in the folder. A single bad row does
+not fail the file. Old ACTIVE headers are archived, not deleted.
 
 ## Verification
 

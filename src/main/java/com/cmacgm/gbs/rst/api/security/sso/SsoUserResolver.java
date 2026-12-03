@@ -71,7 +71,7 @@ public class SsoUserResolver {
         }
 
         UserExpansion user = null;
-        if (ssoNames.contains("USER")) {
+        if (ssoNames.isEmpty() || ssoNames.contains("USER")) {
             user = expandUser(ccgid);
             productRoles.addAll(user.roles());
         }
@@ -126,7 +126,7 @@ public class SsoUserResolver {
             if (center == null) {
                 throw new SsoException(
                         "sso-center-invalid",
-                        "Timesheet center is missing or is not a known GBS Center.");
+                        "Center is missing or is not a known GBS Center.");
             }
             return new UserExpansion(Set.copyOf(roles), center, displayName, email, null, null);
         }
@@ -137,7 +137,7 @@ public class SsoUserResolver {
                     displayName,
                     email,
                     "sso-timesheet-missing",
-                    "CCGID is not in the ACTIVE Daily Timesheet.");
+                    "CCGID is not in the active organization data.");
         }
         return new UserExpansion(
                 Set.of(),
@@ -145,7 +145,7 @@ public class SsoUserResolver {
                 displayName,
                 email,
                 "sso-timesheet-role",
-                "Timesheet role is not AGENT, SUPERVISOR, SR_MANAGER, or DOMAIN_HEAD,"
+                "Organization role is not AGENT, SUPERVISOR, SR_MANAGER, or DOMAIN_HEAD,"
                         + " and Center Roles has no CDH/LTH assignment.");
     }
 
@@ -170,7 +170,7 @@ public class SsoUserResolver {
         if (center == null) {
             throw new SsoException(
                     "sso-center-invalid",
-                    "Timesheet center is missing or is not a known GBS Center.");
+                    "Center is missing or is not a known GBS Center.");
         }
         return center;
     }

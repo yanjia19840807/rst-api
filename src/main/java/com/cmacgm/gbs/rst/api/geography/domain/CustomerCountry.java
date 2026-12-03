@@ -5,7 +5,7 @@ import jakarta.persistence.Entity;
 import jakarta.persistence.Id;
 import jakarta.persistence.Table;
 
-/** Fixed Customer Country catalog. Timesheet sync does not maintain this table. */
+/** Active REF Customer Country names. The list is refreshed when a user opens it. */
 @Entity
 @Table(name = "customer_country")
 public class CustomerCountry {

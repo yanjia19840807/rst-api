@@ -31,6 +31,41 @@ class SsoUserResolverTests {
     private DomainHeadConfigService domainHeads;
 
     @Test
+    void emptyRolesDefaultToTheTimesheetUser() {
+        when(workforce.findActiveProductSeat("S00596242"))
+                .thenReturn(Optional.of(new TimesheetReadService.ProductSeat(
+                        Set.of("AGENT"), "GBS CHINA", "ZHANG Baron", "baron@cma-cgm.com")));
+        SsoUserResolver resolver = resolver("UAT");
+
+        var principal = resolver.resolve(token(
+                "S00596242",
+                List.of(),
+                "ZHANG Baron",
+                "baron@cma-cgm.com",
+                null));
+
+        assertThat(principal.roles()).containsExactly(RstRoles.AGENT);
+        assertThat(principal.center()).isEqualTo("GBS CHINA");
+    }
+
+    @Test
+    void emptyRolesStillRequireATimesheetPerson() {
+        when(workforce.findActiveProductSeat("S009")).thenReturn(Optional.empty());
+        when(workforce.findActivePerson("S009")).thenReturn(Optional.empty());
+        SsoUserResolver resolver = resolver("UAT");
+
+        assertThatThrownBy(() -> resolver.resolve(token(
+                        "S009",
+                        List.of(),
+                        "Missing",
+                        "m@cma-cgm.com",
+                        null)))
+                .isInstanceOf(SsoException.class)
+                .extracting(ex -> ((SsoException) ex).code())
+                .isEqualTo("sso-timesheet-missing");
+    }
+
+    @Test
     void userReadsTimesheetSeat() {
         when(workforce.findActiveProductSeat("S00596242"))
                 .thenReturn(Optional.of(new TimesheetReadService.ProductSeat(

@@ -91,6 +91,15 @@ timesheet:
       enabled: ${TIMESHEET_SYNC_MONTHLY_ENABLED:false}
       cron: "0 30 6 * * ?"
 
+country:
+  sharepoint:
+    site: https://cmacgmgroup.sharepoint.com/sites/CMA-GlobalBusinessServices
+    list: REF Customer Country
+  mapping:
+    site: https://cmacgmgroup.sharepoint.com/sites/CMA-SharedKPIAutomation
+    library: Timesheet
+    folder: 4.RST/3.Production/Country Mapping
+
 process:
   remote: ${PROCESS_REMOTE:false}
   classpath-location: timesheet/GBS Process.csv

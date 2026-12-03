@@ -215,7 +215,7 @@ public class TimesheetReportParser {
                 optionalText(excelValue(excelRow, headers, "pl3_code")),
                 optionalText(excelValue(excelRow, headers, "pl3")),
                 optionalText(excelValue(excelRow, headers, "carrier")),
-                CustomerCountry.canonical(optionalText(excelValue(excelRow, headers, "customer_country"))),
+                optionalText(excelValue(excelRow, headers, "customer_country")),
                 parseHc(excelValue(excelRow, headers, "hc")),
             optionalText(excelValue(excelRow, headers, "management_or_production")),
             optionalText(excelValue(excelRow, headers, "cost_type")),
@@ -252,7 +252,7 @@ public class TimesheetReportParser {
                 optionalText(csvValue(cells, headers, "pl3_code")),
                 optionalText(csvValue(cells, headers, "pl3")),
                 optionalText(csvValue(cells, headers, "carrier")),
-                CustomerCountry.canonical(optionalText(csvValue(cells, headers, "customer_country"))),
+                optionalText(csvValue(cells, headers, "customer_country")),
                 parseHc(csvValue(cells, headers, "hc")),
             optionalText(csvValue(cells, headers, "management_or_production")),
             optionalText(csvValue(cells, headers, "cost_type")),
@@ -464,6 +464,47 @@ public class TimesheetReportParser {
             String managementOrProduction,
             String costType,
             String empJobRole) {
+
+        /**
+         * @param customerCountry country stored on this row
+         * @return copy with that country
+         */
+        public ReportRow withCustomerCountry(String customerCountry) {
+            return new ReportRow(
+                    sourceRow,
+                    date,
+                    month,
+                    empId,
+                    empCcgid,
+                    empName,
+                    empEmail,
+                    empPositionId,
+                    supervisorId,
+                    supervisorCcgid,
+                    supervisorName,
+                    supervisorPositionId,
+                    srManagerId,
+                    srManagerCcgid,
+                    srManagerName,
+                    srManagerPositionId,
+                    domainHeadId,
+                    domainHeadCcgid,
+                    domainHeadName,
+                    domainHeadPositionId,
+                    center,
+                    site,
+                    domain,
+                    pl1,
+                    pl2,
+                    pl3Code,
+                    pl3Name,
+                    carrier,
+                    customerCountry,
+                    hc,
+                    managementOrProduction,
+                    costType,
+                    empJobRole);
+        }
     }
 
     /**

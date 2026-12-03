@@ -14,9 +14,9 @@ import jakarta.persistence.Transient;
 import org.springframework.data.domain.Persistable;
 
 /**
- * One ERROR from a Timesheet sync. Monthly {@code MISSING_FIELD} and
- * {@code INVALID_HC} fail the run. A Daily row with an empty employee
- * identity is skipped. Daily empty hierarchy cells stay advisory.
+ * One ERROR from a source import. A missing file, a missing required column,
+ * or an empty result fails the run. A problem on one row is stored and that
+ * row is left out.
  */
 @Entity
 @Table(name = "source_issue")

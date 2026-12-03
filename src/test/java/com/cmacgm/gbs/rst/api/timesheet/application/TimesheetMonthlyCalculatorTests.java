@@ -78,7 +78,7 @@ class TimesheetMonthlyCalculatorTests {
         assertThat(result.issues())
                 .extracting(SourceIssue::getMessage)
                 .containsExactly("Missing emp_ccgid.");
-        assertThat(result.issues()).allMatch(issue -> !TimesheetRowValidator.isAdvisory(issue, "MONTHLY"));
+        assertThat(result.issues()).allMatch(issue -> TimesheetRowValidator.isAdvisory(issue, "MONTHLY"));
         assertThat(result.scopes())
                 .extracting(SupervisorProcess::getSupervisorPositionId)
                 .containsExactly("POS-SUP-1");
@@ -227,7 +227,10 @@ class TimesheetMonthlyCalculatorTests {
 
         assertThat(result.issues())
                 .extracting(SourceIssue::getCode, SourceIssue::getMessage)
-                .containsExactly(org.assertj.core.groups.Tuple.tuple("INVALID_HC", "hc is not a valid number."));
+                .containsExactly(
+                        org.assertj.core.groups.Tuple.tuple("INVALID_HC", "hc is not a valid number."),
+                        org.assertj.core.groups.Tuple.tuple(
+                                "EMPTY_FILE", "Monthly file produced no scope or KPI rows."));
         assertThat(result.kpis()).isEmpty();
     }
 
@@ -248,7 +251,7 @@ class TimesheetMonthlyCalculatorTests {
     }
 
     @Test
-    void sumsNumberedCustomerCountrySlicesOntoOneKey() {
+    void keepsDistinctCustomerCountryText() {
         String headers = "month,emp_emp_id,emp_ccgid,emp_name,emp_email,emp_position_id,"
                 + "supervisor_emp_id,supervisor_ccgid,supervisor_name,supervisor_position_id,"
                 + "sr_manager_emp_id,sr_manager_ccgid,sr_manager_name,sr_manager_position_id,"
@@ -282,8 +285,11 @@ class TimesheetMonthlyCalculatorTests {
         assertThat(result.kpis())
                 .extracting(SupervisorDeliveryHc::getCustomerCountry, SupervisorDeliveryHc::getHc)
                 .containsExactlyInAnyOrder(
-                        org.assertj.core.groups.Tuple.tuple("MALAYSIA", new BigDecimal("1.000000")),
-                        org.assertj.core.groups.Tuple.tuple("BOLLORE CHINA", new BigDecimal("1.000000")),
+                        org.assertj.core.groups.Tuple.tuple("MALAYSIA 1", new BigDecimal("0.200000")),
+                        org.assertj.core.groups.Tuple.tuple("MALAYSIA 3", new BigDecimal("0.300000")),
+                        org.assertj.core.groups.Tuple.tuple("MALAYSIA", new BigDecimal("0.500000")),
+                        org.assertj.core.groups.Tuple.tuple("BOLLORE CHINA 1", new BigDecimal("0.400000")),
+                        org.assertj.core.groups.Tuple.tuple("BOLLORE CHINA 2", new BigDecimal("0.600000")),
                         org.assertj.core.groups.Tuple.tuple("CHINA", new BigDecimal("1.000000")));
     }
 

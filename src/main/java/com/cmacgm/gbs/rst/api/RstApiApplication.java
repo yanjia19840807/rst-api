@@ -1,5 +1,6 @@
 package com.cmacgm.gbs.rst.api;
 
+import com.cmacgm.gbs.rst.api.country.CountryProperties;
 import com.cmacgm.gbs.rst.api.forecast.ForecastProperties;
 import com.cmacgm.gbs.rst.api.graph.MicrosoftGraphProperties;
 import com.cmacgm.gbs.rst.api.mail.application.MailProperties;
@@ -12,6 +13,7 @@ import org.springframework.boot.context.properties.EnableConfigurationProperties
 
 @SpringBootApplication
 @EnableConfigurationProperties({
+		CountryProperties.class,
 		ForecastProperties.class,
 		MicrosoftGraphProperties.class,
 		TimesheetSharePointProperties.class,

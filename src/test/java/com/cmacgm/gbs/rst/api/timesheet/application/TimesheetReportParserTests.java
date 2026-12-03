@@ -124,7 +124,7 @@ class TimesheetReportParserTests {
     }
 
     @Test
-    void foldsNumberedCustomerCountryOntoTheBaseName() {
+    void keepsTheCustomerCountryText() {
         String csv = HEADERS
                 + "\n202607" + BODY.replace(",MY,", ",MALAYSIA 1,")
                 + "\n202607" + BODY.replace(",MY,", ",MALAYSIA,")
@@ -137,6 +137,6 @@ class TimesheetReportParserTests {
 
         assertThat(rows)
                 .extracting(TimesheetReportParser.ReportRow::customerCountry)
-                .containsExactly("MALAYSIA", "MALAYSIA", "BOLLORE CHINA", "HONG KONG SAR, CHINA");
+                .containsExactly("MALAYSIA 1", "MALAYSIA", "BOLLORE CHINA 6", "HONG KONG SAR, CHINA");
     }
 }

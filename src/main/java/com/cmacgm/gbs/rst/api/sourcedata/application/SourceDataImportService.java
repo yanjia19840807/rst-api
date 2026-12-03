@@ -6,6 +6,7 @@ import java.security.NoSuchAlgorithmException;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.LocalDate;
+import java.util.ArrayList;
 import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -22,8 +23,11 @@ import org.springframework.transaction.support.TransactionTemplate;
 
 import com.cmacgm.gbs.rst.api.audit.application.AuditRecorder;
 import com.cmacgm.gbs.rst.api.common.error.ApiException;
+import com.cmacgm.gbs.rst.api.country.CountryMap;
+import com.cmacgm.gbs.rst.api.country.CountryStandards;
 import com.cmacgm.gbs.rst.api.security.RstCenters;
 import com.cmacgm.gbs.rst.api.sourcedata.application.SharedKpiCalculator.SiteRef;
+import com.cmacgm.gbs.rst.api.sourcedata.application.SharedKpiWorkbookParser.KpiRow;
 import com.cmacgm.gbs.rst.api.sourcedata.domain.CenterSource;
 import com.cmacgm.gbs.rst.api.sourcedata.domain.GbsSiteCode;
 import com.cmacgm.gbs.rst.api.sourcedata.persistence.CenterDeliveryHcRepository;
@@ -72,6 +76,7 @@ public class SourceDataImportService {
     private final Clock clock;
     private final AuditRecorder audits;
     private final TimesheetSourceResolver sources;
+    private final CountryStandards countries;
 
     /**
      * @param myHrParser MyHR workbook
@@ -93,6 +98,7 @@ public class SourceDataImportService {
      * @param clock timestamps
      * @param audits upload audit
      * @param sources original file storage
+     * @param countries REF Customer Country and Country Mapping
      */
     public SourceDataImportService(
             MyHrWorkbookParser myHrParser,
@@ -113,7 +119,8 @@ public class SourceDataImportService {
             PlatformTransactionManager transactionManager,
             Clock clock,
             AuditRecorder audits,
-            TimesheetSourceResolver sources) {
+            TimesheetSourceResolver sources,
+            CountryStandards countries) {
         this.myHrParser = myHrParser;
         this.skpiParser = skpiParser;
         this.myHrCalculator = myHrCalculator;
@@ -133,6 +140,7 @@ public class SourceDataImportService {
         this.clock = clock;
         this.audits = audits;
         this.sources = sources;
+        this.countries = countries;
     }
 
     private record StoredFile(String fileName, String driveItemId, String etag) {
@@ -217,16 +225,26 @@ public class SourceDataImportService {
             throw new ApiException(HttpStatus.CONFLICT, TimesheetSyncErrorCode.PERIOD_MISMATCH.code(), periodError);
         }
         String period = SharedKpiCalculator.period(rows);
+        CountryMap countryMap;
+        try {
+            countryMap = countries.load();
+        } catch (ApiException ex) {
+            failWithoutRows(kind, stored, ex.code(), ex.getMessage());
+            throw ex;
+        }
         SourceSnapshot run = start(
                 kind, SharedKpiCalculator.syncDate(period, LocalDate.now(clock)), period, stored);
         try {
+            List<SourceIssue> countryIssues = new ArrayList<>();
+            List<KpiRow> mapped = mapCountries(run.getId(), rows, countryMap, countryIssues);
             SharedKpiCalculator.Result computed = skpiCalculator.compute(
                     run.getId(),
-                    rows,
+                    mapped,
                     siteMap(),
                     centers.centersWith(CenterSource.MYHR_SKPI),
                     processCatalogs.loadDetailed(),
                     clock.instant());
+            computed.issues().addAll(countryIssues);
             if (!computed.activate()) {
                 reject(run, computed.issues());
             }
@@ -239,6 +257,38 @@ public class SourceDataImportService {
         } catch (RuntimeException ex) {
             return failUnexpected(kind, run, ex);
         }
+    }
+
+    private List<KpiRow> mapCountries(
+            UUID runId, List<KpiRow> rows, CountryMap countryMap, List<SourceIssue> issues) {
+        List<KpiRow> kept = new ArrayList<>();
+        Instant now = clock.instant();
+        for (KpiRow row : rows) {
+            CountryMap.Outcome outcome = countryMap.convert(row.carrier(), row.country());
+            if (!outcome.ok()) {
+                issues.add(SourceIssue.error(
+                        runId,
+                        TimesheetSyncErrorCode.UNMAPPED_COUNTRY,
+                        outcome.message(),
+                        null,
+                        null,
+                        null,
+                        null,
+                        row.sourceRow(),
+                        now));
+                continue;
+            }
+            kept.add(new KpiRow(
+                    row.sourceRow(),
+                    row.period(),
+                    row.carrier(),
+                    row.gbsSite(),
+                    row.domain(),
+                    row.process(),
+                    outcome.country(),
+                    row.deliveryHc()));
+        }
+        return kept;
     }
 
     private Map<String, SiteRef> siteMap() {

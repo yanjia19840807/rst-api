@@ -24,6 +24,8 @@ import java.util.concurrent.atomic.AtomicInteger;
 
 import com.cmacgm.gbs.rst.api.audit.application.AuditRecorder;
 import com.cmacgm.gbs.rst.api.audit.domain.AuditAction;
+import com.cmacgm.gbs.rst.api.country.CountryMap;
+import com.cmacgm.gbs.rst.api.country.CountryStandards;
 import com.cmacgm.gbs.rst.api.audit.domain.AuditEntityType;
 import com.cmacgm.gbs.rst.api.audit.domain.AuditEvent;
 import com.cmacgm.gbs.rst.api.common.error.ApiException;
@@ -87,6 +89,7 @@ class TimesheetSyncServiceTests {
                 new TimesheetReportParser(),
                 new TimesheetDailyCalculator(),
                 new TimesheetMonthlyCalculator(),
+                rawCountries(),
                 sources,
                 GbsProcessCatalogSource.of(GbsProcessCatalog.allowing("PL3")),
                 syncRuns,
@@ -165,6 +168,7 @@ class TimesheetSyncServiceTests {
                 new TimesheetReportParser(),
                 new TimesheetDailyCalculator(),
                 new TimesheetMonthlyCalculator(),
+                rawCountries(),
                 china,
                 GbsProcessCatalogSource.of(GbsProcessCatalog.allowing("PL3")),
                 syncRunRepository(),
@@ -222,6 +226,7 @@ class TimesheetSyncServiceTests {
                 new TimesheetReportParser(),
                 new TimesheetDailyCalculator(),
                 new TimesheetMonthlyCalculator(),
+                rawCountries(),
                 replacement,
                 GbsProcessCatalogSource.of(GbsProcessCatalog.allowing("PL3")),
                 proxy(SourceSnapshotRepository.class, (proxy, method, args) ->
@@ -296,6 +301,7 @@ class TimesheetSyncServiceTests {
                 new TimesheetReportParser(),
                 new TimesheetDailyCalculator(),
                 new TimesheetMonthlyCalculator(),
+                rawCountries(),
                 manual,
                 GbsProcessCatalogSource.of(GbsProcessCatalog.allowing("PL3")),
                 proxy(SourceSnapshotRepository.class, (proxy, method, args) ->
@@ -385,7 +391,7 @@ class TimesheetSyncServiceTests {
     }
 
     @Test
-    void manualSharePointSyncStillSkipsAnOlderFile() {
+    void scheduledSyncSkipsAnOlderFile() {
         TimesheetSyncService.SyncResult first = service.sync("MONTHLY").getFirst();
         service = serviceWith(sourceReturning(new Source(
                 "Monthly Report of 202605(GBS INDIA).csv",
@@ -395,11 +401,30 @@ class TimesheetSyncServiceTests {
                 "SHAREPOINT",
                 LocalDate.of(2026, 5, 31))));
 
-        TimesheetSyncService.SyncResult second = service.syncFromSharePoint("MONTHLY", true).getFirst();
+        TimesheetSyncService.SyncResult second = service.sync("MONTHLY").getFirst();
 
         assertThat(second.id()).isEqualTo(first.id());
         assertThat(runStore).hasSize(1);
         assertThat(runStore.get(first.id()).getStatus()).isEqualTo("ACTIVE");
+    }
+
+    @Test
+    void manualSharePointSyncReplacesAnOlderFile() {
+        TimesheetSyncService.SyncResult first = service.sync("MONTHLY").getFirst();
+        service = serviceWith(sourceReturning(new Source(
+                "Monthly Report of 202605(GBS INDIA).csv",
+                TimesheetSyncServiceTests.class.getResourceAsStream("/timesheet/monthly-sample.csv"),
+                "drive-monthly-old",
+                "etag-monthly-old",
+                "SHAREPOINT",
+                LocalDate.of(2026, 5, 31))));
+
+        TimesheetSyncService.SyncResult second = service.syncFromSharePoint("MONTHLY", true).getFirst();
+
+        assertThat(second.id()).isNotEqualTo(first.id());
+        assertThat(second.syncDate()).isEqualTo(LocalDate.of(2026, 5, 31));
+        assertThat(runStore.get(first.id()).getStatus()).isEqualTo("ARCHIVED");
+        assertThat(runStore.get(second.id()).getStatus()).isEqualTo("ACTIVE");
     }
 
     @Test
@@ -465,6 +490,7 @@ class TimesheetSyncServiceTests {
                 new TimesheetReportParser(),
                 new TimesheetDailyCalculator(),
                 new TimesheetMonthlyCalculator(),
+                rawCountries(),
                 sources,
                 GbsProcessCatalogSource.of(GbsProcessCatalog.allowing("PL3")),
                 syncRuns,
@@ -487,7 +513,7 @@ class TimesheetSyncServiceTests {
     }
 
     @Test
-    void missingFieldOnMonthlyRstFailsTheRun() {
+    void missingFieldOnOneMonthlyRowKeepsTheRest() {
         AtomicInteger mails = new AtomicInteger();
         List<SourceIssue> savedIssues = new ArrayList<>();
         TimesheetSourceResolver sources = new TimesheetSourceResolver(
@@ -519,6 +545,7 @@ class TimesheetSyncServiceTests {
                 new TimesheetReportParser(),
                 new TimesheetDailyCalculator(),
                 new TimesheetMonthlyCalculator(),
+                rawCountries(),
                 sources,
                 GbsProcessCatalogSource.of(GbsProcessCatalog.allowing("PL3")),
                 proxy(SourceSnapshotRepository.class, (proxy, method, args) ->
@@ -564,12 +591,17 @@ class TimesheetSyncServiceTests {
                 notifier,
                 stubAudits());
 
-        assertThatThrownBy(() -> tolerant.sync("MONTHLY")).isInstanceOf(ApiException.class);
-        assertThat(mails.get()).isEqualTo(1);
-        assertThat(runStore.values()).hasSize(1).allMatch(run -> "FAILED".equals(run.getStatus()));
+        TimesheetSyncService.SyncResult result = tolerant.sync("MONTHLY").getFirst();
+
+        assertThat(result.status()).isEqualTo("ACTIVE");
+        assertThat(mails.get()).isZero();
         assertThat(savedIssues).extracting(SourceIssue::getCode).containsExactly("MISSING_FIELD");
-        assertThat(savedScopes).isEmpty();
-        assertThat(savedKpis).isEmpty();
+        assertThat(savedScopes).isNotEmpty();
+        assertThat(savedKpis).isNotEmpty();
+    }
+
+    private static CountryStandards rawCountries() {
+        return () -> CountryMap.keepingRaw();
     }
 
     private static AuditRecorder stubAudits() {
@@ -637,6 +669,7 @@ class TimesheetSyncServiceTests {
                 new TimesheetReportParser(),
                 new TimesheetDailyCalculator(),
                 new TimesheetMonthlyCalculator(),
+                rawCountries(),
                 sources,
                 GbsProcessCatalogSource.of(GbsProcessCatalog.allowing("PL3")),
                 syncRunRepository(),

@@ -21,8 +21,8 @@ import com.cmacgm.gbs.rst.api.timesheet.domain.TimesheetSyncErrorCode;
 /**
  * Builds Monthly scope and Delivery HC from complete RST-applicable
  * Production + Productive rows. Other rows are ignored. Date and Center
- * come from the file name. A missing or invalid required cell on a kept
- * row fails the whole run. Agent access is derived at read time from
+ * come from the file name. A row with a missing or invalid cell is recorded
+ * and left out. The run fails when no scope or KPI remains. Agent access is derived at read time from
  * Daily positions and these scopes.
  */
 @Component
@@ -167,7 +167,9 @@ public class TimesheetMonthlyCalculator {
                     null,
                     now));
         }
-        if (scopes.isEmpty() && totals.isEmpty() && issues.isEmpty()) {
+        if (scopes.isEmpty() && totals.isEmpty()
+                && issues.stream().noneMatch(issue ->
+                        TimesheetSyncErrorCode.EMPTY_FILE.code().equals(issue.getCode()))) {
             issues.add(SourceIssue.error(
                     runId,
                     TimesheetSyncErrorCode.EMPTY_FILE,

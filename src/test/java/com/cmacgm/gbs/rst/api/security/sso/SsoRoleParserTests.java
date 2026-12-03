@@ -60,10 +60,9 @@ class SsoRoleParserTests {
     }
 
     @Test
-    void parseNamesFailsWhenNoRstRoles() {
-        assertThatThrownBy(() -> SsoRoleParser.parseNames(List.of("Some.Other.Role"), "UAT"))
-                .isInstanceOf(SsoException.class)
-                .extracting(ex -> ((SsoException) ex).code())
-                .isEqualTo("sso-role-missing");
+    void parseNamesIsEmptyWhenNoRstRoles() {
+        assertThat(SsoRoleParser.parseNames(List.of("Some.Other.Role"), "UAT")).isEmpty();
+        assertThat(SsoRoleParser.parseNames(List.of(), "UAT")).isEmpty();
+        assertThat(SsoRoleParser.parseNames(null, "UAT")).isEmpty();
     }
 }

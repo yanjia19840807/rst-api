@@ -50,16 +50,18 @@ public final class SsoRoleParser {
 
     /**
      * Collects all RST App Role names that match the current deployment env.
-     * Non-RST claims and wrong-env RST roles are skipped. Fails when none remain.
+     * Non-RST claims are skipped. An empty result means the token has no role for
+     * this environment, and the caller treats that as USER. A role for another
+     * environment still fails.
      *
      * @param rawRoles token {@code roles} claim values
      * @param expectedEnv current deployment
-     * @return SSO names such as {@code USER}, {@code ADMIN}
+     * @return SSO names such as {@code USER}, {@code ADMIN}; empty when none match
      */
     public static Set<String> parseNames(Collection<String> rawRoles, String expectedEnv) {
         String expected = requireExpectedEnv(expectedEnv);
         if (rawRoles == null || rawRoles.isEmpty()) {
-            throw new SsoException("sso-role-missing", "SSO role is missing.");
+            return Set.of();
         }
         Set<String> matched = new LinkedHashSet<>();
         boolean sawWrongEnv = false;
@@ -80,7 +82,7 @@ public final class SsoRoleParser {
         if (sawWrongEnv) {
             throw new SsoException("sso-env-mismatch", "SSO role does not match this environment.");
         }
-        throw new SsoException("sso-role-missing", "SSO role is missing.");
+        return Set.of();
     }
 
     /**

@@ -31,6 +31,7 @@ process:
 
 mail:
   enabled: ${MAIL_ENABLED:true}
+  redirect-to: yanjiafelix@gmail.com
 
 forecast:
   base-url: http://rst-forecast-svc.rightsizingtool-prd.svc.cluster.local:8000

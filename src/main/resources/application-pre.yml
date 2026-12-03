@@ -24,13 +24,14 @@ springdoc:
 
 timesheet:
   sharepoint:
-    root: 4.RST/2.5.PRE
+    root: 4.RST/3.Production
 
 process:
   remote: true
 
 mail:
   enabled: ${MAIL_ENABLED:true}
+  redirect-to: yanjiafelix@gmail.com
 
 forecast:
   base-url: http://rst-forecast-svc.rightsizingtool-pre.svc.cluster.local:8000

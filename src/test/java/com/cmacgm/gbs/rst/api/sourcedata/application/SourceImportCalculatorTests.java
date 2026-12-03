@@ -139,8 +139,8 @@ class SourceImportCalculatorTests {
                 "BEIRUT", new SiteRef("LBBRT", RstCenters.GBS_LEBANON));
 
         SharedKpiCalculator.Result result = skpi.compute(RUN, List.of(
-                kpi(2, "Chennai-1", "Standard Bookings", "CMA CGM", "China", "1.5", "FINANCE"),
-                kpi(3, "chennai-3", "Standard Bookings", "cma cgm", "china", "2", "Finance"),
+                kpi(2, "Chennai-1", "Standard Bookings", "CMA CGM", "CHINA", "1.5", "FINANCE"),
+                kpi(3, "chennai-3", "Standard Bookings", "cma cgm", "CHINA", "2", "Finance"),
                 kpi(4, "CHONGQING", "Standard Bookings", "CMA CGM", "China", "9", "Finance"),
                 kpi(5, "Infosys", "Standard Bookings", "CMA CGM", "India", "4", "Finance"),
                 kpi(6, "BEIRUT", "Standard Bookings", "CMA CGM", "Lebanon", "nope", "Finance"),
@@ -163,7 +163,7 @@ class SourceImportCalculatorTests {
                 .extracting(process -> process.getDomain())
                 .containsExactly("Shipping Ops, Log & Interm");
         assertThat(result.issues()).extracting(SourceIssue::getCode)
-                .containsExactly("UNMAPPED_SITE", "INVALID_HC");
+                .containsExactly("UNMAPPED_SITE", "INVALID_HC", "MISSING_FIELD");
         assertThat(SharedKpiCalculator.periodError(List.of(
                 kpi(2, "Chennai-1", "Standard Bookings", "CMA CGM", "China", "1.5", "FINANCE"))))
                 .isNull();

@@ -22,28 +22,23 @@ import com.cmacgm.gbs.rst.api.timesheet.domain.SourceIssue;
  * complete row still build positions. Daily date and Center come from the
  * file name. Daily never validates {@code hc}.
  *
- * <p>Monthly {@code INVALID_HC} and Monthly {@code MISSING_FIELD} fail the
- * run. A Daily row missing employee id, CCGID, name, or position is
- * skipped and recorded. Daily empty supervisor / Sr Manager cells and
- * {@code HIERARCHY_CONFLICT} stay advisory. Daily does not treat one
- * person on two seats as a conflict. Historical {@code ASSIGNMENT_CONFLICT}
- * stays advisory.
+ * <p>A missing required column, an unreadable file, a missing file date, or
+ * an empty result fails the run. A problem on one row is recorded and that
+ * row is left out. Daily does not treat one person on two seats as a conflict.
  */
 final class TimesheetRowValidator {
 
-    private static final Set<String> DAILY_ADVISORY_MISSING_FIELDS = Set.of(
-            "emp_emp_id",
-            "emp_ccgid",
-            "emp_name",
-            "emp_position_id",
-            "supervisor_emp_id",
-            "supervisor_ccgid",
-            "supervisor_name",
-            "supervisor_position_id",
-            "sr_manager_emp_id",
-            "sr_manager_ccgid",
-            "sr_manager_name",
-            "sr_manager_position_id");
+    private static final Set<String> FORMAL_CODES = Set.of(
+            TimesheetSyncErrorCode.INVALID_HEADER.code(),
+            TimesheetSyncErrorCode.EMPTY_FILE.code(),
+            TimesheetSyncErrorCode.INVALID_DATE.code(),
+            TimesheetSyncErrorCode.INVALID_MONTH.code(),
+            TimesheetSyncErrorCode.SOURCE_UNAVAILABLE.code(),
+            TimesheetSyncErrorCode.CUTOVER_CONFLICT.code(),
+            TimesheetSyncErrorCode.COUNT_MISMATCH.code(),
+            TimesheetSyncErrorCode.PERIOD_MISMATCH.code(),
+            TimesheetSyncErrorCode.DATE_MISMATCH.code(),
+            TimesheetSyncErrorCode.AMBIGUOUS_SOURCE.code());
 
     private TimesheetRowValidator() {
     }
@@ -229,12 +224,10 @@ final class TimesheetRowValidator {
 
     /**
      * Whether this issue should be stored without failing the run.
-     * Historical {@code ASSIGNMENT_CONFLICT} stays advisory. Daily empty
-     * employee identity cells, hierarchy cells, and dual parents are
-     * advisory.
+     * File format and an empty result fail the run. A single row does not.
      *
      * @param issue persisted or computed issue
-     * @return true when the code is advisory for Daily
+     * @return true when the code does not fail the run
      */
     static boolean isAdvisory(SourceIssue issue) {
         return isAdvisory(issue, "DAILY");
@@ -244,30 +237,11 @@ final class TimesheetRowValidator {
      * Whether this issue should be stored without failing the run.
      *
      * @param issue persisted or computed issue
-     * @param kind DAILY or MONTHLY
-     * @return true when the code is advisory for this kind
+     * @param kind DAILY or MONTHLY; row issues are advisory for both
+     * @return true when the code does not fail the run
      */
     static boolean isAdvisory(SourceIssue issue, String kind) {
-        String code = issue.getCode();
-        if (TimesheetSyncErrorCode.ASSIGNMENT_CONFLICT.code().equals(code)) {
-            return true;
-        }
-        if (!"DAILY".equals(kind)) {
-            return false;
-        }
-        if (TimesheetSyncErrorCode.HIERARCHY_CONFLICT.code().equals(code)) {
-            return true;
-        }
-        return TimesheetSyncErrorCode.MISSING_FIELD.code().equals(code)
-                && isDailyAdvisoryMissingField(issue.getMessage());
-    }
-
-    private static boolean isDailyAdvisoryMissingField(String message) {
-        if (message == null || !message.startsWith("Missing ") || !message.endsWith(".")) {
-            return false;
-        }
-        String field = message.substring("Missing ".length(), message.length() - 1);
-        return DAILY_ADVISORY_MISSING_FIELDS.contains(field);
+        return issue != null && !FORMAL_CODES.contains(issue.getCode());
     }
 
     static LocalDate rowDate(ReportRow row) {

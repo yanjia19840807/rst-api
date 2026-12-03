@@ -194,10 +194,20 @@ public class SharedKpiCalculator {
             }
             Level3 level3 = processesCatalog.level3ByName(processName).orElse(null);
             if (level3 == null) {
+                issues.add(SourceIssue.error(
+                        runId,
+                        TimesheetSyncErrorCode.MISSING_FIELD,
+                        "Process " + processName + " is not an RST GBS Process.",
+                        null,
+                        null,
+                        null,
+                        null,
+                        row.sourceRow(),
+                        now));
                 continue;
             }
             String carrier = SourceValues.upper(row.carrier(), 120);
-            String country = SourceValues.upper(row.country(), 120);
+            String country = SourceValues.fit(row.country(), 120);
             if (carrier == null || country == null) {
                 issues.add(missing(runId, now, row, "Carrier or country is empty."));
                 continue;

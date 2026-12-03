@@ -22,7 +22,7 @@ import com.cmacgm.gbs.rst.api.workforce.WorkforceRead;
 
 /**
  * Resolves a configured CCGID into an {@link RstPrincipal} without persisting a local user row.
- * Display names are taken from the ACTIVE Daily Timesheet snapshot when available.
+ * Display names are taken from the active organization data when available.
  */
 @Service
 @Profile({"uat", "test"})
@@ -67,7 +67,7 @@ public class DevIdentityService {
             throw new ApiException(
                     HttpStatus.BAD_REQUEST,
                     "dev-identity-roles-missing",
-                    "CCGID has no ACTIVE Daily role or Center Roles CDH/LTH assignment.");
+                    "CCGID has no active organization role or Center Roles CDH/LTH assignment.");
         }
         return Set.copyOf(allowed);
     }
@@ -91,7 +91,7 @@ public class DevIdentityService {
         if (displayName == null) {
             displayName = "Dev User " + ccgid;
             log.warn(
-                    "CCG ID {} not found in ACTIVE Daily Timesheet; using synthetic display name for dev login",
+                    "CCG ID {} not found in the active organization data; using synthetic display name for dev login",
                     ccgid);
         }
         String email = ccgid.toLowerCase(Locale.ROOT) + "@dev.local";

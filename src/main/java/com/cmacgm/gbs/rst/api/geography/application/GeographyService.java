@@ -3,12 +3,22 @@ package com.cmacgm.gbs.rst.api.geography.application;
 import java.time.Clock;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
+import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
 import com.cmacgm.gbs.rst.api.common.error.ApiException;
+import com.cmacgm.gbs.rst.api.country.CountryStandards;
 import com.cmacgm.gbs.rst.api.geography.api.dto.GeoGroupView;
 import com.cmacgm.gbs.rst.api.geography.api.dto.SaveGeoGroupRequest;
 import com.cmacgm.gbs.rst.api.geography.domain.CustomerCountry;
@@ -23,30 +33,41 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 /**
- * Fixed Customer Country catalog, admin Regions, and per-user Clusters.
- * Timesheet sync does not write the catalog.
+ * Customer Country catalog from REF Customer Country, admin Regions, and per-user Clusters.
+ * Opening the country list refreshes the catalog. A country that is no longer active
+ * is removed from Regions and Clusters. The groups themselves stay.
  */
 @Service
 public class GeographyService {
 
+    private static final Logger log = LoggerFactory.getLogger(GeographyService.class);
+
     private final CustomerCountryRepository countries;
     private final GeoRegionRepository regions;
     private final GeoClusterRepository clusters;
+    private final CountryStandards standards;
     private final Clock clock;
 
     public GeographyService(
             CustomerCountryRepository countries,
             GeoRegionRepository regions,
             GeoClusterRepository clusters,
+            CountryStandards standards,
             Clock clock) {
         this.countries = countries;
         this.regions = regions;
         this.clusters = clusters;
+        this.standards = standards;
         this.clock = clock;
     }
 
-    @Transactional(readOnly = true)
+    @Transactional
     public List<String> listCountries() {
+        try {
+            refresh(standards.activeTitles());
+        } catch (RuntimeException ex) {
+            log.warn("Customer country list was not refreshed: {}", ex.getMessage());
+        }
         return countries.findAllByOrderByNameAsc().stream().map(CustomerCountry::getName).toList();
     }
 
@@ -198,6 +219,67 @@ public class GeographyService {
                     .ifPresent(cluster -> result.addAll(cluster.getCountries()));
         }
         return result;
+    }
+
+    private void refresh(Set<String> titles) {
+        if (titles == null || titles.isEmpty()) {
+            return;
+        }
+        Map<String, String> byFold = new LinkedHashMap<>();
+        for (String title : titles) {
+            if (title == null || title.isBlank()) {
+                continue;
+            }
+            byFold.putIfAbsent(title.trim().toLowerCase(Locale.ROOT), title.trim());
+        }
+        Set<String> standard = Set.copyOf(byFold.values());
+        for (String title : standard) {
+            if (countries.findById(title).isEmpty()) {
+                countries.save(new CustomerCountry(title));
+            }
+        }
+        Set<String> used = new HashSet<>();
+        for (GeoRegion region : regions.findAllByOrderByNameAsc()) {
+            Set<String> kept = new LinkedHashSet<>();
+            for (String name : region.getCountries()) {
+                String canonical = byFold.get(fold(name));
+                if (canonical != null && used.add(canonical)) {
+                    kept.add(canonical);
+                }
+            }
+            if (!kept.equals(region.getCountries())) {
+                region.rename(region.getName(), kept, "SYSTEM", clock.instant());
+                regions.save(region);
+            }
+        }
+        Map<String, Set<String>> usedByOwner = new HashMap<>();
+        List<GeoCluster> clustersInOrder = new ArrayList<>(clusters.findAll());
+        clustersInOrder.sort(Comparator.comparing(GeoCluster::getOwnerCcgid, Comparator.nullsFirst(String::compareTo))
+                .thenComparing(GeoCluster::getName, String.CASE_INSENSITIVE_ORDER));
+        for (GeoCluster cluster : clustersInOrder) {
+            Set<String> owned = usedByOwner.computeIfAbsent(cluster.getOwnerCcgid(), key -> new HashSet<>());
+            Set<String> kept = new LinkedHashSet<>();
+            for (String name : cluster.getCountries()) {
+                String canonical = byFold.get(fold(name));
+                if (canonical != null && owned.add(canonical)) {
+                    kept.add(canonical);
+                }
+            }
+            if (!kept.equals(cluster.getCountries())) {
+                cluster.rename(cluster.getName(), kept, "SYSTEM", clock.instant());
+                clusters.save(cluster);
+            }
+        }
+        countries.flush();
+        for (CustomerCountry row : countries.findAll()) {
+            if (!standard.contains(row.getName())) {
+                countries.delete(row);
+            }
+        }
+    }
+
+    private static String fold(String value) {
+        return value == null ? "" : value.trim().toLowerCase(Locale.ROOT);
     }
 
     private Set<String> canonicalCountries(List<String> raw) {
