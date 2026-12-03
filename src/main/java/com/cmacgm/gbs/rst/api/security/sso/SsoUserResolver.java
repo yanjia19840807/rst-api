@@ -83,7 +83,7 @@ public class SsoUserResolver {
             throw new SsoException("sso-role-missing", "SSO role is missing.");
         }
 
-        String center = resolveCenter(jwt, productRoles, user);
+        String center = resolveCenter(productRoles, user, ccgid);
         return new RstPrincipal(
                 ccgid,
                 firstNonBlank(user == null ? null : user.displayName(), tokenName),
@@ -149,20 +149,28 @@ public class SsoUserResolver {
                         + " and Center Roles has no CDH/LTH assignment.");
     }
 
-    private static String resolveCenter(Jwt jwt, Set<String> productRoles, UserExpansion user) {
+    /**
+     * USER expansion already carries the ACTIVE Daily center. An SSO LTH with no
+     * such center uses the same person's {@code org_person} row. The token has no
+     * center claim.
+     */
+    private String resolveCenter(Set<String> productRoles, UserExpansion user, String ccgid) {
         if (user != null && user.center() != null) {
             return user.center();
         }
         if (productRoles.contains(RstRoles.LOCAL_TRANSFORMATION_HEAD)) {
-            return requireCenter(jwt);
+            return requirePersonCenter(ccgid);
         }
         return null;
     }
 
-    private static String requireCenter(Jwt jwt) {
-        String center = RstCenters.canonicalize(firstClaim(jwt, "center", "Center"));
+    private String requirePersonCenter(String ccgid) {
+        OrgPerson person = workforce.findActivePerson(ccgid).orElse(null);
+        String center = RstCenters.canonicalize(person == null ? null : person.getCenter());
         if (center == null) {
-            throw new SsoException("sso-center-invalid", "Center is missing or is not a known GBS Center.");
+            throw new SsoException(
+                    "sso-center-invalid",
+                    "Timesheet center is missing or is not a known GBS Center.");
         }
         return center;
     }

@@ -68,7 +68,9 @@ class SsoUserResolverTests {
     }
 
     @Test
-    void localTransformationHeadUsesTokenCenter() {
+    void localTransformationHeadUsesOrgPersonCenter() {
+        when(workforce.findActivePerson("S001")).thenReturn(Optional.of(person(
+                "S001", "GBS PHILIPPINES", "LTH One", "lth@cma-cgm.com")));
         SsoUserResolver resolver = resolver("UAT");
 
         var principal = resolver.resolve(token(
@@ -76,7 +78,7 @@ class SsoUserResolverTests {
                 List.of("CMACGM_APP_RST_LTH_UAT"),
                 "LTH One",
                 "lth@cma-cgm.com",
-                "GBS PHILIPPINES"));
+                "GBS INDIA"));
 
         assertThat(principal.roles()).containsExactly(RstRoles.LOCAL_TRANSFORMATION_HEAD);
         assertThat(principal.center()).isEqualTo("GBS PHILIPPINES");
@@ -204,7 +206,9 @@ class SsoUserResolverTests {
     }
 
     @Test
-    void directLthAndGovernanceWithoutUserUsesTokenCenter() {
+    void directLthAndGovernanceUsesOrgPersonCenter() {
+        when(workforce.findActivePerson("S001")).thenReturn(Optional.of(person(
+                "S001", "GBS PHILIPPINES", "LTH Gov", "lthgov@cma-cgm.com")));
         SsoUserResolver resolver = resolver("UAT");
 
         var principal = resolver.resolve(token(
@@ -214,7 +218,7 @@ class SsoUserResolverTests {
                         "CMACGM_APP_RST_GOVERNANCE_UAT"),
                 "LTH Gov",
                 "lthgov@cma-cgm.com",
-                "GBS PHILIPPINES"));
+                null));
 
         assertThat(principal.roles())
                 .containsExactlyInAnyOrder(RstRoles.LOCAL_TRANSFORMATION_HEAD, RstRoles.GOVERNANCE);
@@ -289,7 +293,8 @@ class SsoUserResolverTests {
     }
 
     @Test
-    void unknownLthCenterIsRejected() {
+    void lthWithoutOrgPersonIsRejected() {
+        when(workforce.findActivePerson("S001")).thenReturn(Optional.empty());
         SsoUserResolver resolver = resolver("UAT");
 
         assertThatThrownBy(() -> resolver.resolve(token(
@@ -297,7 +302,24 @@ class SsoUserResolverTests {
                         List.of("CMACGM_APP_RST_LTH_UAT"),
                         "LTH One",
                         "lth@cma-cgm.com",
-                        "Kuala Lumpur")))
+                        "GBS PHILIPPINES")))
+                .isInstanceOf(SsoException.class)
+                .extracting(ex -> ((SsoException) ex).code())
+                .isEqualTo("sso-center-invalid");
+    }
+
+    @Test
+    void unknownLthPersonCenterIsRejected() {
+        when(workforce.findActivePerson("S001")).thenReturn(Optional.of(person(
+                "S001", "Kuala Lumpur", "LTH One", "lth@cma-cgm.com")));
+        SsoUserResolver resolver = resolver("UAT");
+
+        assertThatThrownBy(() -> resolver.resolve(token(
+                        "S001",
+                        List.of("CMACGM_APP_RST_LTH_UAT"),
+                        "LTH One",
+                        "lth@cma-cgm.com",
+                        "GBS PHILIPPINES")))
                 .isInstanceOf(SsoException.class)
                 .extracting(ex -> ((SsoException) ex).code())
                 .isEqualTo("sso-center-invalid");
