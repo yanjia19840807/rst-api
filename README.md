@@ -177,8 +177,8 @@ date is older than the ACTIVE snapshot. The Quartz job still skips an unchanged
 etag, unchanged content, and an older filename date. Only a Quartz failure sends
 mail. A row that cannot be used is stored as an issue and left out of the result.
 The run fails when the file itself is unreadable or nothing usable remains.
-Monthly customer country comes from `country.mapping.folder`: Carrier plus
-Customer Country must convert to an active name on the REF Customer Country list.
+A monthly customer country that is already an active REF Customer Country name is kept.
+Any other name is converted by Carrier plus Customer Country in `country.mapping.folder`.
 
 Recurring sync uses Quartz when `timesheet.sync.daily.enabled` or
 `timesheet.sync.monthly.enabled` is true. The uat profile turns both on and reads

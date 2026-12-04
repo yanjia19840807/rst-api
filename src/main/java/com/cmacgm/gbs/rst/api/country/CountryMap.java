@@ -7,8 +7,9 @@ import java.util.Map;
 import java.util.Set;
 
 /**
- * Carrier plus customer country to one active REF Customer Country name.
- * A raw value that is already a standard name is not accepted on its own.
+ * Customer country to one active REF Customer Country name.
+ * A name already on that list is kept. Any other name uses the Carrier and
+ * Customer Country row in Country Mapping.
  */
 public final class CountryMap {
 
@@ -91,17 +92,30 @@ public final class CountryMap {
                     ? new Outcome(null, "Customer country is empty.")
                     : new Outcome(country, null);
         }
-        String carrierKey = fold(carrier);
         String countryKey = fold(customerCountry);
-        if (carrierKey == null || countryKey == null) {
+        if (countryKey == null) {
             return new Outcome(null, "Carrier or customer country is empty.");
         }
-        String converted = convertedByPair.get(carrierKey + "\u0001" + countryKey);
+        String carrierKey = fold(carrier);
         String shownCarrier = trim(carrier);
         String shownCountry = trim(customerCountry);
-        if (converted == null) {
-            return new Outcome(null, shownCarrier + " / " + shownCountry + " is not in Country Mapping.");
+        if (carrierKey != null) {
+            String converted = convertedByPair.get(carrierKey + "\u0001" + countryKey);
+            if (converted != null) {
+                return mapped(shownCarrier, shownCountry, converted);
+            }
         }
+        String standard = standardsByFold.get(countryKey);
+        if (standard != null) {
+            return new Outcome(standard, null);
+        }
+        if (carrierKey == null) {
+            return new Outcome(null, "Carrier or customer country is empty.");
+        }
+        return new Outcome(null, shownCarrier + " / " + shownCountry + " is not in Country Mapping.");
+    }
+
+    private Outcome mapped(String shownCarrier, String shownCountry, String converted) {
         if (CONFLICT.equals(converted)) {
             return new Outcome(
                     null,

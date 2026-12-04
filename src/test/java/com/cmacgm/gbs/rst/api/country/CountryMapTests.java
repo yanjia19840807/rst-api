@@ -37,9 +37,20 @@ class CountryMapTests {
                         new MappingRow("CEVA", "BOLLORE CHINA 1", "MALAYSIA"),
                         new MappingRow("ANL", "FRANCE", "EUROPE")));
 
-        assertThat(map.convert("CMA", "CHINA").message()).contains("is not in Country Mapping");
+        assertThat(map.convert("CMA CGM", "china").country()).isEqualTo("CHINA");
         assertThat(map.convert("CEVA", "BOLLORE CHINA 1").message()).contains("more than one");
         assertThat(map.convert("ANL", "FRANCE").message()).contains("not an active REF Customer Country");
+        assertThat(map.convert("CEVA", "MALAYSIA 1").message()).contains("is not in Country Mapping");
+    }
+
+    @Test
+    void mappingPairOverridesANameAlreadyOnTheReferenceList() {
+        CountryMap map = CountryMap.of(
+                Set.of("CHINA", "HONG KONG SAR, CHINA"),
+                List.of(new MappingRow("CEVA", "CHINA", "HONG KONG SAR, CHINA")));
+
+        assertThat(map.convert("CEVA", "CHINA").country()).isEqualTo("HONG KONG SAR, CHINA");
+        assertThat(map.convert("CMA CGM", "CHINA").country()).isEqualTo("CHINA");
     }
 
     @Test
