@@ -41,16 +41,33 @@ class DelegationServiceTests {
     private final Clock clock = Clock.fixed(Instant.parse("2026-12-04T00:00:00Z"), ZoneOffset.UTC);
 
     @Test
-    void namedSsoRoleDoesNotReadItsOrganizationSeat() {
+    void localTransformationHeadReadsItsOrganizationSeat() {
+        when(workforce.heldPositionIds("S00683842")).thenReturn(List.of("701043"));
+        when(delegations.findBySubjectPositionIdIn(List.of("701043"))).thenReturn(List.of());
+        when(workforce.roleTypesOfPosition("701043")).thenReturn(List.of("AGENT"));
+        when(workforce.occupant("701043"))
+                .thenReturn(new TimesheetReadService.Occupant("701043", "S00683842", "HE Allen"));
         DelegationService service = service();
         RstPrincipal lth = principal("S00683842", Set.of(RstRoles.LOCAL_TRANSFORMATION_HEAD));
 
-        assertThat(service.seats(lth)).isEmpty();
+        assertThat(service.seats(lth))
+                .extracting(PositionAssignmentView::positionId, PositionAssignmentView::roles)
+                .containsExactly(tuple("701043", List.of("AGENT")));
+    }
+
+    @Test
+    void governanceAndAdminDoNotReadAnOrganizationSeat() {
+        DelegationService service = service();
+        RstPrincipal governance = principal("HO001", Set.of(RstRoles.GOVERNANCE));
+        RstPrincipal admin = principal("ADMIN001", Set.of(RstRoles.ADMIN));
+
+        assertThat(service.seats(governance)).isEmpty();
+        assertThat(service.seats(admin)).isEmpty();
         assertThatThrownBy(() -> service.create(
-                        lth, new CreateDelegationRequest(null, List.of("S00000001"), null, null)))
+                        governance, new CreateDelegationRequest(null, List.of("S00000001"), null, null)))
                 .isInstanceOf(ApiException.class)
                 .extracting(ex -> ((ApiException) ex).code())
-                .isEqualTo("delegation-not-own-position");
+                .isEqualTo("delegation-grant-forbidden");
         verifyNoInteractions(workforce);
     }
 

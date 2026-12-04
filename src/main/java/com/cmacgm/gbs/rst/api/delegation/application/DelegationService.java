@@ -125,10 +125,10 @@ public class DelegationService {
     }
 
     /**
-     * Positions this person occupies and may delegate. A named SSO role
-     * ({@code LTH}, {@code GOVERNANCE}, {@code ADMIN}) has no organization seat.
-     * {@code USER}, or a token with no RST role, does: those logins carry an
-     * AGENT, SUPERVISOR, SR_MANAGER, or DOMAIN_HEAD role from the report.
+     * Positions this person occupies and may delegate. Domain Head and LTH both
+     * delegate the seats they hold. Governance and Admin do not.
+     * A {@code USER} token, or a token with no RST role, carries an AGENT,
+     * SUPERVISOR, SR_MANAGER, or DOMAIN_HEAD role from the report.
      *
      * @param principal caller
      * @return position ids, empty when this login does not resolve a seat
@@ -143,7 +143,8 @@ public class DelegationService {
     private static boolean resolvesOwnSeat(RstPrincipal principal) {
         Set<String> roles = principal.roles() == null ? Set.of() : principal.roles();
         for (String role : roles) {
-            if (RstRoles.TIMESHEET_USER_ROLES.contains(role)) {
+            if (RstRoles.TIMESHEET_USER_ROLES.contains(role)
+                    || RstRoles.LOCAL_TRANSFORMATION_HEAD.equals(role)) {
                 return true;
             }
         }
