@@ -17,6 +17,13 @@ public final class DevRoles {
             "GOVERNANCE",
             "ADMIN");
 
+    /** Organization seats. These are not SSO token names; a URL may still pin one. */
+    public static final Set<String> SEAT_ROLES = Set.of(
+            "AGENT",
+            "SUPERVISOR",
+            "SR_MANAGER",
+            "DOMAIN_HEAD");
+
     private DevRoles() {
     }
 

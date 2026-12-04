@@ -73,6 +73,14 @@ public class DevIdentityService {
     }
 
     public RstPrincipal resolve(String ccgid, Set<String> roles, String center) {
+        return resolve(ccgid, roles, center, false);
+    }
+
+    /**
+     * @param ssoCenter when true, center follows SSO: LTH and a Timesheet user use the
+     *                  organization center, and Governance or Admin has none
+     */
+    public RstPrincipal resolve(String ccgid, Set<String> roles, String center, boolean ssoCenter) {
         if (ccgid == null || ccgid.isBlank()) {
             throw new ApiException(
                     HttpStatus.BAD_REQUEST,
@@ -82,11 +90,11 @@ public class DevIdentityService {
         String key = ccgid.trim().toUpperCase(Locale.ROOT);
         String resolvedCenter = center == null || center.isBlank() ? null : center.trim();
         String cacheKey = key + "|" + roles.stream().sorted().collect(Collectors.joining(","))
-                + "|" + (resolvedCenter == null ? "" : resolvedCenter);
-        return cache.computeIfAbsent(cacheKey, ignored -> load(key, roles, resolvedCenter));
+                + "|" + (ssoCenter ? "sso" : (resolvedCenter == null ? "" : resolvedCenter));
+        return cache.computeIfAbsent(cacheKey, ignored -> load(key, roles, resolvedCenter, ssoCenter));
     }
 
-    private RstPrincipal load(String ccgid, Set<String> roles, String center) {
+    private RstPrincipal load(String ccgid, Set<String> roles, String center, boolean ssoCenter) {
         String displayName = workforce.findDisplayName(ccgid).orElse(null);
         if (displayName == null) {
             displayName = "Dev User " + ccgid;
@@ -95,9 +103,7 @@ public class DevIdentityService {
                     ccgid);
         }
         String email = ccgid.toLowerCase(Locale.ROOT) + "@dev.local";
-        String resolvedCenter = center == null || center.isBlank()
-                ? workforce.findActiveCenter(ccgid).orElse(null)
-                : center;
+        String resolvedCenter = resolveCenter(ccgid, roles, center, ssoCenter);
         log.info(
                 "Dev identity ready: ccgid={} name={} roles={} center={}",
                 ccgid,
@@ -105,5 +111,32 @@ public class DevIdentityService {
                 roles,
                 resolvedCenter);
         return new RstPrincipal(ccgid, displayName, email, roles, Set.of("TIMESHEET", "SELF"), resolvedCenter);
+    }
+
+    /**
+     * SSO puts a center on LTH and on a Timesheet user. Governance and Admin have none.
+     * A pinned seat role still honors a requested center.
+     */
+    private String resolveCenter(String ccgid, Set<String> roles, String center, boolean ssoCenter) {
+        if (!ssoCenter) {
+            if (center != null && !center.isBlank()) {
+                return center.trim();
+            }
+            return workforce.findActiveCenter(ccgid).orElse(null);
+        }
+        boolean seat = false;
+        boolean lth = false;
+        for (String role : roles) {
+            if (RstRoles.TIMESHEET_USER_ROLES.contains(role)) {
+                seat = true;
+            }
+            if (RstRoles.LOCAL_TRANSFORMATION_HEAD.equals(role)) {
+                lth = true;
+            }
+        }
+        if (!seat && !lth) {
+            return null;
+        }
+        return workforce.findActiveCenter(ccgid).orElse(null);
     }
 }

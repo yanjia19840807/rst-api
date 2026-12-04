@@ -72,13 +72,25 @@ public class DevAuthenticationFilter extends OncePerRequestFilter {
             String headerRole = override ? request.getHeader("X-Dev-Role") : null;
             String ccgid = firstNonBlank(headerCcgid, properties.getCcgid(), "ADMIN001");
             Set<String> roles;
+            boolean ssoCenter;
             try {
-                if (headerRole != null && !headerRole.isBlank()) {
-                    roles = Set.of(DevRoles.requireValid(headerRole));
-                } else if (headerCcgid != null && !headerCcgid.isBlank()) {
+                String requested = headerRole == null ? "" : headerRole.trim().toUpperCase(Locale.ROOT);
+                if (requested.isEmpty() && headerCcgid != null && !headerCcgid.isBlank()) {
                     roles = identities.timesheetRoles(ccgid);
+                    ssoCenter = true;
+                } else if (requested.isEmpty() || requested.equals("USER")) {
+                    if (requested.equals("USER")) {
+                        roles = identities.timesheetRoles(ccgid);
+                    } else {
+                        roles = Set.of(DevRoles.requireValid(firstNonBlank(properties.getRole(), null, "ADMIN")));
+                    }
+                    ssoCenter = true;
                 } else {
-                    roles = Set.of(DevRoles.requireValid(firstNonBlank(properties.getRole(), null, "ADMIN")));
+                    String product = requested.equals("LTH")
+                            ? "LOCAL_TRANSFORMATION_HEAD"
+                            : requested;
+                    roles = Set.of(DevRoles.requireValid(product));
+                    ssoCenter = !DevRoles.SEAT_ROLES.contains(product);
                 }
             } catch (IllegalArgumentException ex) {
                 writeProblem(response, request, new ApiException(
@@ -89,10 +101,12 @@ public class DevAuthenticationFilter extends OncePerRequestFilter {
                 return;
             }
 
-            String center = firstNonBlankPreserveCase(
-                    override ? request.getHeader("X-Dev-Center") : null,
-                    properties.getCenter());
-            RstPrincipal principal = identities.resolve(ccgid, roles, center);
+            String center = ssoCenter
+                    ? null
+                    : firstNonBlankPreserveCase(
+                            override ? request.getHeader("X-Dev-Center") : null,
+                            properties.getCenter());
+            RstPrincipal principal = identities.resolve(ccgid, roles, center, ssoCenter);
             var authentication = new RstAuthenticationToken(
                     principal,
                     "dev-profile",
