@@ -20,7 +20,9 @@ import org.springframework.stereotype.Component;
 
 /**
  * Builds an {@link RstPrincipal} from a validated Azure ID token.
- * All matching App Roles are unioned; {@code USER} expands Timesheet / Center Roles.
+ * {@code LTH}, {@code GOVERNANCE}, and {@code ADMIN} are named SSO roles and are not
+ * combined with an organization seat. {@code USER}, or a token with no RST role for
+ * this environment, expands that seat from Timesheet / Center Roles.
  */
 @Component
 @Profile({"dev", "uat", "pre", "prod"})
@@ -71,7 +73,7 @@ public class SsoUserResolver {
         }
 
         UserExpansion user = null;
-        if (ssoNames.isEmpty() || ssoNames.contains("USER")) {
+        if (expandsOrganizationSeat(ssoNames)) {
             user = expandUser(ccgid);
             productRoles.addAll(user.roles());
         }
@@ -91,6 +93,22 @@ public class SsoUserResolver {
                 Set.copyOf(productRoles),
                 Set.of(),
                 center);
+    }
+
+    /**
+     * Organization seats are only for a token that is {@code USER}, or that has no
+     * RST role for this environment. A named SSO role already identifies the person.
+     *
+     * @param ssoNames parsed SSO names for this environment
+     * @return true when the organization seat should be read
+     */
+    private static boolean expandsOrganizationSeat(Set<String> ssoNames) {
+        if (ssoNames.contains("LTH")
+                || ssoNames.contains("GOVERNANCE")
+                || ssoNames.contains("ADMIN")) {
+            return false;
+        }
+        return ssoNames.isEmpty() || ssoNames.contains("USER");
     }
 
     private UserExpansion expandUser(String ccgid) {

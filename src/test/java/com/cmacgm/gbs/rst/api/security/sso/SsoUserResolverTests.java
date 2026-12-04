@@ -2,6 +2,9 @@ package com.cmacgm.gbs.rst.api.security.sso;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 import java.time.Instant;
@@ -201,10 +204,7 @@ class SsoUserResolverTests {
     }
 
     @Test
-    void multipleSsoRolesUnionTimesheetAndDirectRoles() {
-        when(workforce.findActiveProductSeat("S00596242"))
-                .thenReturn(Optional.of(new TimesheetReadService.ProductSeat(
-                        Set.of("SUPERVISOR"), "GBS INDIA", "WU Bertie", "GSC.BERWU@cma-cgm.com")));
+    void namedSsoRoleDoesNotExpandTheOrganizationSeat() {
         SsoUserResolver resolver = resolver("UAT");
 
         var principal = resolver.resolve(token(
@@ -217,15 +217,32 @@ class SsoUserResolverTests {
                 "GSC.BERWU@cma-cgm.com",
                 null));
 
-        assertThat(principal.roles()).containsExactlyInAnyOrder(
-                RstRoles.SUPERVISOR, RstRoles.GOVERNANCE, RstRoles.ADMIN);
-        assertThat(principal.center()).isEqualTo("GBS INDIA");
+        assertThat(principal.roles()).containsExactlyInAnyOrder(RstRoles.GOVERNANCE, RstRoles.ADMIN);
+        assertThat(principal.center()).isNull();
+        verifyNoInteractions(workforce, domainHeads);
+    }
+
+    @Test
+    void userPlusLthDoesNotTakeTheTimesheetSeat() {
+        when(workforce.findActivePerson("S00683842")).thenReturn(Optional.of(person(
+                "S00683842", "GBS CHINA", "HE Allen", "allen@cma-cgm.com")));
+        SsoUserResolver resolver = resolver("UAT");
+
+        var principal = resolver.resolve(token(
+                "S00683842",
+                List.of("CMACGM_APP_RST_USER_UAT", "CMACGM_APP_RST_LTH_UAT"),
+                "HE Allen",
+                "allen@cma-cgm.com",
+                null));
+
+        assertThat(principal.roles()).containsExactly(RstRoles.LOCAL_TRANSFORMATION_HEAD);
+        assertThat(principal.center()).isEqualTo("GBS CHINA");
+        verify(workforce, never()).findActiveProductSeat("S00683842");
+        verifyNoInteractions(domainHeads);
     }
 
     @Test
     void userPlusAdminSurvivesMissingTimesheetSeat() {
-        when(workforce.findActiveProductSeat("S009")).thenReturn(Optional.empty());
-        when(workforce.findActivePerson("S009")).thenReturn(Optional.empty());
         SsoUserResolver resolver = resolver("UAT");
 
         var principal = resolver.resolve(token(

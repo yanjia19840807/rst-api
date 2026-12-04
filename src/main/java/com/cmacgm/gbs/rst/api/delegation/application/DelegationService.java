@@ -23,6 +23,7 @@ import com.cmacgm.gbs.rst.api.delegation.domain.Delegation;
 import com.cmacgm.gbs.rst.api.delegation.domain.DelegationStatus;
 import com.cmacgm.gbs.rst.api.delegation.persistence.DelegationRepository;
 import com.cmacgm.gbs.rst.api.security.RstPrincipal;
+import com.cmacgm.gbs.rst.api.security.RstRoles;
 import com.cmacgm.gbs.rst.api.workforce.WorkforceRead;
 import com.cmacgm.gbs.rst.api.timesheet.application.TimesheetReadService;
 import com.cmacgm.gbs.rst.api.timesheet.domain.OrgPerson;
@@ -71,7 +72,7 @@ public class DelegationService {
     @Transactional
     public List<DelegationView> create(RstPrincipal principal, CreateDelegationRequest request) {
         requireGrantor(principal);
-        List<String> positions = workforce.heldPositionIds(principal.realCcgid());
+        List<String> positions = ownPositionIds(principal);
         if (positions.isEmpty()) {
             throw new ApiException(
                     HttpStatus.UNPROCESSABLE_ENTITY,
@@ -119,7 +120,33 @@ public class DelegationService {
     @Transactional
     public List<PositionAssignmentView> seats(RstPrincipal principal) {
         requireSignedIn(principal);
-        return positionViews(workforce.heldPositionIds(principal.realCcgid()));
+        return positionViews(ownPositionIds(principal));
+    }
+
+    /**
+     * Positions this person occupies and may delegate. A named SSO role
+     * ({@code LTH}, {@code GOVERNANCE}, {@code ADMIN}) has no organization seat.
+     * {@code USER}, or a token with no RST role, does: those logins carry an
+     * AGENT, SUPERVISOR, SR_MANAGER, or DOMAIN_HEAD role from the report.
+     *
+     * @param principal caller
+     * @return position ids, empty when this login does not resolve a seat
+     */
+    private List<String> ownPositionIds(RstPrincipal principal) {
+        if (!resolvesOwnSeat(principal)) {
+            return List.of();
+        }
+        return workforce.heldPositionIds(principal.realCcgid());
+    }
+
+    private static boolean resolvesOwnSeat(RstPrincipal principal) {
+        Set<String> roles = principal.roles() == null ? Set.of() : principal.roles();
+        for (String role : roles) {
+            if (RstRoles.TIMESHEET_USER_ROLES.contains(role)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private List<DelegationView> coverPositions(
