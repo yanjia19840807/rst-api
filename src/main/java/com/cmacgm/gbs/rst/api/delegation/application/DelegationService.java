@@ -86,7 +86,8 @@ public class DelegationService {
     /**
      * Covers the selected position and every other in-scope position held by the same occupant.
      * Supervisor sees every role under them. Sr Manager sees Supervisor and Agent roles under them.
-     * Domain Head and LTH see every role in their Center except Agent.
+     * Domain Head and LTH see every non-Agent role in their Center. A position that
+     * is also that person's employee seat is still included.
      *
      * @param principal grantor
      * @param request selected position and delegates

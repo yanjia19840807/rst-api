@@ -54,8 +54,8 @@ public interface OrgPositionRepository
             @Param("positionId") String positionId, @Param("roleType") String roleType);
 
     /**
-     * ACTIVE Daily positions in a Center that do not carry the given role.
-     * A position with that role on any row is omitted entirely.
+     * ACTIVE Daily positions in a Center that carry a role other than the given one.
+     * A manager seat is kept when the same position is also that person's employee seat.
      *
      * @param center GBS center
      * @param roleType role to exclude, such as AGENT
@@ -68,13 +68,7 @@ public interface OrgPositionRepository
               and r.kind = 'DAILY'
               and r.status = 'ACTIVE'
               and r.center = :center
-              and not exists (
-                  select 1
-                  from OrgPosition excluded
-                  where excluded.id.syncRunId = r.id
-                    and excluded.id.positionId = p.id.positionId
-                    and excluded.id.roleType = :roleType
-              )
+              and p.id.roleType <> :roleType
             order by p.id.positionId
             """)
     List<String> findActivePositionIdsInCenterWithoutRole(
@@ -98,9 +92,9 @@ public interface OrgPositionRepository
     List<OrgPosition> findActiveMyHrByPositionId(@Param("positionId") String positionId);
 
     /**
-     * MyHR positions in a Center that do not carry the given role.
+     * MyHR positions in a Center that carry a role other than the given one.
      * A vacant parent is included when a person in the Center sits one or two
-     * levels below it.
+     * levels below it. A seat that is also an employee position is kept.
      *
      * @param center GBS center
      * @param roleType role to exclude
@@ -113,13 +107,6 @@ public interface OrgPositionRepository
               and r.kind = 'MYHR'
               and r.status = 'ACTIVE'
               and p.id.roleType <> :roleType
-              and not exists (
-                  select 1
-                  from OrgPosition excluded
-                  where excluded.id.syncRunId = r.id
-                    and excluded.id.positionId = p.id.positionId
-                    and excluded.id.roleType = :roleType
-              )
               and (
                   exists (
                       select 1

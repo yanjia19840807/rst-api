@@ -502,7 +502,7 @@ public class TimesheetReadService {
     }
 
     /**
-     * Positions in a Center that do not carry the given role.
+     * Positions in a Center that carry a role other than the given one.
      *
      * @param center GBS center
      * @param roleType role to exclude
