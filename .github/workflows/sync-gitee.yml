@@ -12,18 +12,24 @@ jobs:
   mirror:
     runs-on: ubuntu-latest
     steps:
-      - name: Mirror branches and tags to Gitee
-        env:
-          GITEE_TOKEN: ${{ secrets.GITEE_TOKEN }}
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Fetch every branch and tag
         run: |
           set -euo pipefail
-          src="https://x-access-token:${GITHUB_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+          git fetch --prune origin "+refs/heads/*:refs/remotes/origin/*"
+          git fetch --force --tags origin
+
+      - name: Push branches and tags to Gitee
+        env:
+          GITEE_TOKEN: ${{ secrets.GITEE_TOKEN }}
+          GIT_TERMINAL_PROMPT: "0"
+        run: |
+          set -euo pipefail
           dst="https://oauth2:${GITEE_TOKEN}@gitee.com/yanjia_0807/${GITHUB_REPOSITORY#*/}.git"
-          git clone --bare "$src" repo
-          cd repo
+          git push --prune "$dst" "+refs/remotes/origin/*:refs/heads/*"
           if git show-ref --tags --quiet; then
-            git push --prune "$dst" "+refs/heads/*:refs/heads/*" "+refs/tags/*:refs/tags/*"
-          else
-            git push --prune "$dst" "+refs/heads/*:refs/heads/*"
+            git push --prune "$dst" "+refs/tags/*:refs/tags/*"
           fi
