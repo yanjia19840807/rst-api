@@ -3,26 +3,17 @@ package com.cmacgm.gbs.rst.api.security.dev;
 import java.util.Locale;
 import java.util.Set;
 
+import com.cmacgm.gbs.rst.api.security.RstRoles;
+
 /**
  * Allowed RST roles for local {@code dev}/{@code test} identity simulation.
  */
 public final class DevRoles {
 
-    public static final Set<String> ALL = Set.of(
-            "AGENT",
-            "SUPERVISOR",
-            "SR_MANAGER",
-            "DOMAIN_HEAD",
-            "LOCAL_TRANSFORMATION_HEAD",
-            "GOVERNANCE",
-            "ADMIN");
+    public static final Set<String> ALL = RstRoles.ALL;
 
-    /** Organization seats. These are not SSO token names; a URL may still pin one. */
-    public static final Set<String> SEAT_ROLES = Set.of(
-            "AGENT",
-            "SUPERVISOR",
-            "SR_MANAGER",
-            "DOMAIN_HEAD");
+    /** Organization seats. A URL may still pin one of these. */
+    public static final Set<String> SEAT_ROLES = RstRoles.TIMESHEET_USER_ROLES;
 
     private DevRoles() {
     }

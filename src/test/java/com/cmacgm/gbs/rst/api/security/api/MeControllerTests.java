@@ -26,6 +26,7 @@ class MeControllerTests {
         WorkforceRead workforce = mock(WorkforceRead.class);
         when(devIdentity.getIfAvailable()).thenReturn(null);
         when(workforce.findActiveJobRole("S00000001")).thenReturn("Billing Clerk");
+        when(workforce.heldPositionIds("S00000001")).thenReturn(List.of("701043"));
 
         MeController controller = new MeController(profiles, devIdentity, workforce);
         RstPrincipal principal = new RstPrincipal(
@@ -36,7 +37,9 @@ class MeControllerTests {
                 Set.of("TIMESHEET"),
                 "GBS INDIA");
 
-        assertThat(controller.me(principal).jobRole()).isEqualTo("Billing Clerk");
+        var me = controller.me(principal);
+        assertThat(me.jobRole()).isEqualTo("Billing Clerk");
+        assertThat(me.positionIds()).containsExactly("701043");
     }
 
     @Test
@@ -47,12 +50,15 @@ class MeControllerTests {
         WorkforceRead workforce = mock(WorkforceRead.class);
         when(devIdentity.getIfAvailable()).thenReturn(null);
         when(workforce.findActiveJobRole("ADMIN001")).thenReturn(null);
+        when(workforce.heldPositionIds("ADMIN001")).thenReturn(List.of());
 
         MeController controller = new MeController(profiles, devIdentity, workforce);
         RstPrincipal principal = new RstPrincipal(
                 "ADMIN001", "Admin", "admin@dev.local", Set.of("ADMIN"), Set.of(), null);
 
-        assertThat(controller.me(principal).jobRole()).isNull();
+        var me = controller.me(principal);
+        assertThat(me.jobRole()).isNull();
+        assertThat(me.positionIds()).isEmpty();
     }
 
     @Test
@@ -63,6 +69,7 @@ class MeControllerTests {
         WorkforceRead workforce = mock(WorkforceRead.class);
         when(devIdentity.getIfAvailable()).thenReturn(null);
         when(workforce.findActiveJobRole("S00813982")).thenReturn("Supervisor");
+        when(workforce.heldPositionIds("S00813982")).thenReturn(List.of("182164"));
         when(workforce.roleTypesOfPosition("174327")).thenReturn(List.of("AGENT"));
         when(workforce.occupant("174327"))
                 .thenReturn(new TimesheetReadService.Occupant("174327", "S00580242", "WU Rongchan"));

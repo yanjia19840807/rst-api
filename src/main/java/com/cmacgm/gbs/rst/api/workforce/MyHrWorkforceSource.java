@@ -1,7 +1,9 @@
 package com.cmacgm.gbs.rst.api.workforce;
 
 import java.math.BigDecimal;
+import java.util.ArrayList;
 import java.util.Collection;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -134,6 +136,7 @@ public class MyHrWorkforceSource {
                 roleTypes.add(seat.getRoleType().trim().toUpperCase(Locale.ROOT));
             }
         }
+        roleTypes = new LinkedHashSet<>(OrgRoleSet.normalize(roleTypes));
         if (roleTypes.isEmpty()) {
             return Optional.empty();
         }
@@ -308,12 +311,127 @@ public class MyHrWorkforceSource {
         if (!servesPosition(positionId)) {
             return List.of();
         }
-        return positions.findActiveMyHrByPositionId(positionId.trim()).stream()
+        return OrgRoleSet.normalizeList(positions.findActiveMyHrByPositionId(positionId.trim()).stream()
                 .map(OrgPosition::getRoleType)
                 .filter(role -> role != null && !role.isBlank())
                 .map(role -> role.trim().toUpperCase(Locale.ROOT))
                 .distinct()
-                .toList();
+                .toList());
+    }
+
+    /**
+     * @param positionIds positions or CCGIDs
+     * @return ids {@link #servesPosition(String)} would accept
+     */
+    public Set<String> positionIdsServed(Collection<String> positionIds) {
+        List<String> ids = normalizeIds(positionIds);
+        if (ids.isEmpty()) {
+            return Set.of();
+        }
+        Set<String> served = new LinkedHashSet<>();
+        for (OrgPosition position : positions.findActiveMyHrByPositionIdIn(ids)) {
+            if (position.getPositionId() != null) {
+                served.add(position.getPositionId());
+            }
+        }
+        List<String> remaining = ids.stream().filter(id -> !served.contains(id)).toList();
+        if (!remaining.isEmpty()) {
+            List<OrgSeat> seatRows = seats.findActiveMyHrByPositionIdIn(remaining);
+            Map<String, OrgPerson> peopleOnSeats = indexedPeople(seatRows.stream().map(OrgSeat::getCcgid).toList());
+            for (OrgSeat seat : seatRows) {
+                OrgPerson person = peopleOnSeats.get(upper(seat.getCcgid()));
+                if (person != null && myHrCenter(person.getCenter()) && seat.getPositionId() != null) {
+                    served.add(seat.getPositionId());
+                }
+            }
+        }
+        List<String> unresolved = ids.stream().filter(id -> !served.contains(id)).toList();
+        if (!unresolved.isEmpty()) {
+            for (OrgPerson person : people.findMyHrByCcgidIn(unresolved.stream().map(this::upper).toList())) {
+                if (!myHrCenter(person.getCenter())) {
+                    continue;
+                }
+                String ccgid = upper(person.getCcgid());
+                for (String positionId : unresolved) {
+                    if (ccgid.equals(upper(positionId))) {
+                        served.add(positionId);
+                    }
+                }
+            }
+        }
+        return served;
+    }
+
+    /**
+     * @param positionIds positions already known to be served by MyHR
+     * @return position id to roles
+     */
+    public Map<String, List<String>> roleTypesByPosition(Collection<String> positionIds) {
+        List<String> ids = normalizeIds(positionIds);
+        if (ids.isEmpty()) {
+            return Map.of();
+        }
+        Map<String, List<String>> roles = new LinkedHashMap<>();
+        for (OrgPosition position : positions.findActiveMyHrByPositionIdIn(ids)) {
+            if (position.getRoleType() == null || position.getRoleType().isBlank() || position.getPositionId() == null) {
+                continue;
+            }
+            String role = position.getRoleType().trim().toUpperCase(Locale.ROOT);
+            List<String> stored = roles.computeIfAbsent(position.getPositionId(), key -> new ArrayList<>());
+            if (!stored.contains(role)) {
+                stored.add(role);
+            }
+        }
+        roles.replaceAll((id, stored) -> OrgRoleSet.normalizeList(stored));
+        return roles;
+    }
+
+    /**
+     * @param positionIds positions already known to be served by MyHR
+     * @return position id to occupant
+     */
+    public Map<String, Occupant> occupants(Collection<String> positionIds) {
+        List<String> ids = normalizeIds(positionIds);
+        if (ids.isEmpty()) {
+            return Map.of();
+        }
+        List<OrgSeat> seatRows = seats.findActiveMyHrByPositionIdIn(ids);
+        Map<String, OrgPerson> peopleOnSeats = indexedPeople(seatRows.stream().map(OrgSeat::getCcgid).toList());
+        Map<String, LinkedHashMap<String, OrgPerson>> grouped = new LinkedHashMap<>();
+        for (OrgSeat seat : seatRows) {
+            OrgPerson person = peopleOnSeats.get(upper(seat.getCcgid()));
+            if (person == null || !myHrCenter(person.getCenter()) || seat.getPositionId() == null) {
+                continue;
+            }
+            grouped.computeIfAbsent(seat.getPositionId(), key -> new LinkedHashMap<>())
+                    .putIfAbsent(upper(person.getCcgid()), person);
+        }
+        Map<String, Occupant> found = new LinkedHashMap<>();
+        for (String positionId : ids) {
+            LinkedHashMap<String, OrgPerson> seated = grouped.get(positionId);
+            if (seated == null || seated.isEmpty()) {
+                continue;
+            }
+            List<OrgPerson> ordered = seated.values().stream()
+                    .sorted(Comparator.comparing(person -> upper(person.getCcgid())))
+                    .toList();
+            found.put(positionId, occupantOf(positionId, ordered));
+        }
+        List<String> missing = ids.stream().filter(id -> !found.containsKey(id)).toList();
+        if (!missing.isEmpty()) {
+            for (OrgPerson person : people.findMyHrByCcgidIn(missing.stream().map(this::upper).toList())) {
+                if (!myHrCenter(person.getCenter())) {
+                    continue;
+                }
+                String ccgid = upper(person.getCcgid());
+                for (String positionId : missing) {
+                    if (ccgid.equals(upper(positionId)) && !found.containsKey(positionId)) {
+                        found.put(positionId, new Occupant(positionId, person.getCcgid(), person.getName()));
+                    }
+                }
+            }
+        }
+        return found;
     }
 
     /**
@@ -332,44 +450,6 @@ public class MyHrWorkforceSource {
     }
 
     /**
-     * @param ccgid parent occupant
-     * @param childPositionId child position
-     * @return true when one of the person's seats parents the position
-     */
-    public boolean isDirectParentOf(String ccgid, String childPositionId) {
-        if (!serves(ccgid) || childPositionId == null || childPositionId.isBlank()) {
-            return false;
-        }
-        for (OrgSeat seat : seats.findActiveMyHrByCcgidIn(List.of(upper(ccgid)))) {
-            boolean parent = parents.findMyHrChildren(seat.getPositionId(), seat.getRoleType()).stream()
-                    .anyMatch(edge -> childPositionId.trim().equals(edge.getPositionId()));
-            if (parent) {
-                return true;
-            }
-        }
-        return false;
-    }
-
-    /**
-     * @param ccgid parent occupant
-     * @return child position ids
-     */
-    public List<String> directChildPositionIds(String ccgid) {
-        if (!serves(ccgid)) {
-            return List.of();
-        }
-        LinkedHashSet<String> ids = new LinkedHashSet<>();
-        for (OrgSeat seat : seats.findActiveMyHrByCcgidIn(List.of(upper(ccgid)))) {
-            for (OrgPositionParent edge : parents.findMyHrChildren(seat.getPositionId(), seat.getRoleType())) {
-                if (edge.getPositionId() != null && !edge.getPositionId().isBlank()) {
-                    ids.add(edge.getPositionId());
-                }
-            }
-        }
-        return List.copyOf(ids);
-    }
-
-    /**
      * @param ccgid occupant
      * @param roleTypes roles to keep, or null for every descendant role
      * @return descendant position ids
@@ -378,13 +458,18 @@ public class MyHrWorkforceSource {
         if (!serves(ccgid)) {
             return List.of();
         }
+        List<OrgSeat> held = seats.findActiveMyHrByCcgidIn(List.of(upper(ccgid)));
+        if (held.isEmpty()) {
+            return List.of();
+        }
         LinkedHashSet<String> ids = new LinkedHashSet<>();
         Set<String> seen = new LinkedHashSet<>();
-        for (OrgSeat seat : seats.findActiveMyHrByCcgidIn(List.of(upper(ccgid)))) {
+        Map<String, List<OrgPositionParent>> children = childrenByParent(parents.findActiveMyHrEdges());
+        for (OrgSeat seat : held) {
             if (seat.getPositionId() == null || seat.getRoleType() == null) {
                 continue;
             }
-            collectDescendants(seat.getPositionId(), seat.getRoleType(), roleTypes, ids, seen);
+            collectDescendants(seat.getPositionId(), seat.getRoleType(), roleTypes, ids, seen, children);
         }
         return List.copyOf(ids);
     }
@@ -410,9 +495,12 @@ public class MyHrWorkforceSource {
         if (positionIds == null || positionIds.isEmpty()) {
             return List.of();
         }
+        List<OrgSeat> seatRows = seats.findActiveMyHrByPositionIdIn(positionIds);
+        Map<String, OrgPerson> peopleOnSeats = indexedPeople(seatRows.stream().map(OrgSeat::getCcgid).toList());
         LinkedHashSet<String> ids = new LinkedHashSet<>();
-        for (OrgSeat seat : seats.findActiveMyHrByPositionIdIn(positionIds)) {
-            if (seat.getCcgid() != null && !seat.getCcgid().isBlank() && serves(seat.getCcgid())) {
+        for (OrgSeat seat : seatRows) {
+            OrgPerson person = peopleOnSeats.get(upper(seat.getCcgid()));
+            if (person != null && myHrCenter(person.getCenter())) {
                 ids.add(upper(seat.getCcgid()));
             }
         }
@@ -747,24 +835,67 @@ public class MyHrWorkforceSource {
         return List.copyOf(result);
     }
 
-    private void collectDescendants(
+    private static Map<String, List<OrgPositionParent>> childrenByParent(List<OrgPositionParent> edges) {
+        Map<String, List<OrgPositionParent>> children = new LinkedHashMap<>();
+        for (OrgPositionParent edge : edges) {
+            if (edge.getParentPositionId() == null || edge.getParentRoleType() == null) {
+                continue;
+            }
+            children.computeIfAbsent(
+                    edge.getParentPositionId() + "\0" + edge.getParentRoleType(),
+                    key -> new ArrayList<>()).add(edge);
+        }
+        return children;
+    }
+
+    private static void collectDescendants(
             String positionId,
             String roleType,
             Set<String> roleTypes,
             Set<String> ids,
-            Set<String> seen) {
+            Set<String> seen,
+            Map<String, List<OrgPositionParent>> children) {
         if (!seen.add(positionId + "\0" + roleType)) {
             return;
         }
-        for (OrgPositionParent edge : parents.findMyHrChildren(positionId, roleType)) {
+        for (OrgPositionParent edge : children.getOrDefault(positionId + "\0" + roleType, List.of())) {
             if (edge.getPositionId() == null || edge.getRoleType() == null) {
                 continue;
             }
             if (roleTypes == null || roleTypes.contains(edge.getRoleType())) {
                 ids.add(edge.getPositionId());
             }
-            collectDescendants(edge.getPositionId(), edge.getRoleType(), roleTypes, ids, seen);
+            collectDescendants(edge.getPositionId(), edge.getRoleType(), roleTypes, ids, seen, children);
         }
+    }
+
+    private Map<String, OrgPerson> indexedPeople(Collection<String> ccgids) {
+        List<String> keys = ccgids.stream()
+                .filter(id -> id != null && !id.isBlank())
+                .map(this::upper)
+                .distinct()
+                .toList();
+        if (keys.isEmpty()) {
+            return Map.of();
+        }
+        Map<String, OrgPerson> indexed = new LinkedHashMap<>();
+        for (OrgPerson person : people.findMyHrByCcgidIn(keys)) {
+            indexed.putIfAbsent(upper(person.getCcgid()), person);
+        }
+        return indexed;
+    }
+
+    private static List<String> normalizeIds(Collection<String> positionIds) {
+        if (positionIds == null || positionIds.isEmpty()) {
+            return List.of();
+        }
+        LinkedHashSet<String> ids = new LinkedHashSet<>();
+        for (String positionId : positionIds) {
+            if (positionId != null && !positionId.isBlank()) {
+                ids.add(positionId.trim());
+            }
+        }
+        return List.copyOf(ids);
     }
 
     private Occupant occupantOf(String key, List<OrgPerson> seated) {

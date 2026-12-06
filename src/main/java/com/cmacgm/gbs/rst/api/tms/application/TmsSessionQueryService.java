@@ -116,15 +116,35 @@ public class TmsSessionQueryService {
                 .orElse(null);
     }
 
+    /**
+     * Session visible to this agent. A vacant seat stores a null {@code agent_ccgid},
+     * so a miss by CCGID falls back to the Agent position covered on this request,
+     * the same check pause and resume use.
+     *
+     * @param agentCcgid current agent, or the signed-in user when the covered seat is vacant
+     * @param sessionNo session number
+     * @return session detail
+     */
     @Transactional(readOnly = true)
     public TmsSessionResponse get(String agentCcgid, String sessionNo) {
         var now = clock.instant();
-        return sessionRepository.findBySessionNoAndAgentCcgid(sessionNo, agentCcgid)
-                .map(session -> toResponse(session, now))
-                .orElseThrow(() -> new ApiException(
-                        HttpStatus.NOT_FOUND,
-                        "tms-session-not-found",
-                        "The TMS session was not found."));
+        Optional<TmsSession> byAgent = agentCcgid == null
+                ? Optional.empty()
+                : sessionRepository.findBySessionNoAndAgentCcgid(sessionNo, agentCcgid);
+        if (byAgent.isPresent()) {
+            return toResponse(byAgent.get(), now);
+        }
+        String positionId = coverage.positionId("AGENT");
+        if (positionId != null) {
+            Optional<TmsSession> byNumber = sessionRepository.findBySessionNo(sessionNo);
+            if (byNumber.isPresent() && positionId.equals(byNumber.get().getPositionId())) {
+                return toResponse(byNumber.get(), now);
+            }
+        }
+        throw new ApiException(
+                HttpStatus.NOT_FOUND,
+                "tms-session-not-found",
+                "The TMS session was not found.");
     }
 
     /**

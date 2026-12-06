@@ -29,6 +29,7 @@ import com.cmacgm.gbs.rst.api.workforce.WorkforceRead;
 import com.cmacgm.gbs.rst.api.toolkit.domain.Toolkit;
 import com.cmacgm.gbs.rst.api.toolkit.domain.ToolkitSubtask;
 import com.cmacgm.gbs.rst.api.toolkit.persistence.ToolkitRepository;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -96,7 +97,7 @@ public class TmsSessionCommandService {
                 normalize(request.reference()),
                 normalize(request.remarks()),
                 now);
-        TmsSession saved = sessionRepository.saveAndFlush(session);
+        TmsSession saved = insertRunning(session);
         saved.setLatestAuditEventId(
                 audits.record(AuditEntityType.TMS_SESSION, saved.getId(), AuditAction.CREATE, "AGENT").getId());
         return toResponse(sessionRepository.saveAndFlush(saved), now);
@@ -122,10 +123,11 @@ public class TmsSessionCommandService {
                 .ifPresent(running -> {
                     running.pause(now);
                     stamp(running, AuditAction.UPDATE);
+                    sessionRepository.flush();
                 });
         session.resume(now);
         stamp(session, AuditAction.UPDATE);
-        sessionRepository.flush();
+        flushRunningChange();
         return toResponse(session, now);
     }
 
@@ -342,12 +344,49 @@ public class TmsSessionCommandService {
 
     private void ensureNoActiveSession(String agentCcgid) {
         runningSession(agentCcgid).ifPresent(session -> {
-            throw new ApiException(
-                    HttpStatus.CONFLICT,
-                    "active-session-exists",
-                    "Session " + session.getSessionNo()
-                            + " is still running. Pause or end it before starting another.");
+            throw activeSessionExists(session.getSessionNo());
         });
+    }
+
+    private TmsSession insertRunning(TmsSession session) {
+        try {
+            return sessionRepository.saveAndFlush(session);
+        } catch (DataIntegrityViolationException ex) {
+            throw translateOneRunning(ex);
+        }
+    }
+
+    private void flushRunningChange() {
+        try {
+            sessionRepository.flush();
+        } catch (DataIntegrityViolationException ex) {
+            throw translateOneRunning(ex);
+        }
+    }
+
+    private RuntimeException translateOneRunning(DataIntegrityViolationException ex) {
+        if (!isOneRunningConstraint(ex)) {
+            return ex;
+        }
+        return activeSessionExists(null);
+    }
+
+    private static boolean isOneRunningConstraint(Throwable ex) {
+        for (Throwable current = ex; current != null; current = current.getCause()) {
+            String text = current.getMessage() == null ? "" : current.getMessage();
+            if (text.contains("uk_tms_session_one_running_per_agent")
+                    || text.contains("uk_tms_session_one_running_per_position")) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static ApiException activeSessionExists(String sessionNo) {
+        String detail = sessionNo == null
+                ? "Another session is still running. Pause or end it before starting another."
+                : "Session " + sessionNo + " is still running. Pause or end it before starting another.";
+        return new ApiException(HttpStatus.CONFLICT, "active-session-exists", detail);
     }
 
     private String nextSessionNumber(String ccgid, Toolkit toolkit) {

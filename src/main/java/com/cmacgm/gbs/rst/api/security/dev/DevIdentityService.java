@@ -1,6 +1,5 @@
 package com.cmacgm.gbs.rst.api.security.dev;
 
-import java.util.LinkedHashSet;
 import java.util.Locale;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
@@ -8,16 +7,16 @@ import java.util.stream.Collectors;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnExpression;
 import org.springframework.context.annotation.Profile;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 
 import com.cmacgm.gbs.rst.api.common.error.ApiException;
 import com.cmacgm.gbs.rst.api.domainhead.application.DomainHeadConfigService;
+import com.cmacgm.gbs.rst.api.security.LoginIdentity;
+import com.cmacgm.gbs.rst.api.security.LoginRoles;
 import com.cmacgm.gbs.rst.api.security.RstPrincipal;
-import com.cmacgm.gbs.rst.api.security.RstRoles;
-import com.cmacgm.gbs.rst.api.timesheet.application.TimesheetReadService;
 import com.cmacgm.gbs.rst.api.workforce.WorkforceRead;
 
 /**
@@ -25,8 +24,8 @@ import com.cmacgm.gbs.rst.api.workforce.WorkforceRead;
  * Display names are taken from the active organization data when available.
  */
 @Service
-@Profile({"uat", "test"})
-@ConditionalOnProperty(name = "app.security.dev-identity.override-enabled", havingValue = "true")
+@Profile({"dev", "uat", "pre", "prod", "test"})
+@ConditionalOnExpression("${app.security.dev-identity.override-enabled:false} or ${app.security.dev-identity.url-override-enabled:false}")
 public class DevIdentityService {
 
     private static final Logger log = LoggerFactory.getLogger(DevIdentityService.class);
@@ -41,35 +40,29 @@ public class DevIdentityService {
     }
 
     /**
-     * ACTIVE Daily seat roles for a person. Used when a dev login names a CCGID and no role.
+     * Login roles for a dev CCGID with no SSO names. Same composition as SSO {@code USER}.
      *
      * @param ccgid identity
-     * @return AGENT / SUPERVISOR / SR_MANAGER / DOMAIN_HEAD / LOCAL_TRANSFORMATION_HEAD
-     *         held by the person (Timesheet seat and/or Center Roles)
+     * @return composed login roles
      */
     public Set<String> timesheetRoles(String ccgid) {
-        Set<String> roles = workforce.findActiveProductSeat(ccgid)
-                .map(TimesheetReadService.ProductSeat::roleTypes)
-                .orElse(Set.of());
-        Set<String> allowed = new LinkedHashSet<>();
-        for (String role : roles) {
-            if (role != null && DevRoles.ALL.contains(role)) {
-                allowed.add(role);
-            }
-        }
-        if (domainHeads.isAssignedCdh(ccgid)) {
-            allowed.add(RstRoles.DOMAIN_HEAD);
-        }
-        if (domainHeads.isAssignedLth(ccgid)) {
-            allowed.add(RstRoles.LOCAL_TRANSFORMATION_HEAD);
-        }
-        if (allowed.isEmpty()) {
+        return loginRoles(ccgid, Set.of());
+    }
+
+    /**
+     * @param ccgid identity
+     * @param ssoNames parsed SSO names; {@code USER} is ignored
+     * @return composed login roles
+     */
+    public Set<String> loginRoles(String ccgid, Set<String> ssoNames) {
+        Set<String> roles = LoginIdentity.load(workforce, domainHeads, ccgid, ssoNames).roles();
+        if (roles.isEmpty()) {
             throw new ApiException(
                     HttpStatus.BAD_REQUEST,
                     "dev-identity-roles-missing",
                     "CCGID has no active organization role or Center Roles CDH/LTH assignment.");
         }
-        return Set.copyOf(allowed);
+        return roles;
     }
 
     public RstPrincipal resolve(String ccgid, Set<String> roles, String center) {
@@ -124,17 +117,7 @@ public class DevIdentityService {
             }
             return workforce.findActiveCenter(ccgid).orElse(null);
         }
-        boolean seat = false;
-        boolean lth = false;
-        for (String role : roles) {
-            if (RstRoles.TIMESHEET_USER_ROLES.contains(role)) {
-                seat = true;
-            }
-            if (RstRoles.LOCAL_TRANSFORMATION_HEAD.equals(role)) {
-                lth = true;
-            }
-        }
-        if (!seat && !lth) {
+        if (!LoginRoles.needsCenter(roles)) {
             return null;
         }
         return workforce.findActiveCenter(ccgid).orElse(null);

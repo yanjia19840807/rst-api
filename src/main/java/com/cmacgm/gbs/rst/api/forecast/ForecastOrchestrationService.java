@@ -2,19 +2,13 @@ package com.cmacgm.gbs.rst.api.forecast;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
-import java.nio.charset.StandardCharsets;
-import java.security.MessageDigest;
-import java.security.NoSuchAlgorithmException;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.YearMonth;
 import java.util.ArrayList;
-import java.util.HashSet;
-import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
 import java.util.UUID;
 
 import com.cmacgm.gbs.rst.api.exercise.associateddata.application.ExerciseVolumeTrainingService;
@@ -521,7 +515,7 @@ public class ForecastOrchestrationService {
         Map<LocalDate, HolidayDayKind> kinds = HolidayDays.kinds(holidays
                 .findByExerciseIdAndDeletedFalseOrderByHolidayDateAscHolidayNameAsc(exerciseId));
         List<LocalDate> rest = HolidayDays.restDates(kinds);
-        return new CalendarContext(weekendCode, rest, new HashSet<>(rest), kinds);
+        return new CalendarContext(weekendCode, rest, kinds);
     }
 
     private void requireForecastEnabled() {
@@ -569,16 +563,6 @@ public class ForecastOrchestrationService {
         return value.setScale(6, RoundingMode.HALF_UP);
     }
 
-    private static String sha256Hex(String raw) {
-        try {
-            MessageDigest digest = MessageDigest.getInstance("SHA-256");
-            byte[] hash = digest.digest(raw.getBytes(StandardCharsets.UTF_8));
-            return HexFormat.of().formatHex(hash);
-        } catch (NoSuchAlgorithmException ex) {
-            throw new IllegalStateException("SHA-256 not available", ex);
-        }
-    }
-
     private record PreparedForecast(
             boolean includeDaily,
             List<TrainingPoint> monthlyAssembled,
@@ -593,7 +577,6 @@ public class ForecastOrchestrationService {
     private record CalendarContext(
             String weekendCode,
             List<LocalDate> nonWorkingHolidays,
-            Set<LocalDate> holidaySet,
             Map<LocalDate, HolidayDayKind> kinds) {
     }
 }

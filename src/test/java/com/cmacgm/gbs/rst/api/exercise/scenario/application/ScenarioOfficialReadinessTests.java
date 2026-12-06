@@ -13,12 +13,9 @@ import java.util.Optional;
 import java.util.UUID;
 
 import com.cmacgm.gbs.rst.api.common.error.ApiException;
-import com.cmacgm.gbs.rst.api.exercise.associateddata.persistence.ExerciseVolumeDailyInputRepository;
-import com.cmacgm.gbs.rst.api.exercise.scenario.domain.DailySimulationResult;
 import com.cmacgm.gbs.rst.api.exercise.scenario.domain.MonthlySizingResult;
 import com.cmacgm.gbs.rst.api.exercise.scenario.domain.Scenario;
 import com.cmacgm.gbs.rst.api.exercise.scenario.domain.SimulationRun;
-import com.cmacgm.gbs.rst.api.exercise.scenario.persistence.DailySimulationResultRepository;
 import com.cmacgm.gbs.rst.api.exercise.scenario.persistence.MonthlySizingResultRepository;
 import com.cmacgm.gbs.rst.api.exercise.scenario.persistence.SimulationRunRepository;
 import org.junit.jupiter.api.BeforeEach;
@@ -30,19 +27,13 @@ class ScenarioOfficialReadinessTests {
 
     private SimulationRunRepository simulationRuns;
     private MonthlySizingResultRepository monthlyResults;
-    private DailySimulationResultRepository dailyResults;
     private ScenarioOfficialReadiness readiness;
 
     @BeforeEach
     void setUp() {
         simulationRuns = mock(SimulationRunRepository.class);
         monthlyResults = mock(MonthlySizingResultRepository.class);
-        dailyResults = mock(DailySimulationResultRepository.class);
-        readiness = new ScenarioOfficialReadiness(
-                simulationRuns,
-                monthlyResults,
-                dailyResults,
-                mock(ExerciseVolumeDailyInputRepository.class));
+        readiness = new ScenarioOfficialReadiness(simulationRuns, monthlyResults);
         when(simulationRuns.findFirstByScenarioIdAndRunTypeAndStatusOrderByRunNoDesc(any(), any(), any()))
                 .thenReturn(Optional.empty());
     }
@@ -84,31 +75,19 @@ class ScenarioOfficialReadinessTests {
     }
 
     @Test
-    void acceptsMonthlySizingWhenDailyVolumeWasNotEntered() {
+    void acceptsMonthlySizingWhenDailyForecastWasNotSaved() {
         Scenario scenario = draft(new BigDecimal("12"));
         stubMonthly(scenario.getId(), new BigDecimal("12"));
 
-        readiness.requireReady(scenario, "Submit", false);
+        readiness.requireReady(scenario, "Submit");
     }
 
     @Test
-    void rejectsStaleDailySizingAfterDailyVolumeWasRemoved() {
+    void acceptsSavedDailySizingWithoutRequiringIt() {
         Scenario scenario = draft(new BigDecimal("12"));
         stubSizing(scenario.getId(), new BigDecimal("12"));
 
-        assertThatThrownBy(() -> readiness.requireReady(scenario, "Submit", false))
-                .isInstanceOf(ApiException.class)
-                .hasMessageContaining("Daily Volume was removed");
-    }
-
-    @Test
-    void rejectsDailyVolumeWithoutSavedDailySizing() {
-        Scenario scenario = draft(new BigDecimal("12"));
-        stubMonthly(scenario.getId(), new BigDecimal("12"));
-
-        assertThatThrownBy(() -> readiness.requireReady(scenario, "Submit", true))
-                .isInstanceOf(ApiException.class)
-                .hasMessageContaining("Daily sizing was not saved");
+        readiness.requireReady(scenario, "Submit");
     }
 
     @Test
@@ -138,12 +117,9 @@ class ScenarioOfficialReadinessTests {
 
     private void stubSizing(UUID scenarioId, BigDecimal snapshotHc) {
         stubMonthly(scenarioId, snapshotHc);
-        SimulationRun daily = run(scenarioId, "DAILY");
         when(simulationRuns.findFirstByScenarioIdAndRunTypeAndStatusOrderByRunNoDesc(
                 scenarioId, "DAILY", "ACCEPTED"))
-                .thenReturn(Optional.of(daily));
-        when(dailyResults.findBySimulationRunIdOrderByResultDateAsc(daily.getId()))
-                .thenReturn(List.of(mock(DailySimulationResult.class)));
+                .thenReturn(Optional.of(run(scenarioId, "DAILY")));
     }
 
     private static MonthlySizingResult monthlyRow(UUID runId, BigDecimal snapshotHc) {

@@ -34,11 +34,10 @@ public interface OrgPositionParentRepository
     List<OrgPositionParent> findActiveByPositionId(@Param("positionId") String positionId);
 
     /**
-     * ACTIVE Daily children of one parent node.
+     * Every ACTIVE Daily parent edge, ordered so children of one parent stay in
+     * position then role order.
      *
-     * @param parentPositionId parent position
-     * @param parentRoleType parent role
-     * @return child edges
+     * @return edges
      */
     @Query("""
             select e
@@ -46,13 +45,9 @@ public interface OrgPositionParentRepository
             where e.id.syncRunId = r.id
               and r.kind = 'DAILY'
               and r.status = 'ACTIVE'
-              and e.id.parentPositionId = :parentPositionId
-              and e.id.parentRoleType = :parentRoleType
-            order by e.id.positionId, e.id.roleType
+            order by e.id.parentPositionId, e.id.parentRoleType, e.id.positionId, e.id.roleType
             """)
-    List<OrgPositionParent> findActiveChildren(
-            @Param("parentPositionId") String parentPositionId,
-            @Param("parentRoleType") String parentRoleType);
+    List<OrgPositionParent> findActiveDailyEdges();
 
     /**
      * ACTIVE Daily parent edges for the given child positions.
@@ -109,11 +104,10 @@ public interface OrgPositionParentRepository
     List<OrgPositionParent> findMyHrByPositionId(@Param("positionId") String positionId);
 
     /**
-     * Children of one parent node in the ACTIVE MyHR snapshot.
+     * Every ACTIVE MyHR parent edge, ordered so children of one parent stay in
+     * position then role order.
      *
-     * @param parentPositionId parent position
-     * @param parentRoleType parent role
-     * @return child edges
+     * @return edges
      */
     @Query("""
             select e
@@ -121,13 +115,9 @@ public interface OrgPositionParentRepository
             where e.id.syncRunId = r.id
               and r.kind = 'MYHR'
               and r.status = 'ACTIVE'
-              and e.id.parentPositionId = :parentPositionId
-              and e.id.parentRoleType = :parentRoleType
-            order by e.id.positionId, e.id.roleType
+            order by e.id.parentPositionId, e.id.parentRoleType, e.id.positionId, e.id.roleType
             """)
-    List<OrgPositionParent> findMyHrChildren(
-            @Param("parentPositionId") String parentPositionId,
-            @Param("parentRoleType") String parentRoleType);
+    List<OrgPositionParent> findActiveMyHrEdges();
 
     /**
      * Drops parent edges for other runs of this kind and Center.

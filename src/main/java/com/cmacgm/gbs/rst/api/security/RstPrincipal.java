@@ -25,9 +25,6 @@ public record RstPrincipal(
     @Serial
     private static final long serialVersionUID = 1L;
 
-    private static final Set<String> GRANTABLE_ROLES = Set.of(
-            "SUPERVISOR", "SR_MANAGER", "DOMAIN_HEAD", "LOCAL_TRANSFORMATION_HEAD");
-
     /**
      * Builds a non-delegated principal (actor equals effective identity).
      *
@@ -100,17 +97,18 @@ public record RstPrincipal(
     /**
      * Whether the real signed-in user may grant a delegation.
      *
-     * @return true for SUPERVISOR / SR_MANAGER / DOMAIN_HEAD / LOCAL_TRANSFORMATION_HEAD
+     * @return true for a role that may delegate the positions it occupies
      */
     public boolean canGrantDelegation() {
-        if (isDelegated() || roles == null) {
-            return false;
-        }
-        for (String role : roles) {
-            if (GRANTABLE_ROLES.contains(role)) {
-                return true;
-            }
-        }
-        return false;
+        return !isDelegated() && RstRoles.mayGrant(this);
+    }
+
+    /**
+     * Whether the real signed-in user may assign a position in their scope.
+     *
+     * @return true for Supervisor, Sr Manager, Domain Head, and LTH
+     */
+    public boolean canAssignDelegation() {
+        return !isDelegated() && RstRoles.mayAssign(this);
     }
 }

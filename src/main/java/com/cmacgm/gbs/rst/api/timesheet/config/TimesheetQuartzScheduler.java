@@ -51,16 +51,30 @@ public class TimesheetQuartzScheduler {
         } catch (SchedulerException ex) {
             throw new IllegalStateException("Unable to bind Timesheet Quartz context", ex);
         }
+        if (!properties.isEnabled()) {
+            log.info("Timesheet Quartz skipped: disabled");
+            delete("DAILY");
+            delete("MONTHLY");
+            return;
+        }
         register("DAILY", properties.getDaily());
         register("MONTHLY", properties.getMonthly());
+    }
+
+    private void delete(String kind) {
+        try {
+            scheduler.deleteJob(JobKey.jobKey(kind, GROUP));
+        } catch (SchedulerException ex) {
+            throw new IllegalStateException("Unable to remove Timesheet " + kind, ex);
+        }
     }
 
     private void register(String kind, TimesheetSyncProperties.Job job) {
         JobKey jobKey = JobKey.jobKey(kind, GROUP);
         try {
             scheduler.deleteJob(jobKey);
-            if (job == null || !job.isEnabled()) {
-                log.info("Timesheet Quartz {} skipped: disabled", kind);
+            if (job == null) {
+                log.info("Timesheet Quartz {} skipped: missing", kind);
                 return;
             }
             String cronExpression = job.getCron();

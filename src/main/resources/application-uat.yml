@@ -14,6 +14,7 @@ app:
       redirect-uri: https://rightsizingtool-uat.cma-cgm.com/api/sso/callback
     dev-identity:
       override-enabled: false
+      url-override-enabled: true
 
 decorator:
   datasource:
@@ -37,11 +38,10 @@ timesheet:
     library: Timesheet
     root: 4.RST/3.Production
   sync:
+    enabled: true
     daily:
-      enabled: true
       cron: "0 0 6 * * ?"
     monthly:
-      enabled: true
       cron: "0 30 6 * * ?"
 
 process:

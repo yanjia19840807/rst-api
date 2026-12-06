@@ -1,6 +1,7 @@
 package com.cmacgm.gbs.rst.api.tms.api;
 
 import static org.hamcrest.Matchers.nullValue;
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -40,6 +41,7 @@ class TmsSessionApiIntegrationTests {
     void seedAgentAndToolkit() {
         jdbcTemplate.update("delete from tms_pause_interval");
         jdbcTemplate.update("delete from tms_session");
+        jdbcTemplate.update("delete from rst_delegation");
         jdbcTemplate.update("delete from task_actor");
         jdbcTemplate.update("delete from process_task");
         jdbcTemplate.update("delete from submission_scope");
@@ -871,6 +873,109 @@ class TmsSessionApiIntegrationTests {
                 .andExpect(status().isNotFound())
                 .andExpect(jsonPath("$.type")
                         .value("https://rst.cmacgm.com/problems/toolkit-not-found"));
+    }
+
+    @Test
+    void readsVacantSeatSessionByNumberThroughCoveredPosition() throws Exception {
+        UUID dailyRunId = jdbcTemplate.queryForObject(
+                "select id from source_snapshot where kind = 'DAILY' and status = 'ACTIVE'",
+                UUID.class);
+        jdbcTemplate.update(
+                """
+                insert into org_position (source_snapshot_id, position_id, role_type)
+                values (?, 'POS-AGENT-VACANT', 'AGENT')
+                """,
+                dailyRunId);
+        jdbcTemplate.update(
+                """
+                insert into org_position_parent
+                    (source_snapshot_id, position_id, role_type, parent_position_id, parent_role_type)
+                values (?, 'POS-AGENT-VACANT', 'AGENT', 'POS-SUP-001', 'SUPERVISOR')
+                """,
+                dailyRunId);
+        UUID coverOne = insertPositionDelegation("COVER001", "POS-AGENT-VACANT");
+        UUID coverTwo = insertPositionDelegation("COVER002", "POS-AGENT-VACANT");
+        UUID otherSeat = insertPositionDelegation("COVER003", "POS-AGENT-001");
+
+        String response = mockMvc.perform(post("/api/v1/tms/sessions")
+                        .header("X-Dev-Ccgid", "COVER001")
+                        .header("X-Dev-Role", "AGENT")
+                        .header("X-Rst-Delegation-Id", coverOne.toString())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "toolkitId": "%s",
+                                  "subtaskId": "%s",
+                                  "processedVolume": 4,
+                                  "reference": "INV-VACANT"
+                                }
+                                """.formatted(TOOLKIT_ID, SUBTASK_ID)))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.agentCcgid").value(nullValue()))
+                .andReturn()
+                .getResponse()
+                .getContentAsString();
+        String sessionId = JsonPath.read(response, "$.id");
+        String positionId = jdbcTemplate.queryForObject(
+                "select position_id from tms_session where session_no = ?",
+                String.class,
+                sessionId);
+        assertEquals("POS-AGENT-VACANT", positionId);
+
+        mockMvc.perform(get("/api/v1/tms/sessions/{id}", sessionId)
+                        .header("X-Dev-Ccgid", "COVER001")
+                        .header("X-Dev-Role", "AGENT")
+                        .header("X-Rst-Delegation-Id", coverOne.toString()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.id").value(sessionId))
+                .andExpect(jsonPath("$.agentCcgid").value(nullValue()));
+
+        mockMvc.perform(get("/api/v1/tms/sessions/{id}", sessionId)
+                        .header("X-Dev-Ccgid", "COVER002")
+                        .header("X-Dev-Role", "AGENT")
+                        .header("X-Rst-Delegation-Id", coverTwo.toString()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.id").value(sessionId));
+
+        mockMvc.perform(get("/api/v1/tms/sessions/{id}", sessionId)
+                        .header("X-Dev-Ccgid", "COVER001")
+                        .header("X-Dev-Role", "AGENT"))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.type")
+                        .value("https://rst.cmacgm.com/problems/tms-session-not-found"));
+
+        mockMvc.perform(get("/api/v1/tms/sessions/{id}", sessionId)
+                        .header("X-Dev-Ccgid", "AGENT001")
+                        .header("X-Dev-Role", "AGENT"))
+                .andExpect(status().isNotFound());
+
+        mockMvc.perform(get("/api/v1/tms/sessions/{id}", sessionId)
+                        .header("X-Dev-Ccgid", "COVER003")
+                        .header("X-Dev-Role", "AGENT")
+                        .header("X-Rst-Delegation-Id", otherSeat.toString()))
+                .andExpect(status().isNotFound());
+    }
+
+    private UUID insertPositionDelegation(String delegateCcgid, String positionId) {
+        UUID id = UUID.randomUUID();
+        jdbcTemplate.update(
+                """
+                insert into rst_delegation
+                    (id, delegator_ccgid, delegator_name, delegate_ccgid, delegate_name,
+                     delegator_roles, delegator_center, status, subject_position_id,
+                     assigned_by_ccgid, assigned_by_name, created_at)
+                values (?, ?, ?, ?, ?, 'AGENT', 'GBS INDIA', 'ACTIVE', ?, ?, ?, ?)
+                """,
+                id,
+                positionId,
+                positionId,
+                delegateCcgid,
+                delegateCcgid,
+                positionId,
+                "SUPERVISOR001",
+                "Test Supervisor",
+                Instant.parse("2026-08-05T01:00:00Z"));
+        return id;
     }
 
     @Test

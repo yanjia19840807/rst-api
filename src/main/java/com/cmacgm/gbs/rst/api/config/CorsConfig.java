@@ -24,7 +24,6 @@ public class CorsConfig {
         configuration.setAllowedMethods(
                 List.of("GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"));
         configuration.setAllowedHeaders(List.of(
-                "Authorization",
                 "Content-Type",
                 "X-Request-ID",
                 "Idempotency-Key",

@@ -1,6 +1,10 @@
 package com.cmacgm.gbs.rst.api.delegation.security;
 
 import java.io.IOException;
+import java.net.URI;
+import java.nio.charset.StandardCharsets;
+import java.util.LinkedHashSet;
+import java.util.List;
 import java.util.Locale;
 import java.util.Set;
 import java.util.UUID;
@@ -16,7 +20,10 @@ import com.cmacgm.gbs.rst.api.delegation.domain.Delegation;
 import com.cmacgm.gbs.rst.api.security.RstAuthenticationToken;
 import com.cmacgm.gbs.rst.api.security.RstPrincipal;
 import com.cmacgm.gbs.rst.api.workforce.WorkforceRead;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
+import org.springframework.http.ProblemDetail;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.stereotype.Component;
@@ -32,6 +39,7 @@ public class DelegationAuthenticationFilter extends OncePerRequestFilter {
 
     private final DelegationService delegations;
     private final WorkforceRead workforce;
+    private final ObjectMapper objectMapper = new ObjectMapper();
 
     /**
      * @param delegations activation
@@ -81,29 +89,42 @@ public class DelegationAuthenticationFilter extends OncePerRequestFilter {
         filterChain.doFilter(request, response);
     }
 
+    /**
+     * Position coverage keeps the signed-in person and adds that position's current
+     * roles. A row with no position is an older grant: the delegate becomes the grantor.
+     */
     private RstPrincipal effectivePrincipal(RstPrincipal actor, Delegation delegation) {
         if (delegation.getSubjectPositionId() != null && !delegation.getSubjectPositionId().isBlank()) {
-            java.util.List<String> liveRoles = workforce.roleTypesOfPosition(delegation.getSubjectPositionId());
-            java.util.Set<String> roles = new java.util.LinkedHashSet<>();
-            if (liveRoles != null && !liveRoles.isEmpty()) {
-                roles.addAll(liveRoles);
-            } else {
-                roles.addAll(delegation.roleSet());
-            }
-            return new RstPrincipal(
-                    actor.ccgid(),
-                    actor.displayName(),
-                    actor.email(),
-                    java.util.Set.copyOf(roles),
-                    actor.scopes() == null ? Set.of() : actor.scopes(),
-                    actor.center() == null || actor.center().isBlank()
-                            ? delegation.getDelegatorCenter()
-                            : actor.center(),
-                    actor.ccgid(),
-                    actor.displayName(),
-                    delegation.getId(),
-                    delegation.getSubjectPositionId());
+            return coverPosition(actor, delegation);
         }
+        return becomeDelegator(actor, delegation);
+    }
+
+    private RstPrincipal coverPosition(RstPrincipal actor, Delegation delegation) {
+        List<String> liveRoles = workforce.roleTypesOfPosition(delegation.getSubjectPositionId());
+        Set<String> roles = new LinkedHashSet<>();
+        if (liveRoles != null && !liveRoles.isEmpty()) {
+            roles.addAll(liveRoles);
+        } else {
+            roles.addAll(delegation.roleSet());
+        }
+        String center = actor.center() == null || actor.center().isBlank()
+                ? delegation.getDelegatorCenter()
+                : actor.center();
+        return new RstPrincipal(
+                actor.ccgid(),
+                actor.displayName(),
+                actor.email(),
+                Set.copyOf(roles),
+                scopesOf(actor),
+                center,
+                actor.ccgid(),
+                actor.displayName(),
+                delegation.getId(),
+                delegation.getSubjectPositionId());
+    }
+
+    private RstPrincipal becomeDelegator(RstPrincipal actor, Delegation delegation) {
         String subjectName = workforce.displayNameByCcgid(delegation.getDelegatorCcgid());
         if (subjectName == null || subjectName.isBlank()) {
             subjectName = delegation.getDelegatorName();
@@ -113,44 +134,36 @@ public class DelegationAuthenticationFilter extends OncePerRequestFilter {
                 subjectName,
                 actor.email(),
                 delegation.roleSet(),
-                actor.scopes() == null ? Set.of() : actor.scopes(),
+                scopesOf(actor),
                 delegation.getDelegatorCenter(),
                 actor.ccgid(),
                 actor.displayName(),
                 delegation.getId());
     }
 
-    private static void writeDelegationEnded(HttpServletRequest request, HttpServletResponse response)
-            throws IOException {
+    private static Set<String> scopesOf(RstPrincipal actor) {
+        return actor.scopes() == null ? Set.of() : actor.scopes();
+    }
+
+    private void writeDelegationEnded(HttpServletRequest request, HttpServletResponse response) throws IOException {
         writeProblem(
                 request,
                 response,
                 new ApiException(
-                        org.springframework.http.HttpStatus.FORBIDDEN,
+                        HttpStatus.FORBIDDEN,
                         "delegation-inactive",
                         "Delegation ended. You are back to your own account."));
     }
 
-    private static void writeProblem(
-            HttpServletRequest request, HttpServletResponse response, ApiException exception)
+    private void writeProblem(HttpServletRequest request, HttpServletResponse response, ApiException exception)
             throws IOException {
-        int status = exception.status().value();
-        response.setStatus(status);
+        ProblemDetail problem = ProblemDetail.forStatusAndDetail(exception.status(), exception.getMessage());
+        problem.setTitle(exception.status().getReasonPhrase());
+        problem.setType(URI.create("https://rst.cmacgm.com/problems/" + exception.code()));
+        problem.setInstance(URI.create(request.getRequestURI()));
+        response.setStatus(exception.status().value());
+        response.setCharacterEncoding(StandardCharsets.UTF_8.name());
         response.setContentType(MediaType.APPLICATION_PROBLEM_JSON_VALUE);
-        response.getWriter().write("""
-                {"type":"https://rst.cmacgm.com/problems/%s","title":"%s","status":%d,"detail":"%s","instance":"%s"}
-                """.formatted(
-                exception.code(),
-                exception.status().getReasonPhrase(),
-                status,
-                escape(exception.getMessage()),
-                escape(request.getRequestURI())).trim());
-    }
-
-    private static String escape(String value) {
-        if (value == null) {
-            return "";
-        }
-        return value.replace("\\", "\\\\").replace("\"", "\\\"");
+        objectMapper.writeValue(response.getOutputStream(), problem);
     }
 }

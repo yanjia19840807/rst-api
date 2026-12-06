@@ -23,7 +23,7 @@ import com.cmacgm.gbs.rst.api.delegation.domain.Delegation;
 import com.cmacgm.gbs.rst.api.delegation.domain.DelegationStatus;
 import com.cmacgm.gbs.rst.api.delegation.persistence.DelegationRepository;
 import com.cmacgm.gbs.rst.api.security.RstPrincipal;
-import com.cmacgm.gbs.rst.api.security.RstRoles;
+import com.cmacgm.gbs.rst.api.workforce.LoginPositions;
 import com.cmacgm.gbs.rst.api.workforce.WorkforceRead;
 import com.cmacgm.gbs.rst.api.timesheet.application.TimesheetReadService;
 import com.cmacgm.gbs.rst.api.timesheet.domain.OrgPerson;
@@ -80,7 +80,12 @@ public class DelegationService {
                     "You have no position to delegate.");
         }
         return coverPositions(
-                principal, positions, request.delegateCcgids(), request.validFrom(), request.validUntil(), null);
+                principal,
+                positions,
+                request.delegateCcgids(),
+                request.validFrom(),
+                request.validUntil(),
+                ownDelegateCcgids(principal));
     }
 
     /**
@@ -95,7 +100,7 @@ public class DelegationService {
      */
     @Transactional
     public List<DelegationView> assign(RstPrincipal principal, AssignDelegationRequest request) {
-        requireGrantor(principal);
+        requireAssigner(principal);
         List<String> positions = assignablePositionsForSelection(principal, request.positionId().trim());
         if (positions.isEmpty()) {
             throw new ApiException(
@@ -125,30 +130,14 @@ public class DelegationService {
     }
 
     /**
-     * Positions this person occupies and may delegate. Domain Head and LTH both
-     * delegate the seats they hold. Governance and Admin do not.
-     * A {@code USER} token, or a token with no RST role, carries an AGENT,
-     * SUPERVISOR, SR_MANAGER, or DOMAIN_HEAD role from the report.
+     * Positions this person occupies. Every product role uses the same occupied seats.
      *
      * @param principal caller
-     * @return position ids, empty when this login does not resolve a seat
+     * @return position ids, empty when this login has no employee or held seat
      */
     private List<String> ownPositionIds(RstPrincipal principal) {
-        if (!resolvesOwnSeat(principal)) {
-            return List.of();
-        }
-        return workforce.heldPositionIds(principal.realCcgid());
-    }
-
-    private static boolean resolvesOwnSeat(RstPrincipal principal) {
         Set<String> roles = principal.roles() == null ? Set.of() : principal.roles();
-        for (String role : roles) {
-            if (RstRoles.TIMESHEET_USER_ROLES.contains(role)
-                    || RstRoles.LOCAL_TRANSFORMATION_HEAD.equals(role)) {
-                return true;
-            }
-        }
-        return false;
+        return LoginPositions.of(workforce, principal.realCcgid(), roles);
     }
 
     private List<DelegationView> coverPositions(
@@ -161,7 +150,7 @@ public class DelegationService {
         List<DelegationView> created = new ArrayList<>();
         for (String positionId : positionIds) {
             created.addAll(coverPosition(
-                    principal, positionId, delegateCcgids, validFrom, validUntil, true, allowedDelegates));
+                    principal, positionId, delegateCcgids, validFrom, validUntil, allowedDelegates));
         }
         if (created.isEmpty()) {
             throw new ApiException(
@@ -206,9 +195,32 @@ public class DelegationService {
             ids.addAll(workforce.descendantPositionIds(ccgid, Set.of("SUPERVISOR", "AGENT")));
         }
         if (roles.contains("DOMAIN_HEAD") || roles.contains("LOCAL_TRANSFORMATION_HEAD")) {
-            ids.addAll(workforce.positionIdsInCenterWithoutRole(requireCenter(principal), "AGENT"));
+            ids.addAll(nonAgentPositionIds(principal));
         }
         return List.copyOf(ids);
+    }
+
+    /**
+     * Positions in the grantor's Center that carry a role other than Agent.
+     * A seat that is also an employee position is kept.
+     *
+     * @param principal grantor
+     * @return position ids
+     */
+    private List<String> nonAgentPositionIds(RstPrincipal principal) {
+        return workforce.positionIdsInCenterWithoutRole(requireCenter(principal), "AGENT");
+    }
+
+    /**
+     * People who may cover the grantor's own positions: current occupants of
+     * non-Agent positions in the grantor's Center. The grantor's role does not
+     * narrow this list. A person who also holds an Agent seat is included.
+     *
+     * @param principal grantor
+     * @return uppercase CCGIDs
+     */
+    private Set<String> ownDelegateCcgids(RstPrincipal principal) {
+        return Set.copyOf(workforce.occupantCcgids(nonAgentPositionIds(principal)));
     }
 
     private Set<String> assignableDelegateCcgids(RstPrincipal principal) {
@@ -221,7 +233,6 @@ public class DelegationService {
             List<String> delegateCcgids,
             Instant validFrom,
             Instant validUntil,
-            boolean skipExisting,
             Set<String> allowedDelegates) {
         Instant now = clock.instant();
         requireOpenRange(validFrom, validUntil, now);
@@ -284,13 +295,7 @@ public class DelegationService {
                         "You can only assign someone in your delegation scope.");
             }
             if (!delegations.findOpenPositionDelegate(positionId, delegateCcgid, OPEN).isEmpty()) {
-                if (skipExisting) {
-                    continue;
-                }
-                throw new ApiException(
-                        HttpStatus.CONFLICT,
-                        "delegation-already-open",
-                        "An open assignment to this person already exists for the position.");
+                continue;
             }
             if (hasOpenGranted(delegateCcgid, now)) {
                 throw new ApiException(
@@ -336,16 +341,18 @@ public class DelegationService {
         }
         Instant now = clock.instant();
         var coverage = refreshAll(delegations.findBySubjectPositionIdIn(positionIds), now);
+        var occupants = workforce.occupants(positionIds);
+        var roles = workforce.roleTypesByPosition(positionIds);
         List<PositionAssignmentView> rows = new ArrayList<>();
         for (String positionId : positionIds) {
-            var occupant = workforce.occupant(positionId);
+            var occupant = occupants.get(positionId);
             List<DelegationView> open = coverage.stream()
                     .filter(row -> positionId.equals(row.getSubjectPositionId()) && row.getStatus().isOpen())
                     .map(DelegationView::from)
                     .toList();
             rows.add(new PositionAssignmentView(
                     positionId,
-                    workforce.roleTypesOfPosition(positionId),
+                    roles.getOrDefault(positionId, List.of()),
                     occupant == null ? null : occupant.name(),
                     occupant == null ? null : occupant.ccgid(),
                     open));
@@ -411,8 +418,9 @@ public class DelegationService {
 
     /**
      * People the grantor may pick. {@code assignment} limits the list to people who
-     * occupy a position the grantor may assign. Any other scope is the grantor's
-     * Center, used when delegating the grantor's own positions.
+     * occupy a position the grantor may assign. Any other scope is used when
+     * delegating the grantor's own positions: occupants of non-Agent positions in
+     * the grantor's Center.
      *
      * @param principal grantor
      * @param q name / email / CCGID
@@ -461,20 +469,21 @@ public class DelegationService {
     private PageResponse<DelegationCandidateView> mapCandidates(
             RstPrincipal principal, String q, int page, int pageSize) {
         String center = requireCenter(principal);
-        PageResponse<TimesheetReadService.CenterPerson> source = workforce.peopleInCenter(center, q, page, pageSize);
-        List<DelegationCandidateView> items = source.items().stream()
-                .map(person -> new DelegationCandidateView(
-                        person.ccgid(), person.name(), center, person.email()))
-                .toList();
-        return new PageResponse<>(items, source.page(), source.pageSize(), source.total(), source.totalPages());
+        return candidatePage(
+                center,
+                workforce.peopleOccupyingPositions(center, nonAgentPositionIds(principal), q, page, pageSize));
     }
 
     private PageResponse<DelegationCandidateView> mapOccupantCandidates(
             RstPrincipal principal, String q, int page, int pageSize) {
         String center = requireCenter(principal);
-        List<String> positionIds = assignablePositionIds(principal);
-        PageResponse<TimesheetReadService.CenterPerson> source =
-                workforce.peopleOccupyingPositions(center, positionIds, q, page, pageSize);
+        return candidatePage(
+                center,
+                workforce.peopleOccupyingPositions(center, assignablePositionIds(principal), q, page, pageSize));
+    }
+
+    private static PageResponse<DelegationCandidateView> candidatePage(
+            String center, PageResponse<TimesheetReadService.CenterPerson> source) {
         List<DelegationCandidateView> items = source.items().stream()
                 .map(person -> new DelegationCandidateView(
                         person.ccgid(), person.name(), center, person.email()))
@@ -495,13 +504,15 @@ public class DelegationService {
     }
 
     private boolean hasOpenReceived(String ccgid, Instant now) {
-        return refreshAll(delegations.findReceivedBy(ccgid), now).stream()
-                .anyMatch(row -> row.getStatus().isOpen());
+        return hasOpen(delegations.findReceivedBy(ccgid), now);
     }
 
     private boolean hasOpenGranted(String ccgid, Instant now) {
-        return refreshAll(delegations.findGrantedBy(ccgid), now).stream()
-                .anyMatch(row -> row.getStatus().isOpen());
+        return hasOpen(delegations.findGrantedBy(ccgid), now);
+    }
+
+    private boolean hasOpen(List<Delegation> rows, Instant now) {
+        return refreshAll(rows, now).stream().anyMatch(row -> row.getStatus().isOpen());
     }
 
     private List<Delegation> refreshAll(List<Delegation> rows, Instant now) {
@@ -562,6 +573,16 @@ public class DelegationService {
                     HttpStatus.FORBIDDEN,
                     "delegation-grant-forbidden",
                     "This role cannot grant a delegation.");
+        }
+    }
+
+    private static void requireAssigner(RstPrincipal principal) {
+        requireRealUser(principal);
+        if (!principal.canAssignDelegation()) {
+            throw new ApiException(
+                    HttpStatus.FORBIDDEN,
+                    "delegation-assign-forbidden",
+                    "This role cannot assign a position.");
         }
     }
 

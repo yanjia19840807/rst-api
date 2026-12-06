@@ -297,7 +297,8 @@ public class MyHrOrgCalculator {
             Kept person,
             Set<String> supervisors,
             Set<String> managers) {
-        if (isZero(person.row.directReports())) {
+        boolean managed = supervisors.contains(person.positionCode) || managers.contains(person.positionCode);
+        if (!managed && isZero(person.row.directReports())) {
             addSeat(seats, person, "AGENT");
         } else if (person.row.directReports() != null && SourceValues.decimal(person.row.directReports()) == null) {
             issues.add(issue(

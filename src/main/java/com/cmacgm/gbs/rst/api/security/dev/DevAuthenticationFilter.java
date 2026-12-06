@@ -85,12 +85,14 @@ public class DevAuthenticationFilter extends OncePerRequestFilter {
                         roles = Set.of(DevRoles.requireValid(firstNonBlank(properties.getRole(), null, "ADMIN")));
                     }
                     ssoCenter = true;
+                } else if (requested.equals("LTH")
+                        || requested.equals("GOVERNANCE")
+                        || requested.equals("ADMIN")) {
+                    roles = identities.loginRoles(ccgid, Set.of(requested));
+                    ssoCenter = true;
                 } else {
-                    String product = requested.equals("LTH")
-                            ? "LOCAL_TRANSFORMATION_HEAD"
-                            : requested;
-                    roles = Set.of(DevRoles.requireValid(product));
-                    ssoCenter = !DevRoles.SEAT_ROLES.contains(product);
+                    roles = Set.of(DevRoles.requireValid(requested));
+                    ssoCenter = !DevRoles.SEAT_ROLES.contains(requested);
                 }
             } catch (IllegalArgumentException ex) {
                 writeProblem(response, request, new ApiException(

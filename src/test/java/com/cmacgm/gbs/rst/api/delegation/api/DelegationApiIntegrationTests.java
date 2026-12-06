@@ -71,16 +71,19 @@ class DelegationApiIntegrationTests {
                 NOW);
         insertPerson("SUPERVISOR001", "Test Supervisor", "GBS INDIA");
         insertPerson("SUPERVISOR002", "No Center Supervisor", "");
+        insertPerson("SUPERVISOR003", "Peer Supervisor", "GBS INDIA");
         insertPerson("AGENT010", "Test Agent AGENT010", "GBS INDIA");
         insertPerson("AGENT011", "Test Agent AGENT011", "GBS INDIA");
         insertPerson("AGENT099", "Other Center Agent", "GBS LEBANON");
         insertPosition("POS-SUP-001", "SUPERVISOR");
         insertPosition("POS-SUP-002", "SUPERVISOR");
+        insertPosition("POS-PEER-001", "SUPERVISOR");
         insertPosition("POS-AGT-010", "AGENT");
         insertPosition("POS-AGT-011", "AGENT");
         insertPosition("POS-AGT-099", "AGENT");
         insertSeat("SUPERVISOR001", "POS-SUP-001", "SUPERVISOR");
         insertSeat("SUPERVISOR002", "POS-SUP-002", "SUPERVISOR");
+        insertSeat("SUPERVISOR003", "POS-PEER-001", "SUPERVISOR");
         insertSeat("AGENT010", "POS-AGT-010", "AGENT");
         insertSeat("AGENT011", "POS-AGT-011", "AGENT");
         insertSeat("AGENT099", "POS-AGT-099", "AGENT");
@@ -95,11 +98,11 @@ class DelegationApiIntegrationTests {
                         .header("X-Dev-Role", "SUPERVISOR")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("""
-                                {"positionId":"POS-SUP-001","delegateCcgids":["AGENT010"],"validFrom":"%s","validUntil":"%s"}
+                                {"positionId":"POS-SUP-001","delegateCcgids":["SUPERVISOR003"],"validFrom":"%s","validUntil":"%s"}
                                 """.formatted(from, until)))
                 .andExpect(status().isCreated())
                 .andExpect(jsonPath("$[0].delegatorCcgid").value("SUPERVISOR001"))
-                .andExpect(jsonPath("$[0].delegateCcgid").value("AGENT010"))
+                .andExpect(jsonPath("$[0].delegateCcgid").value("SUPERVISOR003"))
                 .andExpect(jsonPath("$[0].status").value("ACTIVE"))
                 .andReturn()
                 .getResponse()
@@ -123,26 +126,26 @@ class DelegationApiIntegrationTests {
                 .isEqualTo("POS-SUP-001");
 
         mockMvc.perform(get("/api/v1/delegations/received")
-                        .header("X-Dev-Ccgid", "AGENT010")
-                        .header("X-Dev-Role", "AGENT"))
+                        .header("X-Dev-Ccgid", "SUPERVISOR003")
+                        .header("X-Dev-Role", "SUPERVISOR"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$[0].id").value(id));
 
         mockMvc.perform(get("/api/v1/me")
-                        .header("X-Dev-Ccgid", "AGENT010")
-                        .header("X-Dev-Role", "AGENT")
+                        .header("X-Dev-Ccgid", "SUPERVISOR003")
+                        .header("X-Dev-Role", "SUPERVISOR")
                         .header("X-Rst-Delegation-Id", id))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.ccgid").value("AGENT010"))
+                .andExpect(jsonPath("$.ccgid").value("SUPERVISOR003"))
                 .andExpect(jsonPath("$.roles.length()").value(1))
                 .andExpect(jsonPath("$.roles[0]").value("SUPERVISOR"))
                 .andExpect(jsonPath("$.delegatedPositionId").value("POS-SUP-001"))
-                .andExpect(jsonPath("$.actor.ccgid").value("AGENT010"))
+                .andExpect(jsonPath("$.actor.ccgid").value("SUPERVISOR003"))
                 .andExpect(jsonPath("$.delegationId").value(id));
 
         mockMvc.perform(post("/api/v1/delegations")
-                        .header("X-Dev-Ccgid", "AGENT010")
-                        .header("X-Dev-Role", "AGENT")
+                        .header("X-Dev-Ccgid", "SUPERVISOR003")
+                        .header("X-Dev-Role", "SUPERVISOR")
                         .header("X-Rst-Delegation-Id", id)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("""
@@ -167,8 +170,8 @@ class DelegationApiIntegrationTests {
                 .isEqualTo(1);
 
         mockMvc.perform(get("/api/v1/me")
-                        .header("X-Dev-Ccgid", "AGENT010")
-                        .header("X-Dev-Role", "AGENT")
+                        .header("X-Dev-Ccgid", "SUPERVISOR003")
+                        .header("X-Dev-Role", "SUPERVISOR")
                         .header("X-Rst-Delegation-Id", id))
                 .andExpect(status().isForbidden())
                 .andExpect(jsonPath("$.type")
@@ -176,7 +179,7 @@ class DelegationApiIntegrationTests {
     }
 
     @Test
-    void hoCannotGrantAndCannotDelegateToSelf() throws Exception {
+    void hoWithoutEmployeeSeatCannotGrantAndCannotDelegateToSelf() throws Exception {
         Instant from = Instant.now().minus(1, ChronoUnit.HOURS);
         Instant until = Instant.now().plus(7, ChronoUnit.DAYS);
 
@@ -215,7 +218,6 @@ class DelegationApiIntegrationTests {
 
     @Test
     void delegateCannotGrantOnwardAndCannotPickSomeoneWhoAlreadyGranted() throws Exception {
-        insertPerson("SUPERVISOR003", "Peer Supervisor", "GBS INDIA");
         insertPosition("POS-SUP-003", "SUPERVISOR");
         insertSeat("SUPERVISOR003", "POS-SUP-003", "SUPERVISOR");
         Instant from = Instant.now().minus(1, ChronoUnit.HOURS);
@@ -224,7 +226,7 @@ class DelegationApiIntegrationTests {
                 {"delegateCcgids":["SUPERVISOR003"],"validFrom":"%s","validUntil":"%s"}
                 """.formatted(from, until);
         String peerGrantsOwnSeat = """
-                {"delegateCcgids":["AGENT011"],"validFrom":"%s","validUntil":"%s"}
+                {"delegateCcgids":["SUPERVISOR001"],"validFrom":"%s","validUntil":"%s"}
                 """.formatted(from, until);
 
         mockMvc.perform(post("/api/v1/delegations")
@@ -273,7 +275,8 @@ class DelegationApiIntegrationTests {
                         .param("page", "1")
                         .param("pageSize", "20"))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.items[?(@.ccgid=='AGENT010')]").exists())
+                .andExpect(jsonPath("$.items[?(@.ccgid=='SUPERVISOR003')]").exists())
+                .andExpect(jsonPath("$.items[?(@.ccgid=='AGENT010')]").isEmpty())
                 .andExpect(jsonPath("$.items[?(@.ccgid=='AGENT099')]").isEmpty());
 
         mockMvc.perform(post("/api/v1/delegations")
@@ -286,6 +289,17 @@ class DelegationApiIntegrationTests {
                 .andExpect(status().isUnprocessableEntity())
                 .andExpect(jsonPath("$.type")
                         .value("https://rst.cmacgm.com/problems/delegate-center-mismatch"));
+
+        mockMvc.perform(post("/api/v1/delegations")
+                        .header("X-Dev-Ccgid", "SUPERVISOR001")
+                        .header("X-Dev-Role", "SUPERVISOR")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"positionId":"POS-SUP-001","delegateCcgids":["AGENT010"],"validFrom":"%s","validUntil":"%s"}
+                                """.formatted(from, until)))
+                .andExpect(status().isUnprocessableEntity())
+                .andExpect(jsonPath("$.type")
+                        .value("https://rst.cmacgm.com/problems/delegate-out-of-scope"));
     }
 
     @Test
@@ -311,8 +325,8 @@ class DelegationApiIntegrationTests {
         PageResponse<DelegationCandidateView> page = delegations.candidates(principal, "", null, 1, 20);
         assertThat(page.items())
                 .extracting(DelegationCandidateView::ccgid)
-                .contains("AGENT010")
-                .doesNotContain("SUPERVISOR002", "AGENT099");
+                .contains("SUPERVISOR001", "SUPERVISOR003")
+                .doesNotContain("SUPERVISOR002", "AGENT010", "AGENT099");
     }
 
     @Test
@@ -326,7 +340,7 @@ class DelegationApiIntegrationTests {
                         .header("X-Dev-Role", "SUPERVISOR")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("""
-                                {"delegateCcgids":["AGENT010"]}
+                                {"delegateCcgids":["SUPERVISOR003"]}
                                 """))
                 .andExpect(status().isCreated())
                 .andExpect(jsonPath("$.length()").value(2))
@@ -338,7 +352,7 @@ class DelegationApiIntegrationTests {
                 .containsExactlyInAnyOrder("POS-SUP-001", "POS-SUP-003");
         assertThat(JsonPath.<List<String>>read(
                         created, "$[?(@.subjectPositionId=='POS-SUP-001')].delegatorRoles[*]"))
-                .containsExactlyInAnyOrder("SUPERVISOR", "AGENT");
+                .containsExactly("SUPERVISOR");
         assertThat(JsonPath.<List<String>>read(
                         created, "$[?(@.subjectPositionId=='POS-SUP-003')].delegatorRoles[*]"))
                 .containsExactly("SUPERVISOR");
@@ -376,7 +390,7 @@ class DelegationApiIntegrationTests {
                         .header("X-Dev-Role", "SUPERVISOR")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("""
-                                {"positionId":"POS-SUP-001","delegateCcgids":["AGENT010"]}
+                                {"positionId":"POS-SUP-001","delegateCcgids":["SUPERVISOR003"]}
                                 """))
                 .andExpect(status().isCreated())
                 .andExpect(jsonPath("$[0].status").value("ACTIVE"))

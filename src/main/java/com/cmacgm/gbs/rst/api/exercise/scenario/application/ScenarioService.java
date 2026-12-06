@@ -241,7 +241,8 @@ public class ScenarioService {
      *
      * <p>Official is only {@code rst_exercise.official_scenario_id}. The selected row stays
      * Draft and can be switched again before Submit. Requires an active Cycle Time baseline,
-     * a positive Right Sizing HC, and committed monthly/daily sizing. Slot Simulation is optional.
+     * a positive Right Sizing HC, and committed monthly sizing. Daily forecast and Slot
+     * Simulation are optional.
      */
     @Transactional
     public ScenarioView markOfficial(String ownerCcgid, UUID exerciseId, UUID scenarioId) {
@@ -259,7 +260,7 @@ public class ScenarioService {
                         "cycle-time-required",
                         "Set a Cycle Time median in Associated Data → TMS before marking Official. "
                                 + "Apply a TMS period, or enter a manual median."));
-        officialReadiness.requireReady(exercise, scenario, "Official");
+        officialReadiness.requireReady(scenario, "Official");
 
         exercise.setOfficialScenario(scenario.getId());
         exercise.setLatestAuditEventId(audits.record(

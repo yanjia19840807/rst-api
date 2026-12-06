@@ -13,10 +13,10 @@ import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.security.web.authentication.AnonymousAuthenticationFilter;
 
 /**
- * Open security when a local uat run enables Dev Identity.
- * {@code @PreAuthorize} is disabled; HTTP auth is {@code permitAll}.
- * {@link DevAuthenticationFilter} still injects a principal for {@code ccgid}.
- * Restore role checks after the Supervisor → Submit path is stable.
+ * Security chain only when {@code override-enabled} is true on the uat profile.
+ * Runtime uat leaves that switch off and uses {@link ProductionSecurityConfig}.
+ * The live Timesheet sync test turns the switch on so that run does not start Azure SSO.
+ * HTTP auth is open and method security is off on this chain.
  */
 @Configuration
 @EnableMethodSecurity(prePostEnabled = false)

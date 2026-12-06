@@ -1,5 +1,6 @@
 package com.cmacgm.gbs.rst.api.timesheet.persistence;
 
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -33,6 +34,23 @@ public interface OrgPositionRepository
               and p.id.positionId = :positionId
             """)
     List<OrgPosition> findActiveByPositionId(@Param("positionId") String positionId);
+
+    /**
+     * ACTIVE Daily position nodes for these positions.
+     *
+     * @param positionIds positions
+     * @return position nodes
+     */
+    @Query("""
+            select p
+            from OrgPosition p, SourceSnapshot r
+            where p.id.syncRunId = r.id
+              and r.kind = 'DAILY'
+              and r.status = 'ACTIVE'
+              and p.id.positionId in :positionIds
+            order by p.id.positionId, p.id.roleType
+            """)
+    List<OrgPosition> findActiveByPositionIdIn(@Param("positionIds") Collection<String> positionIds);
 
     /**
      * Finds an ACTIVE Daily position node.
@@ -90,6 +108,23 @@ public interface OrgPositionRepository
               and p.id.positionId = :positionId
             """)
     List<OrgPosition> findActiveMyHrByPositionId(@Param("positionId") String positionId);
+
+    /**
+     * ACTIVE MyHR position nodes for these positions.
+     *
+     * @param positionIds positions
+     * @return position nodes
+     */
+    @Query("""
+            select p
+            from OrgPosition p, SourceSnapshot r
+            where p.id.syncRunId = r.id
+              and r.kind = 'MYHR'
+              and r.status = 'ACTIVE'
+              and p.id.positionId in :positionIds
+            order by p.id.positionId, p.id.roleType
+            """)
+    List<OrgPosition> findActiveMyHrByPositionIdIn(@Param("positionIds") Collection<String> positionIds);
 
     /**
      * MyHR positions in a Center that carry a role other than the given one.

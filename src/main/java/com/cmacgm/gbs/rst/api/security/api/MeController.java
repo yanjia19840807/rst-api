@@ -8,6 +8,7 @@ import com.cmacgm.gbs.rst.api.security.RstPrincipal;
 import com.cmacgm.gbs.rst.api.security.api.dto.CurrentUserResponse;
 import com.cmacgm.gbs.rst.api.security.dev.DevIdentityProperties;
 import com.cmacgm.gbs.rst.api.timesheet.application.TimesheetReadService;
+import com.cmacgm.gbs.rst.api.workforce.LoginPositions;
 import com.cmacgm.gbs.rst.api.workforce.WorkforceRead;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.http.HttpStatus;
@@ -29,7 +30,7 @@ public class MeController {
 
     /**
      * @param profiles SSO directory
-     * @param devIdentity optional dev-identity settings ({@code dev}/{@code test} only)
+     * @param devIdentity identity switches; registered for every runtime profile
      * @param timesheet ACTIVE Daily people
      */
     public MeController(
@@ -55,8 +56,11 @@ public class MeController {
         }
         profiles.touch(principal);
         DevIdentityProperties properties = devIdentity.getIfAvailable();
-        Boolean overrideEnabled = properties == null ? null : properties.isOverrideEnabled();
+        Boolean overrideEnabled = properties == null
+                ? null
+                : properties.isOverrideEnabled() || properties.isUrlOverrideEnabled();
         String jobRole = workforce.findActiveJobRole(principal.ccgid());
+        List<String> positionIds = LoginPositions.of(workforce, principal.ccgid(), principal.roles());
         List<String> coveredRoles = principal.delegatedPositionId() == null
                 ? List.of()
                 : workforce.roleTypesOfPosition(principal.delegatedPositionId());
@@ -65,6 +69,7 @@ public class MeController {
             TimesheetReadService.Occupant occupant = workforce.occupant(principal.delegatedPositionId());
             occupantName = occupant == null ? null : occupant.name();
         }
-        return CurrentUserResponse.from(principal, overrideEnabled, jobRole, coveredRoles, occupantName);
+        return CurrentUserResponse.from(
+                principal, overrideEnabled, jobRole, positionIds, coveredRoles, occupantName);
     }
 }

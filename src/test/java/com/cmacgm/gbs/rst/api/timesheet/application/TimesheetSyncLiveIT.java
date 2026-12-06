@@ -41,8 +41,7 @@ import org.springframework.test.context.TestPropertySource;
 @TestPropertySource(properties = {
         "mail.enabled=false",
         "forecast.enabled=false",
-        "timesheet.sync.daily.enabled=false",
-        "timesheet.sync.monthly.enabled=false",
+        "timesheet.sync.enabled=false",
         "app.security.dev-identity.override-enabled=true",
         "decorator.datasource.enabled=true",
         "decorator.datasource.p6spy.enable-logging=true",

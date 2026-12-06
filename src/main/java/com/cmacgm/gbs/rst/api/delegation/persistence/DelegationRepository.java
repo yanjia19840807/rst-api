@@ -71,23 +71,4 @@ public interface DelegationRepository extends JpaRepository<Delegation, UUID> {
             order by d.createdAt desc
             """)
     List<Delegation> findBySubjectPositionIdIn(@Param("positionIds") List<String> positionIds);
-
-    /**
-     * Open A → B row if one exists.
-     *
-     * @param delegatorCcgid A
-     * @param delegateCcgid B
-     * @param open PENDING and ACTIVE
-     * @return matching rows
-     */
-    @Query("""
-            select d from Delegation d
-            where upper(d.delegatorCcgid) = upper(:delegator)
-              and upper(d.delegateCcgid) = upper(:delegate)
-              and d.status in :open
-            """)
-    List<Delegation> findOpenPair(
-            @Param("delegator") String delegatorCcgid,
-            @Param("delegate") String delegateCcgid,
-            @Param("open") List<DelegationStatus> open);
 }

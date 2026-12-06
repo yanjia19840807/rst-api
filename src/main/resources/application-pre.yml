@@ -9,6 +9,8 @@ app:
       env: PRE
       client-id: ${AZURE_CLIENT_ID:}
       redirect-uri: https://rightsizingtool-pre.cma-cgm.com/api/sso/callback
+    dev-identity:
+      url-override-enabled: false
 
 server:
   servlet:
@@ -25,6 +27,8 @@ springdoc:
 timesheet:
   sharepoint:
     root: 4.RST/3.Production
+  sync:
+    enabled: true
 
 process:
   remote: true

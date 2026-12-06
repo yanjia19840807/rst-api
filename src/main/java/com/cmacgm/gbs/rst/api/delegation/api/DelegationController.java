@@ -10,6 +10,7 @@ import com.cmacgm.gbs.rst.api.delegation.api.dto.DelegationCandidateView;
 import com.cmacgm.gbs.rst.api.delegation.api.dto.DelegationView;
 import com.cmacgm.gbs.rst.api.delegation.api.dto.PositionAssignmentView;
 import com.cmacgm.gbs.rst.api.delegation.application.DelegationService;
+import com.cmacgm.gbs.rst.api.security.DelegationAccess;
 import com.cmacgm.gbs.rst.api.security.RstPrincipal;
 import jakarta.validation.Valid;
 import org.springframework.http.HttpStatus;
@@ -54,7 +55,7 @@ public class DelegationController {
      */
     @PostMapping("/assignments")
     @ResponseStatus(HttpStatus.CREATED)
-    @PreAuthorize("hasAnyRole('SUPERVISOR','SR_MANAGER','DOMAIN_HEAD','LOCAL_TRANSFORMATION_HEAD')")
+    @PreAuthorize(DelegationAccess.ASSIGN)
     public List<DelegationView> assign(
             @AuthenticationPrincipal RstPrincipal principal,
             @Valid @RequestBody AssignDelegationRequest request) {
@@ -74,7 +75,7 @@ public class DelegationController {
      */
     @PostMapping
     @ResponseStatus(HttpStatus.CREATED)
-    @PreAuthorize("hasAnyRole('SUPERVISOR','SR_MANAGER','DOMAIN_HEAD','LOCAL_TRANSFORMATION_HEAD')")
+    @PreAuthorize(DelegationAccess.GRANT)
     public List<DelegationView> create(
             @AuthenticationPrincipal RstPrincipal principal,
             @Valid @RequestBody CreateDelegationRequest request) {
@@ -85,7 +86,7 @@ public class DelegationController {
      * Revokes an open grant issued by the signed-in user.
      */
     @PostMapping("/{id}/revoke")
-    @PreAuthorize("hasAnyRole('SUPERVISOR','SR_MANAGER','DOMAIN_HEAD','LOCAL_TRANSFORMATION_HEAD')")
+    @PreAuthorize(DelegationAccess.GRANT)
     public DelegationView revoke(
             @AuthenticationPrincipal RstPrincipal principal,
             @PathVariable UUID id) {
@@ -111,9 +112,10 @@ public class DelegationController {
     /**
      * Timesheet people the grantor may pick.
      * {@code scope=assignment} limits the list to occupants of assignable positions.
+     * The own-position list is occupants of non-Agent positions in the grantor's Center.
      */
     @GetMapping("/candidates")
-    @PreAuthorize("hasAnyRole('SUPERVISOR','SR_MANAGER','DOMAIN_HEAD','LOCAL_TRANSFORMATION_HEAD')")
+    @PreAuthorize(DelegationAccess.GRANT)
     public PageResponse<DelegationCandidateView> candidates(
             @AuthenticationPrincipal RstPrincipal principal,
             @RequestParam(required = false) String q,

@@ -9,10 +9,23 @@ import org.springframework.boot.context.properties.NestedConfigurationProperty;
 @ConfigurationProperties(prefix = "timesheet.sync")
 public class TimesheetSyncProperties {
 
+    /**
+     * Registers both Daily and Monthly Quartz jobs when {@code true}.
+     */
+    private boolean enabled;
+
     @NestedConfigurationProperty
     private Job daily = new Job("0 0 6 * * ?");
     @NestedConfigurationProperty
     private Job monthly = new Job("0 30 6 * * ?");
+
+    public boolean isEnabled() {
+        return enabled;
+    }
+
+    public void setEnabled(boolean enabled) {
+        this.enabled = enabled;
+    }
 
     public Job getDaily() {
         return daily;
@@ -35,7 +48,6 @@ public class TimesheetSyncProperties {
      */
     public static class Job {
 
-        private boolean enabled;
         private String cron;
 
         public Job() {
@@ -44,14 +56,6 @@ public class TimesheetSyncProperties {
 
         public Job(String cron) {
             this.cron = cron;
-        }
-
-        public boolean isEnabled() {
-            return enabled;
-        }
-
-        public void setEnabled(boolean enabled) {
-            this.enabled = enabled;
         }
 
         public String getCron() {

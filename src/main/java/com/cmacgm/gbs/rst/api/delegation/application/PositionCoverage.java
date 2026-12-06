@@ -1,6 +1,5 @@
 package com.cmacgm.gbs.rst.api.delegation.application;
 
-import com.cmacgm.gbs.rst.api.delegation.persistence.DelegationRepository;
 import com.cmacgm.gbs.rst.api.security.RstPrincipal;
 import com.cmacgm.gbs.rst.api.workforce.WorkforceRead;
 import org.springframework.security.core.context.SecurityContextHolder;
@@ -8,19 +7,18 @@ import org.springframework.stereotype.Component;
 
 /**
  * The position the signed-in user is covering on this request, if any.
+ * Roles come from the principal the delegation filter already built, so a
+ * later read uses the same position and roles as authorization.
  */
 @Component
 public class PositionCoverage {
 
-    private final DelegationRepository delegations;
     private final WorkforceRead workforce;
 
     /**
-     * @param delegations open coverage rows
      * @param timesheet current occupant of a covered position
      */
-    public PositionCoverage(DelegationRepository delegations, WorkforceRead workforce) {
-        this.delegations = delegations;
+    public PositionCoverage(WorkforceRead workforce) {
         this.workforce = workforce;
     }
 
@@ -29,17 +27,14 @@ public class PositionCoverage {
      * @return position id, or null when this request is not covering that role
      */
     public String positionId(String roleType) {
-        var authentication = SecurityContextHolder.getContext().getAuthentication();
-        if (authentication == null || !(authentication.getPrincipal() instanceof RstPrincipal principal)) {
+        RstPrincipal principal = currentPrincipal();
+        if (principal == null
+                || principal.delegatedPositionId() == null
+                || principal.roles() == null
+                || !principal.roles().contains(roleType)) {
             return null;
         }
-        if (principal.delegationId() == null || principal.delegatedPositionId() == null) {
-            return null;
-        }
-        return delegations.findById(principal.delegationId())
-                .filter(row -> row.getSubjectPositionId() != null && row.roleSet().contains(roleType))
-                .map(row -> row.getSubjectPositionId())
-                .orElse(null);
+        return principal.delegatedPositionId();
     }
 
     /**
@@ -64,5 +59,13 @@ public class PositionCoverage {
             return actorCcgid;
         }
         return occupant.ccgid();
+    }
+
+    private static RstPrincipal currentPrincipal() {
+        var authentication = SecurityContextHolder.getContext().getAuthentication();
+        if (authentication == null || !(authentication.getPrincipal() instanceof RstPrincipal principal)) {
+            return null;
+        }
+        return principal;
     }
 }

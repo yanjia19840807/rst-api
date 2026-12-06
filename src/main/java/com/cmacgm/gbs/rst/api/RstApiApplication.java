@@ -5,6 +5,7 @@ import com.cmacgm.gbs.rst.api.forecast.ForecastProperties;
 import com.cmacgm.gbs.rst.api.graph.MicrosoftGraphProperties;
 import com.cmacgm.gbs.rst.api.mail.application.MailProperties;
 import com.cmacgm.gbs.rst.api.process.ProcessProperties;
+import com.cmacgm.gbs.rst.api.security.dev.DevIdentityProperties;
 import com.cmacgm.gbs.rst.api.timesheet.config.TimesheetSharePointProperties;
 import com.cmacgm.gbs.rst.api.timesheet.config.TimesheetSyncProperties;
 import org.springframework.boot.SpringApplication;
@@ -19,7 +20,8 @@ import org.springframework.boot.context.properties.EnableConfigurationProperties
 		TimesheetSharePointProperties.class,
 		ProcessProperties.class,
 		TimesheetSyncProperties.class,
-		MailProperties.class
+		MailProperties.class,
+		DevIdentityProperties.class
 })
 public class RstApiApplication {
 

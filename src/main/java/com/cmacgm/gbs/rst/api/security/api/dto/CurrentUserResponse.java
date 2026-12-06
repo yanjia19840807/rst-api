@@ -16,6 +16,7 @@ public record CurrentUserResponse(
         List<String> scopes,
         String center,
         String jobRole,
+        List<String> positionIds,
         ActorView actor,
         UUID delegationId,
         String delegatedPositionId,
@@ -56,7 +57,7 @@ public record CurrentUserResponse(
      */
     public static CurrentUserResponse from(
             RstPrincipal principal, Boolean devOverrideEnabled, String jobRole) {
-        return from(principal, devOverrideEnabled, jobRole, List.of(), null);
+        return from(principal, devOverrideEnabled, jobRole, List.of(), List.of(), null);
     }
 
     /**
@@ -67,12 +68,14 @@ public record CurrentUserResponse(
             RstPrincipal principal,
             Boolean devOverrideEnabled,
             String jobRole,
+            List<String> positionIds,
             List<String> delegatedPositionRoles,
             String delegatedOccupantName) {
         ActorView actor = new ActorView(principal.actorCcgid(), principal.actorDisplayName());
         List<String> coveredRoles = principal.delegatedPositionId() == null
                 ? List.of()
                 : List.copyOf(delegatedPositionRoles);
+        List<String> positions = positionIds == null ? List.of() : List.copyOf(positionIds);
         return new CurrentUserResponse(
                 principal.ccgid(),
                 principal.displayName(),
@@ -81,6 +84,7 @@ public record CurrentUserResponse(
                 List.copyOf(principal.scopes()),
                 principal.center(),
                 jobRole,
+                positions,
                 actor,
                 principal.delegationId(),
                 principal.delegatedPositionId(),

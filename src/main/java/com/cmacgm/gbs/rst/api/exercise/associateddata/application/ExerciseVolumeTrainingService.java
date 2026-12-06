@@ -8,6 +8,7 @@ import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.UUID;
 
 import com.cmacgm.gbs.rst.api.common.error.ApiException;
@@ -139,7 +140,8 @@ public class ExerciseVolumeTrainingService {
 
     /**
      * On final APPROVED: freeze official forecast training actuals, then upsert this Exercise
-     * into the canonical Toolkit series. Snapshot must run before upsert.
+     * into the canonical Toolkit series. Snapshot must run before upsert. Monthly forecast is
+     * required. A saved Daily forecast is frozen with it; a missing Daily forecast is skipped.
      */
     @Transactional
     public void freezeOfficialTrainingAndUpsert(RstExercise exercise, String actorCcgid, Instant now) {
@@ -151,17 +153,22 @@ public class ExerciseVolumeTrainingService {
                     "Set a scenario as Official and save Sizing results before approval.");
         }
         ForecastRun monthlyRun = requireAccepted(officialId, "MONTHLY");
-        ForecastRun dailyRun = requireAccepted(officialId, "DAILY");
+        Optional<ForecastRun> dailyRun = forecastRuns
+                .findFirstByScenarioIdAndForecastLevelAndStatusOrderByRunNoDesc(
+                        officialId, "DAILY", "ACCEPTED");
 
         List<TrainingPoint> monthlyPoints = assembleMonthly(exercise);
-        List<TrainingPoint> dailyPoints = assembleDaily(exercise);
         requireHash(monthlyRun, monthlyPoints, "Monthly");
-        requireHash(dailyRun, dailyPoints, "Daily");
-
         monthlyRun.freezeTrainingObservations(toSnapshots(monthlyPoints));
-        dailyRun.freezeTrainingObservations(toSnapshots(dailyPoints));
         forecastRuns.save(monthlyRun);
-        forecastRuns.save(dailyRun);
+
+        if (dailyRun.isPresent()) {
+            ForecastRun daily = dailyRun.get();
+            List<TrainingPoint> dailyPoints = assembleDaily(exercise);
+            requireHash(daily, dailyPoints, "Daily");
+            daily.freezeTrainingObservations(toSnapshots(dailyPoints));
+            forecastRuns.save(daily);
+        }
         upsertCanonical(exercise, actorCcgid, now);
     }
 

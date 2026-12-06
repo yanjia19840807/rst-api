@@ -2,7 +2,9 @@ package com.cmacgm.gbs.rst.api.timesheet.application;
 
 import java.math.BigDecimal;
 import java.time.LocalDate;
+import java.util.ArrayList;
 import java.util.Collection;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -15,6 +17,7 @@ import java.util.UUID;
 import java.util.stream.Collectors;
 
 import com.cmacgm.gbs.rst.api.common.error.ApiException;
+import com.cmacgm.gbs.rst.api.workforce.OrgRoleSet;
 import com.cmacgm.gbs.rst.api.timesheet.domain.SupervisorDeliveryHc;
 import com.cmacgm.gbs.rst.api.timesheet.domain.OrgPerson;
 import com.cmacgm.gbs.rst.api.timesheet.domain.OrgSeat;
@@ -402,55 +405,133 @@ public class TimesheetReadService {
         if (positionId == null || positionId.isBlank()) {
             return List.of();
         }
-        return positions.findActiveByPositionId(positionId.trim()).stream()
-                .map(OrgPosition::getRoleType)
-                .filter(role -> role != null && !role.isBlank())
-                .distinct()
-                .toList();
+        return OrgRoleSet.normalizeList(
+                positions.findActiveByPositionId(positionId.trim()).stream()
+                        .map(OrgPosition::getRoleType)
+                        .filter(role -> role != null && !role.isBlank())
+                        .distinct()
+                        .toList());
     }
 
     /**
-     * Whether this person holds a seat that is a direct parent of the position.
+     * Role types for many ACTIVE Daily positions. Positions with no node are absent.
      *
-     * @param ccgid parent occupant
-     * @param childPositionId child position
-     * @return true when at least one of the caller's seats parents the position
+     * @param positionIds positions
+     * @return position id to roles, in node order
      */
     @Transactional(readOnly = true)
-    public boolean isDirectParentOf(String ccgid, String childPositionId) {
-        if (ccgid == null || ccgid.isBlank() || childPositionId == null || childPositionId.isBlank()) {
-            return false;
+    public Map<String, List<String>> roleTypesByPosition(Collection<String> positionIds) {
+        List<String> ids = normalizeIds(positionIds);
+        if (ids.isEmpty()) {
+            return Map.of();
         }
-        for (OrgSeat seat : seats.findActiveByCcgid(ccgid.trim())) {
-            boolean parent = parents.findActiveChildren(seat.getPositionId(), seat.getRoleType()).stream()
-                    .anyMatch(edge -> childPositionId.trim().equals(edge.getPositionId()));
-            if (parent) {
-                return true;
+        Map<String, List<String>> roles = new LinkedHashMap<>();
+        for (OrgPosition position : positions.findActiveByPositionIdIn(ids)) {
+            String role = position.getRoleType();
+            if (role == null || role.isBlank()) {
+                continue;
+            }
+            List<String> stored = roles.computeIfAbsent(position.getPositionId(), key -> new ArrayList<>());
+            if (!stored.contains(role)) {
+                stored.add(role);
             }
         }
-        return false;
+        roles.replaceAll((id, stored) -> OrgRoleSet.normalizeList(stored));
+        return roles;
     }
 
     /**
-     * Child positions of the seats this person holds, with every role on each child.
+     * Occupants of many bindable positions. A position id that is itself a CCGID
+     * with no seat resolves to that person, matching {@link #occupant(String)}.
      *
-     * @param ccgid parent occupant
-     * @return child position ids
+     * @param positionIds positions or CCGIDs
+     * @return position id to occupant; vacant ids are absent
      */
     @Transactional(readOnly = true)
-    public List<String> directChildPositionIds(String ccgid) {
-        if (ccgid == null || ccgid.isBlank()) {
-            return List.of();
+    public Map<String, Occupant> occupants(Collection<String> positionIds) {
+        List<String> ids = normalizeIds(positionIds);
+        if (ids.isEmpty()) {
+            return Map.of();
         }
-        java.util.LinkedHashSet<String> ids = new java.util.LinkedHashSet<>();
-        for (OrgSeat seat : seats.findActiveByCcgid(ccgid.trim())) {
-            for (OrgPositionParent edge : parents.findActiveChildren(seat.getPositionId(), seat.getRoleType())) {
-                if (edge.getPositionId() != null && !edge.getPositionId().isBlank()) {
-                    ids.add(edge.getPositionId());
+        List<OrgSeat> seatRows = seats.findActiveByPositionIdIn(ids);
+        Map<String, OrgPerson> peopleOnSeats = indexedPeople(seatRows.stream()
+                .map(OrgSeat::getCcgid)
+                .toList());
+        Map<String, LinkedHashMap<String, OrgPerson>> grouped = new LinkedHashMap<>();
+        for (OrgSeat seat : seatRows) {
+            OrgPerson person = peopleOnSeats.get(upper(seat.getCcgid()));
+            if (person == null || seat.getPositionId() == null) {
+                continue;
+            }
+            grouped.computeIfAbsent(seat.getPositionId(), key -> new LinkedHashMap<>())
+                    .putIfAbsent(upper(person.getCcgid()), person);
+        }
+        Map<String, Occupant> found = new LinkedHashMap<>();
+        for (String positionId : ids) {
+            LinkedHashMap<String, OrgPerson> seated = grouped.get(positionId);
+            if (seated == null || seated.isEmpty()) {
+                continue;
+            }
+            List<OrgPerson> ordered = seated.values().stream()
+                    .sorted(Comparator.comparing(person -> upper(person.getCcgid())))
+                    .toList();
+            found.put(positionId, occupantOf(positionId, ordered));
+        }
+        List<String> missing = ids.stream().filter(id -> !found.containsKey(id)).toList();
+        if (!missing.isEmpty()) {
+            for (OrgPerson person : people.findActiveByCcgidIn(missing.stream().map(TimesheetReadService::upper).toList())) {
+                String ccgid = upper(person.getCcgid());
+                for (String positionId : missing) {
+                    if (ccgid.equals(upper(positionId)) && !found.containsKey(positionId)) {
+                        found.put(positionId, new Occupant(positionId, person.getCcgid(), person.getName()));
+                    }
                 }
             }
         }
+        return found;
+    }
+
+    private Map<String, OrgPerson> indexedPeople(Collection<String> ccgids) {
+        List<String> keys = ccgids.stream()
+                .filter(id -> id != null && !id.isBlank())
+                .map(TimesheetReadService::upper)
+                .distinct()
+                .toList();
+        if (keys.isEmpty()) {
+            return Map.of();
+        }
+        Map<String, OrgPerson> indexed = new LinkedHashMap<>();
+        for (OrgPerson person : people.findActiveByCcgidIn(keys)) {
+            indexed.putIfAbsent(upper(person.getCcgid()), person);
+        }
+        return indexed;
+    }
+
+    private static Occupant occupantOf(String positionId, List<OrgPerson> rows) {
+        OrgPerson first = rows.getFirst();
+        String names = rows.stream()
+                .map(OrgPerson::getName)
+                .filter(name -> name != null && !name.isBlank())
+                .distinct()
+                .collect(Collectors.joining(", "));
+        return new Occupant(positionId, first.getCcgid(), names.isBlank() ? first.getName() : names);
+    }
+
+    private static List<String> normalizeIds(Collection<String> positionIds) {
+        if (positionIds == null || positionIds.isEmpty()) {
+            return List.of();
+        }
+        LinkedHashSet<String> ids = new LinkedHashSet<>();
+        for (String positionId : positionIds) {
+            if (positionId != null && !positionId.isBlank()) {
+                ids.add(positionId.trim());
+            }
+        }
         return List.copyOf(ids);
+    }
+
+    private static String upper(String value) {
+        return value == null ? "" : value.trim().toUpperCase(Locale.ROOT);
     }
 
     /**
@@ -468,28 +549,47 @@ public class TimesheetReadService {
         if (ccgid == null || ccgid.isBlank()) {
             return List.of();
         }
+        List<OrgSeat> held = seats.findActiveByCcgid(ccgid.trim());
+        if (held.isEmpty()) {
+            return List.of();
+        }
         LinkedHashSet<String> ids = new LinkedHashSet<>();
         Set<String> seen = new LinkedHashSet<>();
-        for (OrgSeat seat : seats.findActiveByCcgid(ccgid.trim())) {
+        Map<String, List<OrgPositionParent>> children = childrenByParent(parents.findActiveDailyEdges());
+        for (OrgSeat seat : held) {
             if (seat.getPositionId() == null || seat.getPositionId().isBlank()
                     || seat.getRoleType() == null || seat.getRoleType().isBlank()) {
                 continue;
             }
-            collectDescendants(seat.getPositionId(), seat.getRoleType(), roleTypes, ids, seen);
+            collectDescendants(seat.getPositionId(), seat.getRoleType(), roleTypes, ids, seen, children);
         }
         return List.copyOf(ids);
     }
 
-    private void collectDescendants(
+    private static Map<String, List<OrgPositionParent>> childrenByParent(List<OrgPositionParent> edges) {
+        Map<String, List<OrgPositionParent>> children = new LinkedHashMap<>();
+        for (OrgPositionParent edge : edges) {
+            if (edge.getParentPositionId() == null || edge.getParentRoleType() == null) {
+                continue;
+            }
+            children.computeIfAbsent(
+                    edge.getParentPositionId() + "\0" + edge.getParentRoleType(),
+                    key -> new ArrayList<>()).add(edge);
+        }
+        return children;
+    }
+
+    private static void collectDescendants(
             String positionId,
             String roleType,
             Set<String> roleTypes,
             Set<String> ids,
-            Set<String> seen) {
+            Set<String> seen,
+            Map<String, List<OrgPositionParent>> children) {
         if (!seen.add(positionId + "\0" + roleType)) {
             return;
         }
-        for (OrgPositionParent edge : parents.findActiveChildren(positionId, roleType)) {
+        for (OrgPositionParent edge : children.getOrDefault(positionId + "\0" + roleType, List.of())) {
             if (edge.getPositionId() == null || edge.getPositionId().isBlank()
                     || edge.getRoleType() == null || edge.getRoleType().isBlank()) {
                 continue;
@@ -497,7 +597,8 @@ public class TimesheetReadService {
             if (roleTypes == null || roleTypes.contains(edge.getRoleType())) {
                 ids.add(edge.getPositionId());
             }
-            collectDescendants(edge.getPositionId(), edge.getRoleType(), roleTypes, ids, seen);
+            collectDescendants(
+                    edge.getPositionId(), edge.getRoleType(), roleTypes, ids, seen, children);
         }
     }
 
@@ -644,6 +745,7 @@ public class TimesheetReadService {
                     roleTypes.add(seat.getRoleType().trim().toUpperCase(Locale.ROOT));
                 }
             }
+            roleTypes = new LinkedHashSet<>(OrgRoleSet.normalize(roleTypes));
             if (roleTypes.isEmpty()) {
                 return Optional.empty();
             }

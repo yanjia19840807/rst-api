@@ -23,41 +23,30 @@ come from environment variables (local file: `.env`, gitignored). Copy
 | `DB_NAME` | `rst` |
 | `DB_USER` | `postgres` |
 | `DB_PASSWORD` | local Postgres password |
-| Dev identity CCGID | `ADMIN001` unless the SPA sends `X-Dev-Ccgid` |
 
 Create database `rst` if needed. This project does **not** use Docker Compose / Testcontainers.
 
 ### Run API
 
-```sh
-# profile uat, registered UAT callback
-./scripts/run-local-sso.sh
+Start `rst-api` from the IDE launch configuration. The profile defaults to `uat`.
+That launch sets `TIMESHEET_SYNC_ENABLED=false` so this machine does not run the
+scheduled SharePoint jobs. Deployed dev, uat, pre, and prod leave the switch on.
 
-# profile uat, Dev Identity, Azure SSO off
-./scripts/run-local.sh
-```
+Point `rightsizingtool-uat.cma-cgm.com` at `127.0.0.1` in `/etc/hosts`. The UAT
+callback stays `https://rightsizingtool-uat.cma-cgm.com/api/sso/callback`.
 
-IDE Run Configuration: leave Active profiles empty — `application.yml` already defaults to `uat`.
+### URL identity (UAT only)
 
-### Dev identity (simulate one user login)
+`application-uat.yml` sets `app.security.dev-identity.url-override-enabled: true`.
+pre and prod set it to `false`. SSO stays on in every runtime profile.
 
-`./scripts/run-local.sh` sets `APP_SECURITY_DEV_IDENTITY_OVERRIDE_ENABLED=true` on profile `uat`.
-The person is chosen in the SPA, not in YAML.
-Requests without a person default to `ADMIN001` / `ADMIN`.
+Opening `?ccgid=S00813982&role=SUPERVISOR` (optional
+`&center=GBS%20CHINA%20INDIA`) is that person, without an SSO login. Both
+`ccgid` and `role` are required. A visit without them still uses SSO. There is
+no default Admin.
 
-```yaml
-app:
-  security:
-    dev-identity:
-      override-enabled: true
-```
-
-- URL: `?ccgid=S00813982&role=SUPERVISOR` (optional `&center=GBS%20CHINA%20INDIA`)
-- Headers: `X-Dev-Ccgid`, `X-Dev-Role`, `X-Dev-Center`
-
-Display name comes from the ACTIVE Daily Timesheet (or `Dev User <ccgid>`).
-Identity is the CCGID only — no local `app_user` row. Keep the switch
-`false` after SSO is connected.
+`override-enabled` remains `false` outside the `test` profile. Turning it on
+replaces SSO.
 
 - API: `http://localhost:8080/api/v1`
 - Health: `http://localhost:8080/actuator/health`
@@ -94,9 +83,8 @@ SharePoint site, library, GBS Process list, mail from-address, and sync cron are
 `mail.redirect-to` is empty in the shared file. Dev, UAT, Pre, and Prod set it to `yanjiafelix@gmail.com`, so those environments send every message there and put the original recipient in the subject.
 
 dev / uat / pre / prod authenticate with Azure authorization-code + HttpOnly session.
-This machine uses profile `uat` as well. `./scripts/run-local-sso.sh` keeps the
-registered callback `https://rightsizingtool-uat.cma-cgm.com/api/sso/callback`.
-`./scripts/run-local.sh` turns on Dev Identity and leaves Azure SSO unloaded.
+This machine uses profile `uat`. UAT also accepts a URL identity with no SSO session.
+pre and prod ignore `X-Dev-Ccgid` and `X-Dev-Role`.
 Do not put secrets in YAML.
 
 ## Architecture
@@ -108,7 +96,7 @@ api -> application -> domain/persistence
 ```
 
 - `common`: ProblemDetail errors and shared paging.
-- `config` / `security`: CORS, Dev Identity or Azure SSO session, OpenAPI, clock and principals.
+- `config` / `security`: CORS, Azure SSO session, optional UAT URL identity, OpenAPI, clock and principals.
 - `identity`: application users.
 - `graph`: Microsoft Graph client-credentials client for the Timesheet SharePoint library.
 - `timesheet`: Daily org + Monthly KPI snapshots, Toolkit hierarchy, and Shared KPI candidates.
@@ -180,8 +168,8 @@ The run fails when the file itself is unreadable or nothing usable remains.
 A monthly customer country that is already an active REF Customer Country name is kept.
 Any other name is converted by Carrier plus Customer Country in `country.mapping.folder`.
 
-Recurring sync uses Quartz when `timesheet.sync.daily.enabled` or
-`timesheet.sync.monthly.enabled` is true. The uat profile turns both on and reads
+Recurring sync uses Quartz when `timesheet.sync.enabled` is true. That one switch
+registers both the Daily and Monthly jobs. dev, uat, pre, and prod turn it on and read
 `4.RST/3.Production`. Cron is system configuration only.
 
 | Property | Default | Purpose |
@@ -191,9 +179,8 @@ Recurring sync uses Quartz when `timesheet.sync.daily.enabled` or
 | `timesheet.sharepoint.root` | dev, uat, pre, prod `4.RST/3.Production` | RST folder (`Daily`, `Monthly`, `Manual/{Timesheet,Volume,Calendar,Support,CycleTime}`, `Template`) |
 | `country.sharepoint.list` | `REF Customer Country` | Active customer country names (`Title`, `Status=Active`) |
 | `country.mapping.folder` | `4.RST/3.Production/Country Mapping` | Carrier and Customer Country workbook shared by every runtime profile |
-| `timesheet.sync.daily.enabled` | `false` | Register Daily Quartz job |
+| `timesheet.sync.enabled` | `false` (`TIMESHEET_SYNC_ENABLED`) | Register both Daily and Monthly Quartz jobs |
 | `timesheet.sync.daily.cron` | `0 0 6 * * ?` | Daily Quartz cron |
-| `timesheet.sync.monthly.enabled` | `false` | Register Monthly Quartz job |
 | `timesheet.sync.monthly.cron` | `0 30 6 * * ?` | Monthly Quartz cron |
 | `process.remote` | `true` in dev / pre / prod (`PROCESS_REMOTE`) | GBS Process from SharePoint list via Graph when true |
 | `process.classpath-location` | `timesheet/GBS Process.csv` | Local catalog; ignored when `remote=true` |

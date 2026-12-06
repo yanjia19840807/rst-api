@@ -2,9 +2,6 @@ package com.cmacgm.gbs.rst.api.security.sso;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
-import static org.mockito.Mockito.never;
-import static org.mockito.Mockito.verify;
-import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 import java.time.Instant;
@@ -204,7 +201,9 @@ class SsoUserResolverTests {
     }
 
     @Test
-    void namedSsoRoleDoesNotExpandTheOrganizationSeat() {
+    void namedSsoRolesStayWhenThePersonIsNotInTheOrganization() {
+        when(workforce.findActiveProductSeat("S00596242")).thenReturn(Optional.empty());
+        when(workforce.findActivePerson("S00596242")).thenReturn(Optional.empty());
         SsoUserResolver resolver = resolver("UAT");
 
         var principal = resolver.resolve(token(
@@ -219,13 +218,13 @@ class SsoUserResolverTests {
 
         assertThat(principal.roles()).containsExactlyInAnyOrder(RstRoles.GOVERNANCE, RstRoles.ADMIN);
         assertThat(principal.center()).isNull();
-        verifyNoInteractions(workforce, domainHeads);
     }
 
     @Test
-    void userPlusLthDoesNotTakeTheTimesheetSeat() {
-        when(workforce.findActivePerson("S00683842")).thenReturn(Optional.of(person(
-                "S00683842", "GBS CHINA", "HE Allen", "allen@cma-cgm.com")));
+    void ssoLthSuppressesAnAgentSeat() {
+        when(workforce.findActiveProductSeat("S00683842"))
+                .thenReturn(Optional.of(new TimesheetReadService.ProductSeat(
+                        Set.of("AGENT"), "GBS CHINA", "HE Allen", "allen@cma-cgm.com")));
         SsoUserResolver resolver = resolver("UAT");
 
         var principal = resolver.resolve(token(
@@ -237,8 +236,104 @@ class SsoUserResolverTests {
 
         assertThat(principal.roles()).containsExactly(RstRoles.LOCAL_TRANSFORMATION_HEAD);
         assertThat(principal.center()).isEqualTo("GBS CHINA");
-        verify(workforce, never()).findActiveProductSeat("S00683842");
-        verifyNoInteractions(domainHeads);
+    }
+
+    @Test
+    void ssoLthKeepsSrManagerAndDropsAgent() {
+        when(workforce.findActiveProductSeat("S00770342"))
+                .thenReturn(Optional.of(new TimesheetReadService.ProductSeat(
+                        Set.of("AGENT", "SUPERVISOR", "SR_MANAGER"),
+                        "GBS CHINA",
+                        "CHENG Elodie",
+                        "elodie@cma-cgm.com")));
+        SsoUserResolver resolver = resolver("UAT");
+
+        var principal = resolver.resolve(token(
+                "S00770342",
+                List.of("CMACGM_APP_RST_LTH_UAT"),
+                "CHENG Elodie",
+                "elodie@cma-cgm.com",
+                null));
+
+        assertThat(principal.roles()).containsExactlyInAnyOrder(
+                RstRoles.LOCAL_TRANSFORMATION_HEAD, RstRoles.SUPERVISOR, RstRoles.SR_MANAGER);
+        assertThat(principal.roles()).doesNotContain(RstRoles.AGENT);
+    }
+
+    @Test
+    void governancePlusCenterLthIsBothAndNotAgent() {
+        when(workforce.findActiveProductSeat("HO001"))
+                .thenReturn(Optional.of(new TimesheetReadService.ProductSeat(
+                        Set.of("AGENT"), "GBS CHINA", "Head Office", "ho@cma-cgm.com")));
+        when(domainHeads.isAssignedLth("HO001")).thenReturn(true);
+        SsoUserResolver resolver = resolver("UAT");
+
+        var principal = resolver.resolve(token(
+                "HO001",
+                List.of("CMACGM_APP_RST_GOVERNANCE_UAT"),
+                "Head Office",
+                "ho@cma-cgm.com",
+                null));
+
+        assertThat(principal.roles()).containsExactlyInAnyOrder(
+                RstRoles.GOVERNANCE, RstRoles.LOCAL_TRANSFORMATION_HEAD);
+        assertThat(principal.center()).isEqualTo("GBS CHINA");
+    }
+
+    @Test
+    void centerRolesLthOnAnAgentSeatIsLthOnly() {
+        when(workforce.findActiveProductSeat("S00683842"))
+                .thenReturn(Optional.of(new TimesheetReadService.ProductSeat(
+                        Set.of("AGENT"), "GBS CHINA", "HE Allen", "allen@cma-cgm.com")));
+        when(domainHeads.isAssignedLth("S00683842")).thenReturn(true);
+        SsoUserResolver resolver = resolver("UAT");
+
+        var principal = resolver.resolve(token(
+                "S00683842",
+                List.of(),
+                "HE Allen",
+                "allen@cma-cgm.com",
+                null));
+
+        assertThat(principal.roles()).containsExactly(RstRoles.LOCAL_TRANSFORMATION_HEAD);
+    }
+
+    @Test
+    void centerRolesDomainHeadOnAnAgentSeatIsDomainHeadOnly() {
+        when(workforce.findActiveProductSeat("S00683842"))
+                .thenReturn(Optional.of(new TimesheetReadService.ProductSeat(
+                        Set.of("AGENT"), "GBS CHINA", "HE Allen", "allen@cma-cgm.com")));
+        when(domainHeads.isAssignedCdh("S00683842")).thenReturn(true);
+        SsoUserResolver resolver = resolver("UAT");
+
+        var principal = resolver.resolve(token(
+                "S00683842",
+                List.of(),
+                "HE Allen",
+                "allen@cma-cgm.com",
+                null));
+
+        assertThat(principal.roles()).containsExactly(RstRoles.DOMAIN_HEAD);
+    }
+
+    @Test
+    void managementSeatDropsAgent() {
+        when(workforce.findActiveProductSeat("S00770342"))
+                .thenReturn(Optional.of(new TimesheetReadService.ProductSeat(
+                        Set.of("AGENT", "SUPERVISOR", "SR_MANAGER"),
+                        "GBS CHINA",
+                        "CHENG Elodie",
+                        "elodie@cma-cgm.com")));
+        SsoUserResolver resolver = resolver("UAT");
+
+        var principal = resolver.resolve(token(
+                "S00770342",
+                List.of(),
+                "CHENG Elodie",
+                "elodie@cma-cgm.com",
+                null));
+
+        assertThat(principal.roles()).containsExactlyInAnyOrder(RstRoles.SUPERVISOR, RstRoles.SR_MANAGER);
     }
 
     @Test
@@ -294,21 +389,21 @@ class SsoUserResolverTests {
     }
 
     @Test
-    void userTimesheetRoleMustBeProductSeat() {
+    void employeeInTheDailyWithNoManagementRoleIsAgent() {
         when(workforce.findActiveProductSeat("S010"))
                 .thenReturn(Optional.of(new TimesheetReadService.ProductSeat(
                         Set.of("ADMIN"), "GBS INDIA", "Wrong", "w@cma-cgm.com")));
         SsoUserResolver resolver = resolver("UAT");
 
-        assertThatThrownBy(() -> resolver.resolve(token(
-                        "S010",
-                        List.of("CMACGM_APP_RST_USER_UAT"),
-                        "Wrong",
-                        "w@cma-cgm.com",
-                        null)))
-                .isInstanceOf(SsoException.class)
-                .extracting(ex -> ((SsoException) ex).code())
-                .isEqualTo("sso-timesheet-role");
+        var principal = resolver.resolve(token(
+                "S010",
+                List.of("CMACGM_APP_RST_USER_UAT"),
+                "Wrong",
+                "w@cma-cgm.com",
+                null));
+
+        assertThat(principal.roles()).containsExactly(RstRoles.AGENT);
+        assertThat(principal.center()).isEqualTo("GBS INDIA");
     }
 
     @Test

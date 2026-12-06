@@ -3,9 +3,11 @@ package com.cmacgm.gbs.rst.api.timesheet.application;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 
 import org.springframework.stereotype.Component;
@@ -25,7 +27,8 @@ import com.cmacgm.gbs.rst.api.timesheet.domain.SourceIssue;
  * Delivery HC still keep only RST-applicable Production + Productive rows.
  * A node may have more than one parent; every distinct edge is kept. Date
  * and Center come from the file name. One
- * person may hold more than one role on the same position. {@code hc} is ignored.
+ * person may hold more than one management role on the same position.
+ * That position is not also Agent. {@code hc} is ignored.
  */
 @Component
 public class TimesheetDailyCalculator {
@@ -147,6 +150,7 @@ public class TimesheetDailyCalculator {
             addSeat(seats, row.srManagerCcgid(), row.srManagerName(), row.srManagerPositionId(), "SR_MANAGER");
             addSeat(seats, row.domainHeadCcgid(), row.domainHeadName(), row.domainHeadPositionId(), "DOMAIN_HEAD");
         }
+        dropAgentOnManagedPositions(positions);
 
         addFileDateIfMissing(issues, runId, now, syncDate);
         addEmptyFileIfNeeded(issues, runId, now, people, positions.values());
@@ -193,6 +197,27 @@ public class TimesheetDailyCalculator {
                                 runId, seat.ccgid, seat.positionId, seat.roleType))
                         .toList(),
                 issues);
+    }
+
+    /**
+     * A position that appears as Supervisor, Sr Manager, or Domain Head keeps those
+     * nodes. The Agent node on the same position id is removed, and its seat and
+     * edges drop with it.
+     */
+    private static void dropAgentOnManagedPositions(Map<String, PositionDraft> positions) {
+        Set<String> managed = new HashSet<>();
+        for (PositionDraft draft : positions.values()) {
+            if ("SUPERVISOR".equals(draft.roleType)
+                    || "SR_MANAGER".equals(draft.roleType)
+                    || "DOMAIN_HEAD".equals(draft.roleType)) {
+                managed.add(draft.positionId);
+            }
+        }
+        if (managed.isEmpty()) {
+            return;
+        }
+        positions.entrySet().removeIf(entry ->
+                "AGENT".equals(entry.getValue().roleType) && managed.contains(entry.getValue().positionId));
     }
 
     private static boolean hasNode(

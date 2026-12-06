@@ -121,12 +121,12 @@ public class ValidationResult {
         }
 
         /**
-         * Daily sizing was skipped because the Exercise has no Daily Actual Volume.
+         * Daily forecast was not saved. Monthly sizing may still be saved.
          *
          * @return detail
          */
-        public static Detail dailySizingOmitted() {
-            return new Detail("no-daily-volume", 0, List.of(), null, null, null, null, null);
+        public static Detail dailyForecastOmitted() {
+            return new Detail("daily-forecast-omitted", 0, List.of(), null, null, null, null, null);
         }
 
         /**

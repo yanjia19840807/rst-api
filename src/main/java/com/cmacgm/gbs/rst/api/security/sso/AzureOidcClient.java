@@ -1,12 +1,16 @@
 package com.cmacgm.gbs.rst.api.security.sso;
 
 import java.net.URLEncoder;
+import java.net.http.HttpClient;
 import java.nio.charset.StandardCharsets;
+import java.time.Duration;
+import java.util.List;
 import java.util.Map;
 
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Profile;
 import org.springframework.http.MediaType;
+import org.springframework.http.client.JdkClientHttpRequestFactory;
 import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.security.oauth2.jwt.JwtDecoder;
 import org.springframework.stereotype.Component;
@@ -33,7 +37,12 @@ public class AzureOidcClient {
     public AzureOidcClient(SsoProperties properties, JwtDecoder jwtDecoder) {
         this.properties = properties;
         this.jwtDecoder = jwtDecoder;
-        this.restClient = RestClient.create();
+        HttpClient httpClient = HttpClient.newBuilder()
+                .connectTimeout(Duration.ofSeconds(10))
+                .build();
+        JdkClientHttpRequestFactory requestFactory = new JdkClientHttpRequestFactory(httpClient);
+        requestFactory.setReadTimeout(Duration.ofSeconds(20));
+        this.restClient = RestClient.builder().requestFactory(requestFactory).build();
     }
 
     /**
@@ -76,14 +85,19 @@ public class AzureOidcClient {
                     .retrieve()
                     .body(Map.class);
         } catch (RuntimeException ex) {
-            throw new SsoException("sso-token-exchange", "Could not complete sign-in with Azure AD.");
+            throw new SsoException("sso-token-exchange", "Could not complete sign-in with Azure AD.", ex);
         }
         if (body == null || body.get("id_token") == null) {
             throw new SsoException("sso-id-token-missing", "Azure AD did not return an ID token.");
         }
-        Jwt jwt = jwtDecoder.decode(String.valueOf(body.get("id_token")));
-        if (!properties.clientId().equals(jwt.getAudience().stream().findFirst().orElse(null))
-                && jwt.getAudience().stream().noneMatch(properties.clientId()::equals)) {
+        Jwt jwt;
+        try {
+            jwt = jwtDecoder.decode(String.valueOf(body.get("id_token")));
+        } catch (RuntimeException ex) {
+            throw new SsoException("sso-id-token-invalid", "The sign-in token could not be verified.", ex);
+        }
+        List<String> audience = jwt.getAudience() == null ? List.of() : jwt.getAudience();
+        if (audience.stream().noneMatch(properties.clientId()::equals)) {
             throw new SsoException("sso-audience-invalid", "The sign-in token is not for this application.");
         }
         String nonce = jwt.getClaimAsString("nonce");

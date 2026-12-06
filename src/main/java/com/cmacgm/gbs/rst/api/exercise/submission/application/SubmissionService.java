@@ -34,6 +34,7 @@ import com.cmacgm.gbs.rst.api.exercise.associateddata.persistence.ExerciseVolume
 import com.cmacgm.gbs.rst.api.exercise.associateddata.persistence.ExerciseVolumeMonthlyInputRepository;
 import com.cmacgm.gbs.rst.api.exercise.cycletime.application.TmsRatioCalculator;
 import com.cmacgm.gbs.rst.api.exercise.cycletime.persistence.CycleTimeBaselineRepository;
+import com.cmacgm.gbs.rst.api.exercise.scenario.persistence.ForecastRunRepository;
 import com.cmacgm.gbs.rst.api.exercise.scenario.persistence.ScenarioRepository;
 import com.cmacgm.gbs.rst.api.exercise.submission.domain.ValidationResult;
 import com.cmacgm.gbs.rst.api.exercise.submission.domain.ValidationRule;
@@ -79,6 +80,7 @@ public class SubmissionService {
     private final ScenarioRepository scenarios;
     private final ExerciseVolumeMonthlyInputRepository monthlyVolumes;
     private final ExerciseVolumeDailyInputRepository dailyVolumes;
+    private final ForecastRunRepository forecastRuns;
     private final CycleTimeBaselineRepository cycleTimeBaselines;
     private final TmsRatioCalculator tmsRatioCalculator;
     private final ProcessInstanceRepository workflows;
@@ -103,6 +105,7 @@ public class SubmissionService {
             ScenarioRepository scenarios,
             ExerciseVolumeMonthlyInputRepository monthlyVolumes,
             ExerciseVolumeDailyInputRepository dailyVolumes,
+            ForecastRunRepository forecastRuns,
             CycleTimeBaselineRepository cycleTimeBaselines,
             TmsRatioCalculator tmsRatioCalculator,
             ProcessInstanceRepository workflows,
@@ -122,6 +125,7 @@ public class SubmissionService {
         this.scenarios = scenarios;
         this.monthlyVolumes = monthlyVolumes;
         this.dailyVolumes = dailyVolumes;
+        this.forecastRuns = forecastRuns;
         this.cycleTimeBaselines = cycleTimeBaselines;
         this.tmsRatioCalculator = tmsRatioCalculator;
         this.workflows = workflows;
@@ -361,12 +365,12 @@ public class SubmissionService {
     private List<ValidationResult> evaluateFindings(RstExercise exercise, String actorCcgid) {
         List<ValidationResult> findings = new ArrayList<>();
         findings.add(evaluateDailyVsMonthly(exercise, actorCcgid));
-        if (!dailyVolumes.hasActualVolume(exercise.getId())) {
+        if (!hasSavedDailyForecast(exercise)) {
             findings.add(ValidationResult.create(
                     exercise.getId(),
                     ValidationRule.DAILY_SIZING_OMITTED,
                     false,
-                    ValidationResult.Detail.dailySizingOmitted(),
+                    ValidationResult.Detail.dailyForecastOmitted(),
                     actorCcgid,
                     clock.instant()));
         }
@@ -375,6 +379,21 @@ public class SubmissionService {
             findings.add(tmsRatio);
         }
         return findings;
+    }
+
+    /**
+     * Whether the Official scenario has a saved ACCEPTED Daily forecast.
+     * Submit warns when this is false. Daily Volume only decides whether the forecast can be calculated.
+     */
+    private boolean hasSavedDailyForecast(RstExercise exercise) {
+        UUID officialId = exercise.getOfficialScenarioId();
+        if (officialId == null) {
+            return false;
+        }
+        return forecastRuns
+                .findFirstByScenarioIdAndForecastLevelAndStatusOrderByRunNoDesc(
+                        officialId, "DAILY", "ACCEPTED")
+                .isPresent();
     }
 
     private ValidationResult evaluateDailyVsMonthly(RstExercise exercise, String actorCcgid) {
@@ -501,7 +520,7 @@ public class SubmissionService {
                         HttpStatus.UNPROCESSABLE_ENTITY,
                         "official-scenario-required",
                         "Set a scenario as Official before Submit."));
-        officialReadiness.requireReady(exercise, scenario, "Submit");
+        officialReadiness.requireReady(scenario, "Submit");
         return scenarioId;
     }
 

@@ -2,7 +2,7 @@
 # DB_HOST DB_PORT DB_NAME DB_USER DB_PASSWORD
 # AZURE_CLIENT_ID AZURE_CLIENT_SECRET
 # MS_GRAPH_CLIENT_ID MS_GRAPH_CLIENT_SECRET
-# TIMESHEET_SYNC_DAILY_ENABLED TIMESHEET_SYNC_MONTHLY_ENABLED
+# TIMESHEET_SYNC_ENABLED
 # PROCESS_REMOTE
 # MAIL_ENABLED
 # FORECAST_ENABLED FORECAST_API_KEY
@@ -76,6 +76,8 @@ app:
       tenant-id: 9d314297-75dc-4329-8f94-a66489b4b9bb
       client-id: ${AZURE_CLIENT_ID:}
       client-secret: ${AZURE_CLIENT_SECRET:}
+    dev-identity:
+      url-override-enabled: false
 
 timesheet:
   sharepoint:
@@ -84,11 +86,10 @@ timesheet:
     # 4.RST/0.DEV · 1.SIT · 2.UAT · 2.5.PRE · 3.Production
     root: 4.RST/2.UAT
   sync:
+    enabled: ${TIMESHEET_SYNC_ENABLED:false}
     daily:
-      enabled: ${TIMESHEET_SYNC_DAILY_ENABLED:false}
       cron: "0 0 6 * * ?"
     monthly:
-      enabled: ${TIMESHEET_SYNC_MONTHLY_ENABLED:false}
       cron: "0 30 6 * * ?"
 
 country:

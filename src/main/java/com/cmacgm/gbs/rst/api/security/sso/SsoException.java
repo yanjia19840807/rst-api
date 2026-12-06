@@ -16,6 +16,16 @@ public class SsoException extends RuntimeException {
         this.code = code;
     }
 
+    /**
+     * @param code stable error token for the SPA query string
+     * @param detail human-readable reason
+     * @param cause underlying failure, kept for the server log
+     */
+    public SsoException(String code, String detail, Throwable cause) {
+        super(detail, cause);
+        this.code = code;
+    }
+
     public String code() {
         return code;
     }

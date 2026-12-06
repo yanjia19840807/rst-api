@@ -3,6 +3,9 @@ package com.cmacgm.gbs.rst.api.forecast;
 import java.net.http.HttpClient;
 import java.time.Duration;
 
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.json.JsonMapper;
+
 import com.cmacgm.gbs.rst.api.common.error.ApiException;
 import com.cmacgm.gbs.rst.api.forecast.ForecastApiModels.DailyForecastRequest;
 import com.cmacgm.gbs.rst.api.forecast.ForecastApiModels.DailyForecastResponse;
@@ -16,7 +19,6 @@ import org.springframework.stereotype.Component;
 import org.springframework.web.client.RestClient;
 import org.springframework.web.client.RestClientException;
 import org.springframework.web.client.RestClientResponseException;
-import tools.jackson.databind.json.JsonMapper;
 
 /**
  * HTTP client for the Python rst-forecast service (Spring RestClient + Jackson 3).
@@ -104,18 +106,46 @@ public class ForecastClient {
             }
             return response;
         } catch (RestClientResponseException ex) {
-            throw new ApiException(
-                    HttpStatus.BAD_GATEWAY,
-                    "forecast-service-error",
-                    "Forecast service rejected the request: HTTP "
-                            + ex.getStatusCode().value()
-                            + " "
-                            + truncate(ex.getResponseBodyAsString()));
+            throw translate(ex);
         } catch (RestClientException ex) {
             throw new ApiException(
                     HttpStatus.BAD_GATEWAY,
                     "forecast-service-unreachable",
                     "Forecast service is unreachable: " + ex.getMessage());
+        }
+    }
+
+    /**
+     * A 422 from rst-forecast is an input error. Its detail is shown as-is.
+     * Other responses stay a gateway error.
+     */
+    static ApiException translate(RestClientResponseException ex) {
+        String detail = unprocessableDetail(ex.getStatusCode().value(), ex.getResponseBodyAsString());
+        if (detail != null) {
+            return new ApiException(HttpStatus.UNPROCESSABLE_CONTENT, "forecast-input-error", detail);
+        }
+        return new ApiException(
+                HttpStatus.BAD_GATEWAY,
+                "forecast-service-error",
+                "Forecast service rejected the request: HTTP "
+                        + ex.getStatusCode().value()
+                        + " "
+                        + truncate(ex.getResponseBodyAsString()));
+    }
+
+    private static String unprocessableDetail(int status, String body) {
+        if (status != 422 || body == null || body.isBlank()) {
+            return null;
+        }
+        try {
+            JsonNode detail = JsonMapper.builder().build().readTree(body).get("detail");
+            if (detail == null || !detail.isString()) {
+                return null;
+            }
+            String text = detail.asString().trim();
+            return text.isEmpty() ? null : text;
+        } catch (RuntimeException ex) {
+            return null;
         }
     }
 

@@ -845,6 +845,25 @@ class TimesheetDailyCalculatorTests {
                 .contains(org.assertj.core.groups.Tuple.tuple("273656", "SUPERVISOR"));
     }
 
+    @Test
+    void dropsAgentWhenTheSamePositionIsAlsoAManager() {
+        UUID runId = UUID.randomUUID();
+        ReportRow manager = productionRow("S00770342", "EMP-ELODIE", "CHENG Elodie", "172776", "172776");
+
+        TimesheetDailyCalculator.Result result = calculator.compute(
+                runId, List.of(manager), Instant.parse("2026-08-23T00:00:00Z"), null, RST_YES);
+
+        assertThat(result.positions())
+                .extracting(OrgPosition::getPositionId, OrgPosition::getRoleType)
+                .contains(org.assertj.core.groups.Tuple.tuple("172776", "SUPERVISOR"))
+                .doesNotContain(org.assertj.core.groups.Tuple.tuple("172776", "AGENT"));
+        assertThat(result.seats())
+                .filteredOn(seat -> "172776".equals(seat.getPositionId()))
+                .extracting(OrgSeat::getRoleType)
+                .doesNotContain("AGENT");
+        assertThat(parentIds(result, "172776", "SUPERVISOR")).contains("POS-SRM-1");
+    }
+
     private static List<String> parentIds(
             TimesheetDailyCalculator.Result result, String positionId, String roleType) {
         return result.parents().stream()

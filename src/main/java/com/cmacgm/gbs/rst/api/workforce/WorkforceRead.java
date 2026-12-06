@@ -165,6 +165,25 @@ public class WorkforceRead {
     }
 
     /**
+     * @param positionIds positions or CCGIDs
+     * @return position id to occupant; vacant ids are absent
+     */
+    public Map<String, Occupant> occupants(Collection<String> positionIds) {
+        List<String> ids = normalizeIds(positionIds);
+        if (ids.isEmpty()) {
+            return Map.of();
+        }
+        Set<String> served = myHr.positionIdsServed(ids);
+        Map<String, Occupant> found = new LinkedHashMap<>();
+        if (!served.isEmpty()) {
+            found.putAll(myHr.occupants(served));
+        }
+        List<String> daily = ids.stream().filter(id -> !served.contains(id)).toList();
+        found.putAll(timesheet.occupants(daily));
+        return found;
+    }
+
+    /**
      * @param positionId child position
      * @return parent position from the current source
      */
@@ -199,6 +218,25 @@ public class WorkforceRead {
     }
 
     /**
+     * @param positionIds positions
+     * @return position id to roles; positions with no node are absent
+     */
+    public Map<String, List<String>> roleTypesByPosition(Collection<String> positionIds) {
+        List<String> ids = normalizeIds(positionIds);
+        if (ids.isEmpty()) {
+            return Map.of();
+        }
+        Set<String> served = myHr.positionIdsServed(ids);
+        Map<String, List<String>> roles = new LinkedHashMap<>();
+        if (!served.isEmpty()) {
+            roles.putAll(myHr.roleTypesByPosition(served));
+        }
+        List<String> daily = ids.stream().filter(id -> !served.contains(id)).toList();
+        roles.putAll(timesheet.roleTypesByPosition(daily));
+        return roles;
+    }
+
+    /**
      * @param ccgid identity
      * @return occupied position ids
      */
@@ -207,29 +245,6 @@ public class WorkforceRead {
             return myHr.heldPositionIds(ccgid);
         }
         return timesheet.heldPositionIds(ccgid);
-    }
-
-    /**
-     * @param ccgid parent occupant
-     * @param childPositionId child position
-     * @return true when the current source has that parent edge
-     */
-    public boolean isDirectParentOf(String ccgid, String childPositionId) {
-        if (myHr.serves(ccgid)) {
-            return myHr.isDirectParentOf(ccgid, childPositionId);
-        }
-        return timesheet.isDirectParentOf(ccgid, childPositionId);
-    }
-
-    /**
-     * @param ccgid parent occupant
-     * @return child position ids
-     */
-    public List<String> directChildPositionIds(String ccgid) {
-        if (myHr.serves(ccgid)) {
-            return myHr.directChildPositionIds(ccgid);
-        }
-        return timesheet.directChildPositionIds(ccgid);
     }
 
     /**
@@ -261,14 +276,29 @@ public class WorkforceRead {
      * @return uppercase CCGIDs from whichever source holds each position
      */
     public List<String> occupantCcgids(Collection<String> positionIds) {
-        LinkedHashSet<String> ids = new LinkedHashSet<>();
+        List<String> normalized = normalizeIds(positionIds);
+        if (normalized.isEmpty()) {
+            return List.of();
+        }
+        Set<String> served = myHr.positionIdsServed(normalized);
+        List<String> myHrPositions = normalized.stream().filter(served::contains).toList();
+        List<String> dailyPositions = normalized.stream().filter(id -> !served.contains(id)).toList();
+        LinkedHashSet<String> ccgids = new LinkedHashSet<>();
+        ccgids.addAll(myHr.occupantCcgids(myHrPositions));
+        ccgids.addAll(timesheet.occupantCcgids(dailyPositions));
+        return List.copyOf(ccgids);
+    }
+
+    private static List<String> normalizeIds(Collection<String> positionIds) {
         if (positionIds == null || positionIds.isEmpty()) {
             return List.of();
         }
-        List<String> myHrPositions = positionIds.stream().filter(myHr::servesPosition).toList();
-        List<String> dailyPositions = positionIds.stream().filter(id -> !myHr.servesPosition(id)).toList();
-        ids.addAll(myHr.occupantCcgids(myHrPositions));
-        ids.addAll(timesheet.occupantCcgids(dailyPositions));
+        LinkedHashSet<String> ids = new LinkedHashSet<>();
+        for (String positionId : positionIds) {
+            if (positionId != null && !positionId.isBlank()) {
+                ids.add(positionId.trim());
+            }
+        }
         return List.copyOf(ids);
     }
 
