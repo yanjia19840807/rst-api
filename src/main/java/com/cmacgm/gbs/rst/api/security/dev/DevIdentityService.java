@@ -89,6 +89,9 @@ public class DevIdentityService {
                     "app.security.dev-identity.ccgid is not configured.");
         }
         String key = ccgid.trim().toUpperCase(Locale.ROOT);
+        if (roles != null && roles.contains(RstRoles.LOCAL_TRANSFORMATION_HEAD)) {
+            lthSeats.syncOnLogin(key);
+        }
         String resolvedCenter = center == null || center.isBlank() ? null : center.trim();
         String cacheKey = key + "|" + roles.stream().sorted().collect(Collectors.joining(","))
                 + "|" + (ssoCenter ? "sso" : (resolvedCenter == null ? "" : resolvedCenter));

@@ -1,6 +1,7 @@
 package com.cmacgm.gbs.rst.api.domainhead.application;
 
 import java.util.List;
+import java.util.Locale;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
@@ -70,7 +71,7 @@ public class LthSeatSync {
         if (ccgid == null || ccgid.isBlank()) {
             return;
         }
-        String id = ccgid.trim();
+        String id = ccgid.trim().toUpperCase(Locale.ROOT);
         Set<String> keys = domainHeads.assignedLthKeysFor(id);
         if (keys.isEmpty()) {
             return;
