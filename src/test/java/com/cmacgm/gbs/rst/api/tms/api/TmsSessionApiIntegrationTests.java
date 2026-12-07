@@ -956,6 +956,182 @@ class TmsSessionApiIntegrationTests {
                 .andExpect(status().isNotFound());
     }
 
+    @Test
+    void agentSelectsToolkitFromMyHrAndSkpi() throws Exception {
+        UUID toolkitId = UUID.fromString("10000000-0000-0000-0000-000000000091");
+        UUID otherCenterToolkitId = UUID.fromString("10000000-0000-0000-0000-000000000092");
+        UUID missingProcessToolkitId = UUID.fromString("10000000-0000-0000-0000-000000000093");
+        UUID subtaskId = UUID.fromString("20000000-0000-0000-0000-000000000091");
+        UUID myHrRunId = UUID.fromString("40000000-0000-0000-0000-000000000091");
+        UUID skpiRunId = UUID.fromString("40000000-0000-0000-0000-000000000092");
+        Instant now = Instant.parse("2026-08-05T01:00:00Z");
+        jdbcTemplate.update(
+                "delete from center_source where center in ('GBS PHILIPPINES', 'GBS LEBANON')");
+        jdbcTemplate.update(
+                """
+                insert into center_source (center, source_mode) values
+                    ('GBS PHILIPPINES', 'MYHR_SKPI'),
+                    ('GBS LEBANON', 'MYHR_SKPI')
+                """);
+        try {
+            insertToolkit(toolkitId, "271594", "GBS PHILIPPINES", "PL3-IN", now);
+            insertToolkit(otherCenterToolkitId, "271594", "GBS LEBANON", "PL3-IN", now);
+            insertToolkit(missingProcessToolkitId, "271594", "GBS PHILIPPINES", "PL3-MISSING", now);
+            jdbcTemplate.update(
+                    """
+                    insert into toolkit_subtask
+                        (id, toolkit_id, name, display_order, enabled, is_deleted, version)
+                    values (?, ?, 'Manual match', 1, true, false, 0)
+                    """,
+                    subtaskId,
+                    toolkitId);
+            jdbcTemplate.update(
+                    """
+                    insert into source_snapshot
+                        (id, kind, center, sync_date, attempt_no, status, row_count, started_at, completed_at)
+                    values (?, 'MYHR', '', current_date, 1, 'ACTIVE', 2, ?, ?)
+                    """,
+                    myHrRunId,
+                    now,
+                    now);
+            jdbcTemplate.update(
+                    """
+                    insert into source_snapshot
+                        (id, kind, center, sync_date, attempt_no, status, row_count, started_at, completed_at)
+                    values (?, 'SHARED_KPI', '', current_date, 1, 'ACTIVE', 2, ?, ?)
+                    """,
+                    skpiRunId,
+                    now,
+                    now);
+            insertMyHrPerson(myHrRunId, "S01029104", "GBS PHILIPPINES");
+            insertMyHrPerson(myHrRunId, "S01304979", "GBS PHILIPPINES");
+            insertMyHrPerson(myHrRunId, "S00000001", "GBS PHILIPPINES");
+            insertMyHrSeat(myHrRunId, "S01029104", "271594", "SUPERVISOR");
+            insertMyHrSeat(myHrRunId, "S01304979", "178816", "AGENT");
+            insertMyHrSeat(myHrRunId, "S00000001", "178999", "AGENT");
+            insertMyHrEdge(myHrRunId, "178816", "AGENT", "271594", "SUPERVISOR");
+            insertMyHrEdge(myHrRunId, "178999", "AGENT", "999999", "SUPERVISOR");
+            insertProcess(skpiRunId, "GBS PHILIPPINES", "PL3-IN");
+            insertProcess(skpiRunId, "GBS LEBANON", "PL3-IN");
+
+            mockMvc.perform(get("/api/v1/toolkits")
+                            .header("X-Dev-Ccgid", "S01304979")
+                            .header("X-Dev-Role", "AGENT"))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.length()").value(1))
+                    .andExpect(jsonPath("$[0].id").value(toolkitId.toString()));
+
+            mockMvc.perform(get("/api/v1/toolkits")
+                            .header("X-Dev-Ccgid", "S00000001")
+                            .header("X-Dev-Role", "AGENT"))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.length()").value(0));
+
+            mockMvc.perform(post("/api/v1/tms/sessions")
+                            .header("X-Dev-Ccgid", "S01304979")
+                            .header("X-Dev-Role", "AGENT")
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("""
+                                    {
+                                      "toolkitId": "%s",
+                                      "subtaskId": "%s",
+                                      "processedVolume": 3,
+                                      "reference": "MYHR-1"
+                                    }
+                                    """.formatted(toolkitId, subtaskId)))
+                    .andExpect(status().isCreated())
+                    .andExpect(jsonPath("$.status").value("running"));
+        } finally {
+            jdbcTemplate.update(
+                    "delete from center_source where center in ('GBS PHILIPPINES', 'GBS LEBANON')");
+        }
+    }
+
+    private void insertToolkit(
+            UUID id, String supervisorPositionId, String center, String pl3Code, Instant createdAt) {
+        jdbcTemplate.update(
+                """
+                insert into toolkit
+                    (id, name, supervisor_position_id, center, domain, pl1, pl2,
+                     pl3_name, primary_pl3_code, combine_subtasks_time, enabled,
+                     is_deleted, owner_ccgid, created_at, version)
+                values (?, ?, ?, ?, 'Finance', 'Accounting', 'Record to Report',
+                        ?, ?, false, true, false, 'S01029104', ?, 0)
+                """,
+                id,
+                "Toolkit " + pl3Code + " " + center,
+                supervisorPositionId,
+                center,
+                pl3Code,
+                pl3Code,
+                createdAt);
+    }
+
+    private void insertMyHrPerson(UUID runId, String ccgid, String center) {
+        jdbcTemplate.update(
+                """
+                insert into org_person (source_snapshot_id, ccgid, emp_id, name, center)
+                values (?, ?, ?, ?, ?)
+                """,
+                runId,
+                ccgid,
+                ccgid,
+                ccgid,
+                center);
+    }
+
+    private void insertMyHrSeat(UUID runId, String ccgid, String positionId, String roleType) {
+        jdbcTemplate.update(
+                """
+                insert into org_position (source_snapshot_id, position_id, role_type)
+                values (?, ?, ?)
+                """,
+                runId,
+                positionId,
+                roleType);
+        jdbcTemplate.update(
+                """
+                insert into org_seat (source_snapshot_id, ccgid, position_id, role_type)
+                values (?, ?, ?, ?)
+                """,
+                runId,
+                ccgid,
+                positionId,
+                roleType);
+    }
+
+    private void insertMyHrEdge(
+            UUID runId,
+            String positionId,
+            String roleType,
+            String parentPositionId,
+            String parentRoleType) {
+        jdbcTemplate.update(
+                """
+                insert into org_position_parent
+                    (source_snapshot_id, position_id, role_type, parent_position_id, parent_role_type)
+                values (?, ?, ?, ?, ?)
+                """,
+                runId,
+                positionId,
+                roleType,
+                parentPositionId,
+                parentRoleType);
+    }
+
+    private void insertProcess(UUID runId, String center, String pl3Code) {
+        jdbcTemplate.update(
+                """
+                insert into process_scope
+                    (source_snapshot_id, center, pl3_code, pl3_name, domain, pl1, pl2)
+                values (?, ?, ?, ?, 'Finance', 'Accounting', 'Record to Report')
+                """,
+                runId,
+                center,
+                pl3Code,
+                pl3Code);
+    }
+
     private UUID insertPositionDelegation(String delegateCcgid, String positionId) {
         UUID id = UUID.randomUUID();
         jdbcTemplate.update(

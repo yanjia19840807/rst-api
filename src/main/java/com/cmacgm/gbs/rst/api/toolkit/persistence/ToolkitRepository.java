@@ -73,6 +73,84 @@ public interface ToolkitRepository extends JpaRepository<Toolkit, UUID> {
             """)
     List<Toolkit> findAvailableToAgentPosition(@Param("positionId") String positionId);
 
+    /**
+     * Toolkits an Agent can use when the Center reads MyHR seats and SKPI processes.
+     * The Agent seat must report to the Toolkit's Supervisor position, and SKPI must
+     * still contain that process for the Agent's Center.
+     *
+     * @param ccgid agent
+     * @return toolkits
+     */
+    @EntityGraph(attributePaths = "subtasks")
+    @Query("""
+            select distinct toolkit
+            from Toolkit toolkit, OrgPerson person, OrgSeat occupancy,
+                 OrgPositionParent edge, ProcessScope process,
+                 SourceSnapshot myhr, SourceSnapshot skpi, CenterSource source
+            where person.id.syncRunId = myhr.id
+              and occupancy.id.syncRunId = myhr.id
+              and occupancy.id.ccgid = person.id.ccgid
+              and edge.id.syncRunId = myhr.id
+              and edge.id.positionId = occupancy.id.positionId
+              and edge.id.roleType = occupancy.id.roleType
+              and process.id.syncRunId = skpi.id
+              and myhr.kind = 'MYHR'
+              and myhr.status = 'ACTIVE'
+              and skpi.kind = 'SHARED_KPI'
+              and skpi.status = 'ACTIVE'
+              and upper(person.id.ccgid) = upper(:ccgid)
+              and occupancy.id.roleType = 'AGENT'
+              and edge.id.roleType = 'AGENT'
+              and edge.id.parentPositionId = toolkit.supervisorPositionId
+              and process.id.center = toolkit.center
+              and process.id.pl3Code = toolkit.primaryPl3Code
+              and person.center = toolkit.center
+              and source.center = toolkit.center
+              and source.sourceMode = 'MYHR_SKPI'
+              and toolkit.deleted = false
+            order by toolkit.createdAt desc, toolkit.id asc
+            """)
+    List<Toolkit> findAvailableToMyHrAgent(@Param("ccgid") String ccgid);
+
+    /**
+     * Toolkits a covered MyHR Agent position can use. The position must be occupied
+     * in the Toolkit Center, report to the Toolkit's Supervisor, and the process
+     * must still be in SKPI.
+     *
+     * @param positionId covered AGENT position
+     * @return toolkits
+     */
+    @EntityGraph(attributePaths = "subtasks")
+    @Query("""
+            select distinct toolkit
+            from Toolkit toolkit, OrgPerson person, OrgSeat occupancy,
+                 OrgPositionParent edge, ProcessScope process,
+                 SourceSnapshot myhr, SourceSnapshot skpi, CenterSource source
+            where person.id.syncRunId = myhr.id
+              and occupancy.id.syncRunId = myhr.id
+              and occupancy.id.ccgid = person.id.ccgid
+              and edge.id.syncRunId = myhr.id
+              and edge.id.positionId = occupancy.id.positionId
+              and edge.id.roleType = occupancy.id.roleType
+              and process.id.syncRunId = skpi.id
+              and myhr.kind = 'MYHR'
+              and myhr.status = 'ACTIVE'
+              and skpi.kind = 'SHARED_KPI'
+              and skpi.status = 'ACTIVE'
+              and occupancy.id.positionId = :positionId
+              and occupancy.id.roleType = 'AGENT'
+              and edge.id.roleType = 'AGENT'
+              and edge.id.parentPositionId = toolkit.supervisorPositionId
+              and process.id.center = toolkit.center
+              and process.id.pl3Code = toolkit.primaryPl3Code
+              and person.center = toolkit.center
+              and source.center = toolkit.center
+              and source.sourceMode = 'MYHR_SKPI'
+              and toolkit.deleted = false
+            order by toolkit.createdAt desc, toolkit.id asc
+            """)
+    List<Toolkit> findAvailableToMyHrAgentPosition(@Param("positionId") String positionId);
+
     @EntityGraph(attributePaths = "subtasks")
     @Query("""
             select toolkit

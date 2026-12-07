@@ -52,7 +52,7 @@ class DelegationServiceTests {
 
         assertThat(service.seats(lth))
                 .extracting(PositionAssignmentView::positionId, PositionAssignmentView::roles)
-                .containsExactly(tuple("701043", List.of("AGENT")));
+                .containsExactly(tuple("701043", List.of()));
     }
 
     @Test

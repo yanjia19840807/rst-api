@@ -1,5 +1,6 @@
 package com.cmacgm.gbs.rst.api.exercise.associateddata.application;
 
+import java.math.BigDecimal;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.YearMonth;
@@ -72,6 +73,7 @@ public class ExerciseVolumeTrainingService {
             byMonth.put(row.getMonth(), new TrainingPoint(
                     row.getMonth(),
                     row.getActualVolume(),
+                    ratioOrZero(row.getCommercialRatio()),
                     ToolkitVolumeService.SOURCE_TOOLKIT,
                     row.getSourceExerciseId()));
         }
@@ -84,6 +86,7 @@ public class ExerciseVolumeTrainingService {
             byMonth.put(row.getMonth(), new TrainingPoint(
                     row.getMonth(),
                     row.getActualVolume(),
+                    ratioOrZero(row.getCommercialRatio()),
                     ToolkitVolumeService.SOURCE_EXERCISE,
                     exercise.getId()));
         }
@@ -119,6 +122,7 @@ public class ExerciseVolumeTrainingService {
             byDate.put(row.getVolumeDate(), new TrainingPoint(
                     row.getVolumeDate(),
                     row.getActualVolume(),
+                    ratioOrZero(row.getDailyAdjustmentRatio()),
                     ToolkitVolumeService.SOURCE_TOOLKIT,
                     row.getSourceExerciseId()));
         }
@@ -130,6 +134,7 @@ public class ExerciseVolumeTrainingService {
             byDate.put(row.getVolumeDate(), new TrainingPoint(
                     row.getVolumeDate(),
                     row.getActualVolume(),
+                    ratioOrZero(row.getDailyAdjustmentRatio()),
                     ToolkitVolumeService.SOURCE_EXERCISE,
                     exercise.getId()));
         }
@@ -170,6 +175,10 @@ public class ExerciseVolumeTrainingService {
             forecastRuns.save(daily);
         }
         upsertCanonical(exercise, actorCcgid, now);
+    }
+
+    private static BigDecimal ratioOrZero(BigDecimal ratio) {
+        return ratio == null ? BigDecimal.ZERO : ratio;
     }
 
     private ForecastRun requireAccepted(UUID scenarioId, String level) {

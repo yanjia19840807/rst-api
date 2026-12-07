@@ -20,6 +20,7 @@ import java.util.Map;
 import java.util.UUID;
 
 import com.cmacgm.gbs.rst.api.exercise.associateddata.application.VolumeTrainWindows;
+import com.cmacgm.gbs.rst.api.exercise.associateddata.application.WorkingDaysService;
 import com.cmacgm.gbs.rst.api.exercise.associateddata.domain.ExerciseTeamSetup;
 import com.cmacgm.gbs.rst.api.exercise.associateddata.domain.ExerciseVolumeSlotInput;
 import com.cmacgm.gbs.rst.api.exercise.associateddata.persistence.ExerciseTeamSetupRepository;
@@ -55,7 +56,7 @@ import com.cmacgm.gbs.rst.api.exercise.scenario.api.dto.SlotSimulationView;
 @Service
 public class SlotSimulationService {
 
-    private static final String VERSION = "slot-v1";
+    private static final String VERSION = "slot-v2";
 
     private final ExerciseAccess exercises;
     private final ScenarioRepository scenarios;
@@ -64,6 +65,7 @@ public class SlotSimulationService {
     private final ExerciseVolumeSlotInputRepository slotVolumes;
     private final ExerciseTeamSetupRepository teamSetups;
     private final CycleTimeBaselineRepository baselines;
+    private final WorkingDaysService workingDays;
     private final Clock clock;
 
     /**
@@ -77,6 +79,7 @@ public class SlotSimulationService {
             ExerciseVolumeSlotInputRepository slotVolumes,
             ExerciseTeamSetupRepository teamSetups,
             CycleTimeBaselineRepository baselines,
+            WorkingDaysService workingDays,
             Clock clock) {
         this.exercises = exercises;
         this.scenarios = scenarios;
@@ -85,6 +88,7 @@ public class SlotSimulationService {
         this.slotVolumes = slotVolumes;
         this.teamSetups = teamSetups;
         this.baselines = baselines;
+        this.workingDays = workingDays;
         this.clock = clock;
     }
 
@@ -349,7 +353,7 @@ public class SlotSimulationService {
             BigDecimal manual = SlotMath.manualVolume(raw, ctx.automationRatio());
             BigDecimal cases = SlotMath.casesPerFte(
                     slotMinutes, ctx.cycleTimeSeconds(), ctx.availabilityRatio());
-            BigDecimal theoretical = SlotMath.theoreticalFte(manual, cases);
+            BigDecimal theoretical = SlotMath.theoreticalFte(manual, cases, ctx.capacityRatio());
 
             BigDecimal shiftTotal = BigDecimal.ZERO.setScale(6, RoundingMode.HALF_UP);
             for (SlotShift shift : ctx.shifts()) {
@@ -358,7 +362,7 @@ public class SlotSimulationService {
                 shiftTotal = shiftTotal.add(contrib);
             }
 
-            BigDecimal capacity = SlotMath.teamCapacity(shiftTotal, cases);
+            BigDecimal capacity = SlotMath.teamCapacity(shiftTotal, cases, ctx.capacityRatio());
             BigDecimal outside = queue.processSlot(index, manual, capacity);
             BigDecimal backlogEnd = SlotMath.backlogEnd(backlog, manual, capacity);
 
@@ -469,12 +473,18 @@ public class SlotSimulationService {
                         + "Apply a TMS period, or enter a manual median.");
         BigDecimal slaMinutes = team.getSlaTurnaroundMinutes() != null
                 ? team.getSlaTurnaroundMinutes() : BigDecimal.ZERO;
+        BigDecimal capacity = requirePositive(
+                team.capacityRatio(workingDays.workingDaysPerYear(exercise)),
+                "Capacity ratio",
+                "Capacity ratio must be positive before slot simulation. Check Weekend code, "
+                        + "Paid leave / year and Other leave / year in Associated Data → Team Setup.");
 
         return new Context(
                 volumes,
                 shiftRows,
                 automation,
                 availability,
+                capacity,
                 cycleTime,
                 slaMinutes,
                 team.getSlaTargetRatio());
@@ -582,6 +592,7 @@ public class SlotSimulationService {
             List<SlotShift> shifts,
             BigDecimal automationRatio,
             BigDecimal availabilityRatio,
+            BigDecimal capacityRatio,
             BigDecimal cycleTimeSeconds,
             BigDecimal slaTurnaroundMinutes,
             BigDecimal slaTargetRatio) {

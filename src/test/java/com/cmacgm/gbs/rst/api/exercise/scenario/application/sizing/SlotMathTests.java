@@ -36,6 +36,16 @@ class SlotMathTests {
     }
 
     @Test
+    void capacityRatioScalesTeamCapacityAndTheoreticalFte() {
+        BigDecimal cases = new BigDecimal("10");
+        BigDecimal capacity = new BigDecimal("0.8");
+        assertThat(SlotMath.teamCapacity(new BigDecimal("2"), cases, capacity))
+                .isEqualByComparingTo("16.000000");
+        assertThat(SlotMath.theoreticalFte(new BigDecimal("16"), cases, capacity))
+                .isEqualByComparingTo("2.000000");
+    }
+
+    @Test
     void shiftContributionIsZeroOnWeekendOrOutsideShift() {
         BigDecimal hc = new BigDecimal("3");
         assertThat(SlotMath.shiftContribution(false, true, hc)).isEqualByComparingTo("3.000000");

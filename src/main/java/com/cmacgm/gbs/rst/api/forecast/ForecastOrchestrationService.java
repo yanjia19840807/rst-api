@@ -156,7 +156,10 @@ public class ForecastOrchestrationService {
         List<MonthlyActual> monthlyHistory = buildMonthlyHistory(
                 sizingMonth, monthlyAssembled, calendar.weekendCode(), calendar.nonWorkingHolidays());
         List<MonthlyFuture> monthlyFuture = buildMonthlyFuture(
-                sizingMonth, calendar.weekendCode(), calendar.nonWorkingHolidays());
+                sizingMonth,
+                monthlyHistory.getLast().commercialRatio(),
+                calendar.weekendCode(),
+                calendar.nonWorkingHolidays());
 
         boolean includeDaily = volumeTraining.hasExerciseDailyActual(exercise.getId());
         List<TrainingPoint> dailyAssembled = List.of();
@@ -171,6 +174,7 @@ public class ForecastOrchestrationService {
                     calendar.kinds());
             dailyFuture = buildDailyFuture(
                     dailyHistory.getLast().date(),
+                    dailyHistory.getLast().dailyAdjustmentRatio(),
                     forecastMonth,
                     calendar.weekendCode(),
                     calendar.kinds());
@@ -398,7 +402,7 @@ public class ForecastOrchestrationService {
                     point.actualVolume(),
                     counts.workDays(),
                     counts.weekendDays(),
-                    BigDecimal.ZERO));
+                    ratioOrZero(point.ratio())));
         }
         if (history.isEmpty()) {
             throw new ApiException(
@@ -412,6 +416,7 @@ public class ForecastOrchestrationService {
 
     private List<MonthlyFuture> buildMonthlyFuture(
             YearMonth sizingMonth,
+            BigDecimal carriedRatio,
             String weekendCode,
             List<LocalDate> nonWorkingHolidays) {
         List<MonthlyFuture> future = new ArrayList<>(FUTURE_MONTHS);
@@ -420,9 +425,13 @@ public class ForecastOrchestrationService {
             MonthDayCounts counts = workingDaysCalculator.countMonth(
                     month, weekendCode, nonWorkingHolidays);
             future.add(new MonthlyFuture(
-                    month.atDay(1), counts.workDays(), counts.weekendDays(), BigDecimal.ZERO));
+                    month.atDay(1), counts.workDays(), counts.weekendDays(), carriedRatio));
         }
         return future;
+    }
+
+    private static BigDecimal ratioOrZero(BigDecimal ratio) {
+        return ratio == null ? BigDecimal.ZERO : ratio;
     }
 
     /**
@@ -455,7 +464,7 @@ public class ForecastOrchestrationService {
                     point.actualVolume(),
                     flags.workingDay(),
                     flags.publicHoliday(),
-                    BigDecimal.ZERO));
+                    ratioOrZero(point.ratio())));
         }
         if (history.isEmpty()) {
             throw new ApiException(
@@ -469,9 +478,11 @@ public class ForecastOrchestrationService {
 
     /**
      * Contiguous future from the day after last history through end of next month.
+     * Future days have no Volume Input, so they keep the last history day's adjustment ratio.
      */
     private List<DailyFuture> buildDailyFuture(
             LocalDate lastHistory,
+            BigDecimal carriedRatio,
             YearMonth forecastMonth,
             String weekendCode,
             Map<LocalDate, HolidayDayKind> kinds) {
@@ -491,7 +502,7 @@ public class ForecastOrchestrationService {
                     cursor,
                     flags.workingDay(),
                     flags.publicHoliday(),
-                    BigDecimal.ZERO));
+                    carriedRatio));
             cursor = cursor.plusDays(1);
         }
         return future;

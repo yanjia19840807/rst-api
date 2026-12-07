@@ -176,6 +176,25 @@ public interface OrgSeatRepository
             @Param("ccgid") String ccgid, @Param("roleType") String roleType);
 
     /**
+     * Every position occupied by someone in this Center, any role.
+     *
+     * @param center GBS center
+     * @return position ids
+     */
+    @Query("""
+            select distinct o.id.positionId
+            from OrgSeat o, OrgPerson p, SourceSnapshot r
+            where o.id.syncRunId = r.id
+              and p.id.syncRunId = r.id
+              and o.id.ccgid = p.id.ccgid
+              and r.kind = 'MYHR'
+              and r.status = 'ACTIVE'
+              and p.center = :center
+            order by o.id.positionId
+            """)
+    List<String> findActiveMyHrPositionIdsByCenter(@Param("center") String center);
+
+    /**
      * Whether this MyHR position is occupied in the Center.
      *
      * @param positionId MyHR position code
@@ -391,4 +410,25 @@ public interface OrgSeatRepository
             """)
     int deleteStaleForCenter(
             @Param("kind") String kind, @Param("center") String center, @Param("keepRunId") UUID keepRunId);
+
+    /**
+     * Removes Domain Head occupancies of people in this Center on one snapshot.
+     * Center Role rewrites the rows that should remain.
+     *
+     * @param snapshotId active Daily or MyHR snapshot
+     * @param center GBS center
+     * @return deleted rows
+     */
+    @Modifying(clearAutomatically = true, flushAutomatically = true)
+    @Query("""
+            delete from OrgSeat o
+            where o.id.syncRunId = :snapshotId
+              and o.id.roleType = 'DOMAIN_HEAD'
+              and o.id.ccgid in (
+                  select p.id.ccgid from OrgPerson p
+                  where p.id.syncRunId = :snapshotId and p.center = :center
+              )
+            """)
+    int deleteDomainHeadSeatsForCenter(
+            @Param("snapshotId") UUID snapshotId, @Param("center") String center);
 }

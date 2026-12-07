@@ -1,6 +1,7 @@
 package com.cmacgm.gbs.rst.api.mail.application;
 
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
@@ -52,19 +53,30 @@ public class MailNotificationService {
     }
 
     /**
-     * Awaiting-approval mail to a Timesheet occupant (Manager / CDH).
+     * Awaiting-approval mail to one Timesheet occupant.
      *
      * @param ccgid occupant
      * @param exercise case
      */
     public void notifyApprovalRequested(String ccgid, RstExercise exercise) {
-        if (ccgid == null || ccgid.isBlank()) {
+        notifyApprovalRequested(ccgid == null ? List.of() : List.of(ccgid), exercise);
+    }
+
+    /**
+     * Awaiting-approval mail to every occupant of the dispatched position.
+     *
+     * @param ccgids occupants
+     * @param exercise case
+     */
+    public void notifyApprovalRequested(Collection<String> ccgids, RstExercise exercise) {
+        List<String> recipients = distinctCcgids(ccgids);
+        if (recipients.isEmpty()) {
             log.info("Approval mail skipped: no occupant CCGID");
             return;
         }
         sendToCcgids(
                 MailType.WORKFLOW,
-                List.of(ccgid),
+                recipients,
                 subject("RST approval needed", exercise),
                 body("An Exercise is waiting for your approval.", exercise, null));
     }
@@ -173,6 +185,24 @@ public class MailNotificationService {
      * @param subject subject
      * @param html body
      */
+    private static List<String> distinctCcgids(Collection<String> ccgids) {
+        if (ccgids == null || ccgids.isEmpty()) {
+            return List.of();
+        }
+        List<String> recipients = new ArrayList<>();
+        Set<String> seen = new LinkedHashSet<>();
+        for (String raw : ccgids) {
+            if (raw == null || raw.isBlank()) {
+                continue;
+            }
+            String ccgid = raw.trim();
+            if (seen.add(ccgid.toUpperCase(Locale.ROOT))) {
+                recipients.add(ccgid);
+            }
+        }
+        return recipients;
+    }
+
     public void sendToCcgids(MailType type, List<String> ccgids, String subject, String html) {
         if (type == null || ccgids == null || ccgids.isEmpty()) {
             return;

@@ -52,7 +52,7 @@ public final class ForecastApiModels {
             @JsonProperty("actual_volume") BigDecimal actualVolume,
             @JsonProperty("is_working_day") boolean isWorkingDay,
             @JsonProperty("is_holiday") boolean isHoliday,
-            @JsonProperty("commercial_ratio") BigDecimal commercialRatio) {
+            @JsonProperty("daily_adjustment_ratio") BigDecimal dailyAdjustmentRatio) {
     }
 
     /** Future day exogenous features. */
@@ -60,7 +60,7 @@ public final class ForecastApiModels {
             LocalDate date,
             @JsonProperty("is_working_day") boolean isWorkingDay,
             @JsonProperty("is_holiday") boolean isHoliday,
-            @JsonProperty("commercial_ratio") BigDecimal commercialRatio) {
+            @JsonProperty("daily_adjustment_ratio") BigDecimal dailyAdjustmentRatio) {
     }
 
     /** Request body for POST /api/v1/forecasts/daily. */

@@ -1,6 +1,7 @@
 package com.cmacgm.gbs.rst.api.workforce;
 
 import java.math.BigDecimal;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Comparator;
@@ -254,6 +255,26 @@ public class MyHrWorkforceSource {
     }
 
     /**
+     * Every person seated on this position in the Center. Does not treat the id as a CCGID.
+     *
+     * @param center GBS center
+     * @param positionId MyHR position
+     * @return occupant CCGIDs, ordered by CCGID
+     */
+    public List<String> occupantCcgids(String center, String positionId) {
+        String canonical = canonical(center);
+        if (canonical == null || positionId == null || positionId.isBlank()) {
+            return List.of();
+        }
+        return people.findActiveMyHrByPositionId(positionId.trim()).stream()
+                .filter(person -> canonical.equals(canonical(person.getCenter())))
+                .map(OrgPerson::getCcgid)
+                .filter(ccgid -> ccgid != null && !ccgid.isBlank())
+                .distinct()
+                .toList();
+    }
+
+    /**
      * @param positionId position or CCGID
      * @return occupant when the position belongs to a MyHR center
      */
@@ -485,6 +506,42 @@ public class MyHrWorkforceSource {
             return List.of();
         }
         return positions.findActiveMyHrPositionIdsInCenterWithoutRole(canonical, roleType.trim());
+    }
+
+    /**
+     * Every position in this Center. Occupied seats of any role are included, then
+     * every ancestor above them. Other centers' positions stay out.
+     *
+     * @param center GBS center
+     * @return position ids
+     */
+    public List<String> positionIdsInCenter(String center) {
+        String canonical = canonical(center);
+        if (canonical == null) {
+            return List.of();
+        }
+        LinkedHashSet<String> ids = new LinkedHashSet<>(seats.findActiveMyHrPositionIdsByCenter(canonical));
+        if (ids.isEmpty()) {
+            return List.of();
+        }
+        Map<String, List<String>> parentsByChild = new HashMap<>();
+        for (OrgPositionParent edge : parents.findActiveMyHrEdges()) {
+            if (edge.getPositionId() == null || edge.getParentPositionId() == null) {
+                continue;
+            }
+            parentsByChild.computeIfAbsent(edge.getPositionId(), ignored -> new ArrayList<>())
+                    .add(edge.getParentPositionId());
+        }
+        ArrayDeque<String> pending = new ArrayDeque<>(ids);
+        while (!pending.isEmpty()) {
+            String child = pending.removeFirst();
+            for (String parent : parentsByChild.getOrDefault(child, List.of())) {
+                if (parent != null && !parent.isBlank() && ids.add(parent)) {
+                    pending.add(parent);
+                }
+            }
+        }
+        return ids.stream().sorted().toList();
     }
 
     /**

@@ -74,9 +74,15 @@ public class ToolkitService {
         for (Toolkit toolkit : toolkits.findAvailableToAgent(ccgid)) {
             rows.put(toolkit.getId(), toolkit);
         }
+        for (Toolkit toolkit : toolkits.findAvailableToMyHrAgent(ccgid)) {
+            rows.putIfAbsent(toolkit.getId(), toolkit);
+        }
         String covered = coverage.positionId("AGENT");
         if (covered != null) {
             for (Toolkit toolkit : toolkits.findAvailableToAgentPosition(covered)) {
+                rows.putIfAbsent(toolkit.getId(), toolkit);
+            }
+            for (Toolkit toolkit : toolkits.findAvailableToMyHrAgentPosition(covered)) {
                 rows.putIfAbsent(toolkit.getId(), toolkit);
             }
         }

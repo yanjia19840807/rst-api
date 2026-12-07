@@ -22,7 +22,9 @@ import com.cmacgm.gbs.rst.api.timesheet.domain.SourceIssue;
 
 /**
  * Daily people, positions, parent edges and occupancies come from every
- * complete identity on the file, including Domain Head. PL3 applicability
+ * complete identity on the file. Domain Head people stay on the file so a
+ * Center can still resolve them; Domain Head seats are written from Center
+ * Role, not from these columns. PL3 applicability
  * and Production / Productive do not limit the org tree. Monthly scope and
  * Delivery HC still keep only RST-applicable Production + Productive rows.
  * A node may have more than one parent; every distinct edge is kept. Date
@@ -148,7 +150,6 @@ public class TimesheetDailyCalculator {
             addSeat(seats, row.empCcgid(), row.empName(), row.empPositionId(), "AGENT");
             addSeat(seats, row.supervisorCcgid(), row.supervisorName(), row.supervisorPositionId(), "SUPERVISOR");
             addSeat(seats, row.srManagerCcgid(), row.srManagerName(), row.srManagerPositionId(), "SR_MANAGER");
-            addSeat(seats, row.domainHeadCcgid(), row.domainHeadName(), row.domainHeadPositionId(), "DOMAIN_HEAD");
         }
         dropAgentOnManagedPositions(positions);
 

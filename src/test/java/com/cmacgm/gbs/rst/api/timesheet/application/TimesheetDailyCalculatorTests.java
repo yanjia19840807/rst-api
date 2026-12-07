@@ -55,8 +55,8 @@ class TimesheetDailyCalculatorTests {
                 .contains(
                         org.assertj.core.groups.Tuple.tuple("S00000001", "EMP-POS-1", "AGENT"),
                         org.assertj.core.groups.Tuple.tuple("S00000002", "POS-SUP-1", "SUPERVISOR"),
-                        org.assertj.core.groups.Tuple.tuple("S00000003", "POS-SRM-1", "SR_MANAGER"),
-                        org.assertj.core.groups.Tuple.tuple("S00000004", "POS-DH-1", "DOMAIN_HEAD"));
+                        org.assertj.core.groups.Tuple.tuple("S00000003", "POS-SRM-1", "SR_MANAGER"))
+                .doesNotContain(org.assertj.core.groups.Tuple.tuple("S00000004", "POS-DH-1", "DOMAIN_HEAD"));
         assertThat(parentIds(result, "POS-SRM-1", "SR_MANAGER")).containsExactly("POS-DH-1");
     }
 

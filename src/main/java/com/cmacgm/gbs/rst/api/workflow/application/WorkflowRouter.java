@@ -144,6 +144,16 @@ public class WorkflowRouter {
     }
 
     /**
+     * Everyone who currently holds the configured LTH position.
+     *
+     * @param center toolkit center
+     * @return occupant CCGIDs, empty when the mapping is missing or stale
+     */
+    public List<String> liveLthCcgids(String center) {
+        return domainHeads.liveLthCcgids(center);
+    }
+
+    /**
      * Display preview of the hop after the caller approves. Used only when the caller
      * can still decide; does not persist an assignment.
      *

@@ -44,13 +44,17 @@ public final class SlotMath {
                 .setScale(6, RoundingMode.HALF_UP);
     }
 
-    /** Theoretical FTE needed for the slot manual volume. */
-    public static BigDecimal theoreticalFte(BigDecimal manualVolume, BigDecimal casesPerFte) {
-        BigDecimal cpf = nz(casesPerFte);
-        if (cpf.signum() <= 0) {
+    /**
+     * Theoretical FTE for the slot manual volume.
+     * Capacity ratio scales how much of each FTE is available, same as Excel Team Setup.
+     */
+    public static BigDecimal theoreticalFte(
+            BigDecimal manualVolume, BigDecimal casesPerFte, BigDecimal capacityRatio) {
+        BigDecimal effective = nz(casesPerFte).multiply(nz(capacityRatio), MC);
+        if (effective.signum() <= 0) {
             return BigDecimal.ZERO.setScale(6, RoundingMode.HALF_UP);
         }
-        return nz(manualVolume).divide(cpf, MC).setScale(6, RoundingMode.HALF_UP);
+        return nz(manualVolume).divide(effective, MC).setScale(6, RoundingMode.HALF_UP);
     }
 
     /**
@@ -122,9 +126,13 @@ public final class SlotMath {
         return nz(headcount).setScale(6, RoundingMode.HALF_UP);
     }
 
-    /** Team capacity = sum(ShiftFTE) × casesPerFte. */
-    public static BigDecimal teamCapacity(BigDecimal shiftFteTotal, BigDecimal casesPerFte) {
-        return nz(shiftFteTotal).multiply(nz(casesPerFte), MC).setScale(6, RoundingMode.HALF_UP);
+    /** Team capacity = sum(ShiftFTE) × capacity ratio × casesPerFte. */
+    public static BigDecimal teamCapacity(
+            BigDecimal shiftFteTotal, BigDecimal casesPerFte, BigDecimal capacityRatio) {
+        return nz(shiftFteTotal)
+                .multiply(nz(capacityRatio), MC)
+                .multiply(nz(casesPerFte), MC)
+                .setScale(6, RoundingMode.HALF_UP);
     }
 
     /** Backlog end for the slot. */

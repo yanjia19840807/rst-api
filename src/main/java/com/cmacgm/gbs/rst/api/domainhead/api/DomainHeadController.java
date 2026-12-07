@@ -4,6 +4,7 @@ import java.util.List;
 
 import jakarta.validation.Valid;
 
+import com.cmacgm.gbs.rst.api.domainhead.api.dto.CenterPositionView;
 import com.cmacgm.gbs.rst.api.domainhead.api.dto.DomainHeadPageView;
 import com.cmacgm.gbs.rst.api.domainhead.api.dto.SaveDomainHeadsRequest;
 import com.cmacgm.gbs.rst.api.domainhead.application.DomainHeadConfigService;
@@ -53,6 +54,20 @@ public class DomainHeadController {
      * @param center Admin-selected center; ignored for LTH
      * @return page
      */
+    /**
+     * Positions in the Center for the Domain Head picker.
+     *
+     * @param principal current caller
+     * @param center Admin-selected center; ignored for LTH
+     * @return positions and current occupants
+     */
+    @GetMapping("/positions")
+    public List<CenterPositionView> positions(
+            @AuthenticationPrincipal RstPrincipal principal,
+            @RequestParam(required = false) String center) {
+        return domainHeads.positions(principal, center);
+    }
+
     @GetMapping
     public DomainHeadPageView page(
             @AuthenticationPrincipal RstPrincipal principal,

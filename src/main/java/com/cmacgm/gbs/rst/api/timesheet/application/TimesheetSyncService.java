@@ -23,6 +23,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 
 import com.cmacgm.gbs.rst.api.audit.application.AuditRecorder;
 import com.cmacgm.gbs.rst.api.common.error.ApiException;
+import com.cmacgm.gbs.rst.api.domainhead.application.DomainHeadSeatSync;
 import com.cmacgm.gbs.rst.api.country.CountryMap;
 import com.cmacgm.gbs.rst.api.country.CountryStandards;
 import com.cmacgm.gbs.rst.api.timesheet.application.TimesheetReportParser.ReportRow;
@@ -67,6 +68,7 @@ public class TimesheetSyncService {
     private final Clock clock;
     private final TimesheetSyncAlertNotifier alertNotifier;
     private final AuditRecorder audits;
+    private final DomainHeadSeatSync domainHeadSeats;
 
     /**
      * @param parser report parser
@@ -88,6 +90,7 @@ public class TimesheetSyncService {
      * @param clock timestamps
      * @param alertNotifier failure email
      * @param audits sync-run audit
+     * @param domainHeadSeats Center Role Domain Head seats; null skips that rewrite
      */
     public TimesheetSyncService(
             TimesheetReportParser parser,
@@ -108,7 +111,8 @@ public class TimesheetSyncService {
             PlatformTransactionManager transactionManager,
             Clock clock,
             TimesheetSyncAlertNotifier alertNotifier,
-            AuditRecorder audits) {
+            AuditRecorder audits,
+            DomainHeadSeatSync domainHeadSeats) {
         this.parser = parser;
         this.dailyCalculator = dailyCalculator;
         this.monthlyCalculator = monthlyCalculator;
@@ -128,6 +132,7 @@ public class TimesheetSyncService {
         this.clock = clock;
         this.alertNotifier = alertNotifier;
         this.audits = audits;
+        this.domainHeadSeats = domainHeadSeats;
     }
 
     /**
@@ -462,6 +467,9 @@ public class TimesheetSyncService {
             run.markActive(rowCount, dataHash, now);
             syncRuns.saveAndFlush(run);
             dropStaleComputed(kind, center, run.getId());
+            if (domainHeadSeats != null && "DAILY".equals(kind)) {
+                domainHeadSeats.syncCenter(center);
+            }
         });
     }
 

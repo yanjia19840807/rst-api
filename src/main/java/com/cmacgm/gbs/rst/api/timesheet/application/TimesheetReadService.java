@@ -618,6 +618,21 @@ public class TimesheetReadService {
     }
 
     /**
+     * Every position node on this Center's active Daily snapshot, including Agent
+     * and positions with no occupant.
+     *
+     * @param center GBS center
+     * @return position ids
+     */
+    @Transactional(readOnly = true)
+    public List<String> positionIdsInCenter(String center) {
+        if (center == null || center.isBlank()) {
+            return List.of();
+        }
+        return positions.findActivePositionIdsInCenter(center.trim());
+    }
+
+    /**
      * People who occupy these positions in the Center.
      *
      * @param positionIds positions
@@ -706,6 +721,27 @@ public class TimesheetReadService {
                 .distinct()
                 .collect(Collectors.joining(", "));
         return new Occupant(positionId, first.getCcgid(), names.isBlank() ? first.getName() : names);
+    }
+
+    /**
+     * Every person seated on this position in the Center. Does not treat the id as a CCGID.
+     *
+     * @param center GBS center
+     * @param positionId Timesheet position
+     * @return occupant CCGIDs, ordered by CCGID
+     */
+    @Transactional(readOnly = true)
+    public List<String> occupantCcgids(String center, String positionId) {
+        if (center == null || center.isBlank() || positionId == null || positionId.isBlank()) {
+            return List.of();
+        }
+        String trimmedCenter = center.trim();
+        return people.findActiveByPositionId(positionId.trim()).stream()
+                .filter(person -> trimmedCenter.equals(person.getCenter()))
+                .map(OrgPerson::getCcgid)
+                .filter(ccgid -> ccgid != null && !ccgid.isBlank())
+                .distinct()
+                .toList();
     }
 
     /**

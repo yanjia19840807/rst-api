@@ -104,7 +104,8 @@ class TimesheetSyncServiceTests {
                 noOpTransactions(),
                 Clock.fixed(NOW, ZoneOffset.UTC),
                 null,
-                stubAudits());
+                stubAudits(),
+                null);
     }
 
     @Test
@@ -185,7 +186,8 @@ class TimesheetSyncServiceTests {
                 noOpTransactions(),
                 Clock.fixed(NOW, ZoneOffset.UTC),
                 null,
-                stubAudits());
+                stubAudits(),
+                null);
 
         TimesheetSyncService.SyncResult chinaResult = service.sync("MONTHLY").getFirst();
 
@@ -260,7 +262,8 @@ class TimesheetSyncServiceTests {
                 noOpTransactions(),
                 Clock.fixed(NOW, ZoneOffset.UTC),
                 null,
-                stubAudits());
+                stubAudits(),
+                null);
 
         TimesheetSyncService.SyncResult second = service.sync("MONTHLY").getFirst();
 
@@ -335,7 +338,8 @@ class TimesheetSyncServiceTests {
                 noOpTransactions(),
                 Clock.fixed(NOW, ZoneOffset.UTC),
                 null,
-                stubAudits());
+                stubAudits(),
+                null);
 
         TimesheetSyncService.SyncResult uploaded =
                 service.syncUploaded(fileName, csv.getBytes(StandardCharsets.UTF_8));
@@ -505,7 +509,8 @@ class TimesheetSyncServiceTests {
                 noOpTransactions(),
                 Clock.fixed(NOW, ZoneOffset.UTC),
                 notifier,
-                stubAudits());
+                stubAudits(),
+                null);
 
         assertThatThrownBy(() -> failing.sync("MONTHLY")).isInstanceOf(ApiException.class);
         assertThat(mails.get()).isEqualTo(1);
@@ -589,7 +594,8 @@ class TimesheetSyncServiceTests {
                 noOpTransactions(),
                 Clock.fixed(NOW, ZoneOffset.UTC),
                 notifier,
-                stubAudits());
+                stubAudits(),
+                null);
 
         TimesheetSyncService.SyncResult result = tolerant.sync("MONTHLY").getFirst();
 
@@ -686,7 +692,8 @@ class TimesheetSyncServiceTests {
                 noOpTransactions(),
                 Clock.fixed(NOW, ZoneOffset.UTC),
                 null,
-                stubAudits());
+                stubAudits(),
+                null);
     }
 
     private static TimesheetSourceResolver sourceReturning(Source source) {

@@ -231,17 +231,26 @@ public class ToolkitVolumeService {
     }
 
     /**
-     * SHA-256 of the actual series (period + volume). Source is not part of the hash.
+     * SHA-256 of the actual series (period, volume, and the form ratio). Source is not
+     * part of the hash. The ratio is Commercial Ratio for monthly points and Daily Volume
+     * Adjustment Ratio for daily points.
      */
     public static String hashPoints(List<TrainingPoint> points) {
         StringBuilder raw = new StringBuilder();
         for (TrainingPoint point : points) {
             raw.append(point.periodStart())
                     .append('|')
-                    .append(scale(point.actualVolume()).toPlainString())
-                    .append('\n');
+                    .append(scale(point.actualVolume()).toPlainString());
+            if (point.ratio() != null) {
+                raw.append('|').append(scaleRatio(point.ratio()).toPlainString());
+            }
+            raw.append('\n');
         }
         return sha256Hex(raw.toString());
+    }
+
+    public static BigDecimal scaleRatio(BigDecimal value) {
+        return value.setScale(8, RoundingMode.HALF_UP);
     }
 
     public static BigDecimal scale(BigDecimal value) {
@@ -260,10 +269,13 @@ public class ToolkitVolumeService {
 
     /**
      * One actual used as SARIMAX history, with provenance.
+     *
+     * @param ratio Commercial Ratio on monthly points, Daily Volume Adjustment Ratio on daily points.
      */
     public record TrainingPoint(
             LocalDate periodStart,
             BigDecimal actualVolume,
+            BigDecimal ratio,
             String source,
             UUID sourceExerciseId) {
     }

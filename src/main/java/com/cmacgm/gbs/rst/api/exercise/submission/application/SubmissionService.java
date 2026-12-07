@@ -245,14 +245,14 @@ public class SubmissionService {
         ProcessInstance workflow = ProcessInstance.start(
                 exerciseId, request.remarks(), handler, requestId, now);
         attachScopes(exercise, workflow);
-        String managerCcgid = openManager(workflow, exercise, now);
+        WorkflowRouter.RoutedStep manager = openManager(workflow, exercise, now);
         workflows.save(workflow);
 
         exercise.markSubmitted(now);
         exercise.setLatestAuditEventId(
                 audits.record(AuditEntityType.EXERCISE, exercise.getId(), AuditAction.SUBMIT, "SUPERVISOR").getId());
         exerciseRepository.save(exercise);
-        mail.notifyApprovalRequested(managerCcgid, exercise);
+        mail.notifyApprovalRequested(managerRecipients(exercise, manager), exercise);
 
         return toDetails(exercise, workflow);
     }
@@ -279,14 +279,14 @@ public class SubmissionService {
         validations.flush();
         validations.saveAll(evaluated);
         workflow.recordSubmit(handler, remarks, requestId, now);
-        String managerCcgid = openManager(workflow, exercise, now);
+        WorkflowRouter.RoutedStep manager = openManager(workflow, exercise, now);
         workflows.save(workflow);
 
         exercise.markSubmitted(now);
         exercise.setLatestAuditEventId(
                 audits.record(AuditEntityType.EXERCISE, exercise.getId(), AuditAction.SUBMIT, "SUPERVISOR").getId());
         exerciseRepository.save(exercise);
-        mail.notifyApprovalRequested(managerCcgid, exercise);
+        mail.notifyApprovalRequested(managerRecipients(exercise, manager), exercise);
         return toDetails(exercise, workflow);
     }
 
@@ -301,7 +301,7 @@ public class SubmissionService {
         }
     }
 
-    private String openManager(ProcessInstance workflow, RstExercise exercise, Instant now) {
+    private WorkflowRouter.RoutedStep openManager(ProcessInstance workflow, RstExercise exercise, Instant now) {
         String supervisorPositionId = exercise.getToolkitSnapshot() == null
                 ? null
                 : exercise.getToolkitSnapshot().getSupervisorPositionId();
@@ -310,7 +310,19 @@ public class SubmissionService {
                 TaskNode.SR_MANAGER,
                 List.of(new ProcessInstance.Assignee(manager.positionId(), manager.assigneeCcgid())),
                 now);
-        return manager.assigneeCcgid();
+        return manager;
+    }
+
+    private List<String> managerRecipients(RstExercise exercise, WorkflowRouter.RoutedStep manager) {
+        String center = exercise.getToolkitSnapshot() == null ? null : exercise.getToolkitSnapshot().getCenter();
+        List<String> occupants = workforce.boundCcgids(center, manager.positionId());
+        if (!occupants.isEmpty()) {
+            return occupants;
+        }
+        if (manager.assigneeCcgid() == null || manager.assigneeCcgid().isBlank()) {
+            return List.of();
+        }
+        return List.of(manager.assigneeCcgid());
     }
 
     private void attachScopes(RstExercise exercise, ProcessInstance workflow) {

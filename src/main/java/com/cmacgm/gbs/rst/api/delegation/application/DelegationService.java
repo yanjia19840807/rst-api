@@ -23,6 +23,7 @@ import com.cmacgm.gbs.rst.api.delegation.domain.Delegation;
 import com.cmacgm.gbs.rst.api.delegation.domain.DelegationStatus;
 import com.cmacgm.gbs.rst.api.delegation.persistence.DelegationRepository;
 import com.cmacgm.gbs.rst.api.security.RstPrincipal;
+import com.cmacgm.gbs.rst.api.security.RstRoles;
 import com.cmacgm.gbs.rst.api.workforce.LoginPositions;
 import com.cmacgm.gbs.rst.api.workforce.WorkforceRead;
 import com.cmacgm.gbs.rst.api.timesheet.application.TimesheetReadService;
@@ -85,13 +86,13 @@ public class DelegationService {
                 request.delegateCcgids(),
                 request.validFrom(),
                 request.validUntil(),
-                ownDelegateCcgids(principal));
+                null);
     }
 
     /**
      * Covers the selected position and every other in-scope position held by the same occupant.
      * Supervisor sees every role under them. Sr Manager sees Supervisor and Agent roles under them.
-     * Domain Head and LTH see every non-Agent role in their Center. A position that
+     * Domain Head and LTH see every position in their Center, including Agent. A position that
      * is also that person's employee seat is still included.
      *
      * @param principal grantor
@@ -114,7 +115,7 @@ public class DelegationService {
                 request.delegateCcgids(),
                 request.validFrom(),
                 request.validUntil(),
-                assignableDelegateCcgids(principal));
+                null);
     }
 
     /**
@@ -126,7 +127,7 @@ public class DelegationService {
     @Transactional
     public List<PositionAssignmentView> seats(RstPrincipal principal) {
         requireSignedIn(principal);
-        return positionViews(ownPositionIds(principal));
+        return positionViews(ownPositionIds(principal), !loginIsAgentOnly(principal));
     }
 
     /**
@@ -194,37 +195,10 @@ public class DelegationService {
         if (roles.contains("SR_MANAGER")) {
             ids.addAll(workforce.descendantPositionIds(ccgid, Set.of("SUPERVISOR", "AGENT")));
         }
-        if (roles.contains("DOMAIN_HEAD") || roles.contains("LOCAL_TRANSFORMATION_HEAD")) {
-            ids.addAll(nonAgentPositionIds(principal));
+        if (roles.contains(RstRoles.DOMAIN_HEAD) || roles.contains(RstRoles.LOCAL_TRANSFORMATION_HEAD)) {
+            ids.addAll(workforce.positionIdsInCenter(requireCenter(principal)));
         }
         return List.copyOf(ids);
-    }
-
-    /**
-     * Positions in the grantor's Center that carry a role other than Agent.
-     * A seat that is also an employee position is kept.
-     *
-     * @param principal grantor
-     * @return position ids
-     */
-    private List<String> nonAgentPositionIds(RstPrincipal principal) {
-        return workforce.positionIdsInCenterWithoutRole(requireCenter(principal), "AGENT");
-    }
-
-    /**
-     * People who may cover the grantor's own positions: current occupants of
-     * non-Agent positions in the grantor's Center. The grantor's role does not
-     * narrow this list. A person who also holds an Agent seat is included.
-     *
-     * @param principal grantor
-     * @return uppercase CCGIDs
-     */
-    private Set<String> ownDelegateCcgids(RstPrincipal principal) {
-        return Set.copyOf(workforce.occupantCcgids(nonAgentPositionIds(principal)));
-    }
-
-    private Set<String> assignableDelegateCcgids(RstPrincipal principal) {
-        return Set.copyOf(workforce.occupantCcgids(assignablePositionIds(principal)));
     }
 
     private List<DelegationView> coverPosition(
@@ -332,10 +306,34 @@ public class DelegationService {
     @Transactional
     public List<PositionAssignmentView> assignments(RstPrincipal principal) {
         requireGrantor(principal);
-        return positionViews(assignablePositionIds(principal));
+        return positionViews(assignablePositionIds(principal), false);
     }
 
-    private List<PositionAssignmentView> positionViews(List<String> positionIds) {
+    /**
+     * A login that already has LTH, Governance, Admin, or a management seat is not Agent.
+     * Agent remains only when that is the person's only login role.
+     */
+    private static boolean loginIsAgentOnly(RstPrincipal principal) {
+        Set<String> roles = principal.roles() == null ? Set.of() : principal.roles();
+        if (roles.isEmpty()) {
+            return true;
+        }
+        for (String role : roles) {
+            if (role != null && !RstRoles.AGENT.equals(role)) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private static List<String> withoutAgent(List<String> roles) {
+        if (roles == null || roles.isEmpty()) {
+            return List.of();
+        }
+        return roles.stream().filter(role -> !RstRoles.AGENT.equals(role)).toList();
+    }
+
+    private List<PositionAssignmentView> positionViews(List<String> positionIds, boolean dropAgent) {
         if (positionIds.isEmpty()) {
             return List.of();
         }
@@ -350,9 +348,10 @@ public class DelegationService {
                     .filter(row -> positionId.equals(row.getSubjectPositionId()) && row.getStatus().isOpen())
                     .map(DelegationView::from)
                     .toList();
+            List<String> positionRoles = roles.getOrDefault(positionId, List.of());
             rows.add(new PositionAssignmentView(
                     positionId,
-                    roles.getOrDefault(positionId, List.of()),
+                    dropAgent ? withoutAgent(positionRoles) : positionRoles,
                     occupant == null ? null : occupant.name(),
                     occupant == null ? null : occupant.ccgid(),
                     open));
@@ -417,10 +416,10 @@ public class DelegationService {
     }
 
     /**
-     * People the grantor may pick. {@code assignment} limits the list to people who
-     * occupy a position the grantor may assign. Any other scope is used when
-     * delegating the grantor's own positions: occupants of non-Agent positions in
-     * the grantor's Center.
+     * People the grantor may pick. Grant access and Assign delegates both list
+     * everyone in the grantor's Center. Assignable positions stay on the
+     * assignments list: subordinates for Supervisor and Sr Manager, every
+     * position in the Center for Domain Head and LTH.
      *
      * @param principal grantor
      * @param q name / email / CCGID
@@ -433,10 +432,8 @@ public class DelegationService {
     public PageResponse<DelegationCandidateView> candidates(
             RstPrincipal principal, String q, String scope, int page, int pageSize) {
         requireGrantor(principal);
-        if (scope != null && scope.equalsIgnoreCase("assignment")) {
-            return mapOccupantCandidates(principal, q, page, pageSize);
-        }
-        return mapCandidates(principal, q, page, pageSize);
+        String center = requireCenter(principal);
+        return candidatePage(center, workforce.peopleInCenter(center, q, page, pageSize));
     }
 
     /**
@@ -464,22 +461,6 @@ public class DelegationService {
                     "Delegation ended. You are back to your own account.");
         }
         return row;
-    }
-
-    private PageResponse<DelegationCandidateView> mapCandidates(
-            RstPrincipal principal, String q, int page, int pageSize) {
-        String center = requireCenter(principal);
-        return candidatePage(
-                center,
-                workforce.peopleOccupyingPositions(center, nonAgentPositionIds(principal), q, page, pageSize));
-    }
-
-    private PageResponse<DelegationCandidateView> mapOccupantCandidates(
-            RstPrincipal principal, String q, int page, int pageSize) {
-        String center = requireCenter(principal);
-        return candidatePage(
-                center,
-                workforce.peopleOccupyingPositions(center, assignablePositionIds(principal), q, page, pageSize));
     }
 
     private static PageResponse<DelegationCandidateView> candidatePage(

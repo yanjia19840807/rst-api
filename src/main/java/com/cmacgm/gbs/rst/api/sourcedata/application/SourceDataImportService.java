@@ -23,6 +23,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 
 import com.cmacgm.gbs.rst.api.audit.application.AuditRecorder;
 import com.cmacgm.gbs.rst.api.common.error.ApiException;
+import com.cmacgm.gbs.rst.api.domainhead.application.DomainHeadSeatSync;
 import com.cmacgm.gbs.rst.api.country.CountryMap;
 import com.cmacgm.gbs.rst.api.country.CountryStandards;
 import com.cmacgm.gbs.rst.api.security.RstCenters;
@@ -77,6 +78,7 @@ public class SourceDataImportService {
     private final AuditRecorder audits;
     private final TimesheetSourceResolver sources;
     private final CountryStandards countries;
+    private final DomainHeadSeatSync domainHeadSeats;
 
     /**
      * @param myHrParser MyHR workbook
@@ -99,6 +101,7 @@ public class SourceDataImportService {
      * @param audits upload audit
      * @param sources original file storage
      * @param countries REF Customer Country and Country Mapping
+     * @param domainHeadSeats Center Role Domain Head seats written onto the new MyHR snapshot
      */
     public SourceDataImportService(
             MyHrWorkbookParser myHrParser,
@@ -120,7 +123,8 @@ public class SourceDataImportService {
             Clock clock,
             AuditRecorder audits,
             TimesheetSourceResolver sources,
-            CountryStandards countries) {
+            CountryStandards countries,
+            DomainHeadSeatSync domainHeadSeats) {
         this.myHrParser = myHrParser;
         this.skpiParser = skpiParser;
         this.myHrCalculator = myHrCalculator;
@@ -141,6 +145,7 @@ public class SourceDataImportService {
         this.audits = audits;
         this.sources = sources;
         this.countries = countries;
+        this.domainHeadSeats = domainHeadSeats;
     }
 
     private record StoredFile(String fileName, String driveItemId, String etag) {
@@ -367,6 +372,9 @@ public class SourceDataImportService {
             SourceSnapshot current = reload(run.getId());
             current.markActive(rowCount, dataHash, now);
             snapshots.saveAndFlush(current);
+            if ("MYHR".equals(current.getKind()) && domainHeadSeats != null) {
+                domainHeadSeats.syncMyHrCenters();
+            }
         });
         SourceSnapshot active = snapshots.findById(run.getId()).orElseThrow();
         log.info(

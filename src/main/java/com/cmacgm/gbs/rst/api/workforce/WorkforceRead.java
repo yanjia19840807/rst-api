@@ -272,6 +272,17 @@ public class WorkforceRead {
     }
 
     /**
+     * @param center GBS center
+     * @return every position in that Center's current source, including Agent
+     */
+    public List<String> positionIdsInCenter(String center) {
+        if (myHrCenter(center)) {
+            return myHr.positionIdsInCenter(center);
+        }
+        return timesheet.positionIdsInCenter(center);
+    }
+
+    /**
      * @param positionIds positions
      * @return uppercase CCGIDs from whichever source holds each position
      */
@@ -354,6 +365,43 @@ public class WorkforceRead {
             return myHr.positionInCenter(center, positionId);
         }
         return timesheet.positionInCenter(center, positionId);
+    }
+
+    /**
+     * People bound to a Center Role key. A position returns every occupant in the
+     * Center. A CCGID returns that person when they belong to the Center.
+     *
+     * @param center GBS center
+     * @param key position or CCGID
+     * @return CCGIDs, possibly empty
+     */
+    public List<String> boundCcgids(String center, String key) {
+        if (center == null || center.isBlank() || key == null || key.isBlank()) {
+            return List.of();
+        }
+        if (positionInCenter(center, key)) {
+            return occupantCcgids(center, key);
+        }
+        if (!personInCenter(key, center)) {
+            return List.of();
+        }
+        return findActivePerson(key)
+                .map(OrgPerson::getCcgid)
+                .filter(ccgid -> ccgid != null && !ccgid.isBlank())
+                .map(List::of)
+                .orElse(List.of());
+    }
+
+    /**
+     * @param center GBS center
+     * @param positionId position
+     * @return occupant CCGIDs in that Center's current source
+     */
+    public List<String> occupantCcgids(String center, String positionId) {
+        if (myHrCenter(center)) {
+            return myHr.occupantCcgids(center, positionId);
+        }
+        return timesheet.occupantCcgids(center, positionId);
     }
 
     /**

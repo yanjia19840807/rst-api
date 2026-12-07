@@ -276,7 +276,7 @@ class DelegationApiIntegrationTests {
                         .param("pageSize", "20"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.items[?(@.ccgid=='SUPERVISOR003')]").exists())
-                .andExpect(jsonPath("$.items[?(@.ccgid=='AGENT010')]").isEmpty())
+                .andExpect(jsonPath("$.items[?(@.ccgid=='AGENT010')]").exists())
                 .andExpect(jsonPath("$.items[?(@.ccgid=='AGENT099')]").isEmpty());
 
         mockMvc.perform(post("/api/v1/delegations")
@@ -297,9 +297,8 @@ class DelegationApiIntegrationTests {
                         .content("""
                                 {"positionId":"POS-SUP-001","delegateCcgids":["AGENT010"],"validFrom":"%s","validUntil":"%s"}
                                 """.formatted(from, until)))
-                .andExpect(status().isUnprocessableEntity())
-                .andExpect(jsonPath("$.type")
-                        .value("https://rst.cmacgm.com/problems/delegate-out-of-scope"));
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$[0].delegateCcgid").value("AGENT010"));
     }
 
     @Test
@@ -325,8 +324,8 @@ class DelegationApiIntegrationTests {
         PageResponse<DelegationCandidateView> page = delegations.candidates(principal, "", null, 1, 20);
         assertThat(page.items())
                 .extracting(DelegationCandidateView::ccgid)
-                .contains("SUPERVISOR001", "SUPERVISOR003")
-                .doesNotContain("SUPERVISOR002", "AGENT010", "AGENT099");
+                .contains("SUPERVISOR001", "SUPERVISOR003", "AGENT010")
+                .doesNotContain("SUPERVISOR002", "AGENT099");
     }
 
     @Test
@@ -438,7 +437,8 @@ class DelegationApiIntegrationTests {
                 .getResponse()
                 .getContentAsString();
         assertThat(JsonPath.<List<String>>read(supervisorPeople, "$.items[*].ccgid"))
-                .containsExactlyInAnyOrder("AGENT010", "AGENT011");
+                .contains("SUPERVISOR001", "SUPERVISOR003", "SRM001", "DH001", "AGENT010", "AGENT011", "AGENT012")
+                .doesNotContain("AGENT099");
 
         String managerPositions = mockMvc.perform(get("/api/v1/delegations/assignments")
                         .header("X-Dev-Ccgid", "SRM001")
@@ -460,8 +460,14 @@ class DelegationApiIntegrationTests {
                 .getContentAsString();
         assertThat(JsonPath.<List<String>>read(headPositions, "$[*].positionId"))
                 .contains(
-                        "POS-SUP-001", "POS-SUP-002", "POS-SUP-003", "POS-SRM-001", "POS-DH-001")
-                .doesNotContain("POS-AGT-010", "POS-AGT-011", "POS-AGT-012");
+                        "POS-SUP-001",
+                        "POS-SUP-002",
+                        "POS-SUP-003",
+                        "POS-SRM-001",
+                        "POS-DH-001",
+                        "POS-AGT-010",
+                        "POS-AGT-011",
+                        "POS-AGT-012");
 
         String headPeople = mockMvc.perform(get("/api/v1/delegations/candidates")
                         .header("X-Dev-Ccgid", "DH001")
@@ -473,8 +479,19 @@ class DelegationApiIntegrationTests {
                 .getResponse()
                 .getContentAsString();
         assertThat(JsonPath.<List<String>>read(headPeople, "$.items[*].ccgid"))
-                .contains("SUPERVISOR001", "SRM001", "DH001", "AGENT012")
-                .doesNotContain("AGENT010", "AGENT011");
+                .contains("SUPERVISOR001", "SRM001", "DH001", "AGENT012", "AGENT010", "AGENT011");
+
+        String headGrantPeople = mockMvc.perform(get("/api/v1/delegations/candidates")
+                        .header("X-Dev-Ccgid", "DH001")
+                        .header("X-Dev-Role", "DOMAIN_HEAD")
+                        .param("pageSize", "20"))
+                .andExpect(status().isOk())
+                .andReturn()
+                .getResponse()
+                .getContentAsString();
+        assertThat(JsonPath.<List<String>>read(headGrantPeople, "$.items[*].ccgid"))
+                .contains("AGENT010", "AGENT011")
+                .doesNotContain("AGENT099");
 
         mockMvc.perform(post("/api/v1/delegations/assignments")
                         .header("X-Dev-Ccgid", "SUPERVISOR001")
@@ -492,11 +509,11 @@ class DelegationApiIntegrationTests {
                         .header("X-Dev-Role", "SUPERVISOR")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("""
-                                {"positionId":"POS-AGT-010","delegateCcgids":["DH001"]}
+                                {"positionId":"POS-AGT-010","delegateCcgids":["SRM001"]}
                                 """))
-                .andExpect(status().isUnprocessableEntity())
-                .andExpect(jsonPath("$.type")
-                        .value("https://rst.cmacgm.com/problems/delegate-out-of-scope"));
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$[0].subjectPositionId").value("POS-AGT-010"))
+                .andExpect(jsonPath("$[0].delegateCcgid").value("SRM001"));
 
         String created = mockMvc.perform(post("/api/v1/delegations/assignments")
                         .header("X-Dev-Ccgid", "DH001")
@@ -506,12 +523,33 @@ class DelegationApiIntegrationTests {
                                 {"positionId":"POS-SUP-003","delegateCcgids":["SUPERVISOR001"]}
                                 """))
                 .andExpect(status().isCreated())
-                .andExpect(jsonPath("$.length()").value(1))
+                .andExpect(jsonPath("$.length()").value(2))
                 .andReturn()
                 .getResponse()
                 .getContentAsString();
         assertThat(JsonPath.<List<String>>read(created, "$[*].subjectPositionId"))
-                .containsExactly("POS-SUP-003");
+                .containsExactlyInAnyOrder("POS-SUP-003", "POS-AGT-012");
+
+        mockMvc.perform(post("/api/v1/delegations")
+                        .header("X-Dev-Ccgid", "DH001")
+                        .header("X-Dev-Role", "DOMAIN_HEAD")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"delegateCcgids":["AGENT011"]}
+                                """))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$[0].delegateCcgid").value("AGENT011"));
+
+        mockMvc.perform(post("/api/v1/delegations/assignments")
+                        .header("X-Dev-Ccgid", "DH001")
+                        .header("X-Dev-Role", "DOMAIN_HEAD")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"positionId":"POS-AGT-011","delegateCcgids":["SUPERVISOR003"]}
+                                """))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$[0].subjectPositionId").value("POS-AGT-011"))
+                .andExpect(jsonPath("$[0].delegateCcgid").value("SUPERVISOR003"));
     }
 
     @Test

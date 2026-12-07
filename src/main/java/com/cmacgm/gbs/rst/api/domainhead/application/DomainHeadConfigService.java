@@ -12,6 +12,7 @@ import com.cmacgm.gbs.rst.api.audit.application.AuditRecorder;
 import com.cmacgm.gbs.rst.api.audit.domain.AuditAction;
 import com.cmacgm.gbs.rst.api.audit.domain.AuditEntityType;
 import com.cmacgm.gbs.rst.api.common.error.ApiException;
+import com.cmacgm.gbs.rst.api.domainhead.api.dto.CenterPositionView;
 import com.cmacgm.gbs.rst.api.domainhead.api.dto.CenterRoleAssigneeView;
 import com.cmacgm.gbs.rst.api.domainhead.api.dto.DomainHeadAssigneeView;
 import com.cmacgm.gbs.rst.api.domainhead.api.dto.DomainHeadPageView;
@@ -65,6 +66,7 @@ public class DomainHeadConfigService {
     private final OrgPersonRepository people;
     private final ProcessInstanceRepository workflows;
     private final AuditRecorder audits;
+    private final DomainHeadSeatSync seats;
 
     /**
      * Creates the Center Roles config service.
@@ -78,6 +80,7 @@ public class DomainHeadConfigService {
      * @param people MyHR people counts
      * @param workflows in-flight LTH remount
      * @param audits who changed each mapping
+     * @param seats Domain Head occupancies rewritten from this configuration
      */
     public DomainHeadConfigService(
             CenterDomainHeadRepository mappings,
@@ -88,7 +91,8 @@ public class DomainHeadConfigService {
             CenterSourceService centerSources,
             OrgPersonRepository people,
             ProcessInstanceRepository workflows,
-            AuditRecorder audits) {
+            AuditRecorder audits,
+            DomainHeadSeatSync seats) {
         this.mappings = mappings;
         this.assignees = assignees;
         this.lthMappings = lthMappings;
@@ -98,6 +102,7 @@ public class DomainHeadConfigService {
         this.people = people;
         this.workflows = workflows;
         this.audits = audits;
+        this.seats = seats;
     }
 
     /**
@@ -128,6 +133,35 @@ public class DomainHeadConfigService {
     }
 
     /**
+     * Every position in the resolved Center. Agent, Supervisor, Sr Manager and vacant
+     * positions are all included; nothing is dropped by role.
+     *
+     * @param principal current caller
+     * @param requestedCenter Admin-selected center; ignored for LTH
+     * @return positions with current occupants
+     */
+    @Transactional(readOnly = true)
+    public List<CenterPositionView> positions(RstPrincipal principal, String requestedCenter) {
+        String center = resolveCenter(principal, requestedCenter);
+        if (!hasText(center)) {
+            return List.of();
+        }
+        List<String> ids = workforce.positionIdsInCenter(center);
+        if (ids.isEmpty()) {
+            return List.of();
+        }
+        Map<String, List<String>> roles = workforce.roleTypesByPosition(ids);
+        Map<String, Occupant> occupants = workforce.occupants(ids);
+        List<CenterPositionView> rows = new ArrayList<>();
+        for (String id : ids) {
+            Occupant occupant = occupants.get(id);
+            String name = occupant == null ? null : blankToNull(occupant.name());
+            rows.add(new CenterPositionView(id, roles.getOrDefault(id, List.of()), name));
+        }
+        return List.copyOf(rows);
+    }
+
+    /**
      * Saves dirty LTH / Domain Head mappings. A changed LTH remounts READY LTH steps.
      * Domain Head candidates are stored for the next approval choice.
      *
@@ -152,6 +186,7 @@ public class DomainHeadConfigService {
         for (SaveDomainHeadsRequest.Mapping mapping : mappingsToSave) {
             saveDomain(center, mapping);
         }
+        seats.syncCenter(center);
         return page(center, remounted);
     }
 
@@ -323,6 +358,24 @@ public class DomainHeadConfigService {
     @Transactional(readOnly = true)
     public boolean isConfigured(String center, String domain) {
         return !liveCdhs(center, domain).isEmpty();
+    }
+
+    /**
+     * Every person who currently holds the configured LTH position.
+     *
+     * @param center GBS center
+     * @return occupant CCGIDs, empty when the mapping is missing or stale
+     */
+    @Transactional(readOnly = true)
+    public List<String> liveLthCcgids(String center) {
+        if (!hasText(center)) {
+            return List.of();
+        }
+        CenterLth row = lthMappings.findById(center.trim()).orElse(null);
+        if (row == null || !hasText(row.getPositionId())) {
+            return List.of();
+        }
+        return workforce.boundCcgids(center, row.getPositionId());
     }
 
     /**

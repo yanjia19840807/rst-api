@@ -8,9 +8,8 @@ import com.cmacgm.gbs.rst.api.security.RstRoles;
 /**
  * Position ids shown for the signed-in person.
  * Agent, Supervisor, Sr Manager, and Domain Head use the seats they hold.
- * LTH, Governance, and Admin use the same occupied positions. The seat label
- * may be Agent for an employee-only row, or a management role when that
- * position is also a manager.
+ * LTH, Governance, and Admin use the same occupied positions. Agent is not
+ * added to a login that already has one of those roles or a management seat.
  */
 public final class LoginPositions {
 

@@ -381,32 +381,31 @@ public class ApprovalService {
         Instant now = clock.instant();
         loaded.workflow().approve(actor, request.comments(), requestId, now);
 
-        String nextApproverCcgid = null;
+        List<String> nextApprovers = List.of();
         boolean notifyLth = false;
         boolean notifyOwnerApproved = false;
         if (current.getStatus() == TaskStatus.APPROVED) {
             TaskNode next = current.getNode().nextReview();
             if (next == TaskNode.DOMAIN_HEAD) {
+                String center = toolkitCenter(loaded.exercise());
                 WorkflowRouter.RoutedStep cdh = workflowRouter.resolveCdh(
-                        toolkitCenter(loaded.exercise()),
+                        center,
                         toolkitDomain(loaded.exercise()),
                         request.nextPositionId());
                 loaded.workflow().openReview(
                         next,
                         List.of(new ProcessInstance.Assignee(cdh.positionId(), cdh.assigneeCcgid())),
                         now);
-                nextApproverCcgid = cdh.assigneeCcgid();
+                nextApprovers = positionRecipients(center, cdh.positionId(), cdh.assigneeCcgid());
             } else if (next == TaskNode.LOCAL_TRANSFORMATION_HEAD) {
-                WorkflowRouter.RoutedStep lth = workflowRouter.resolveLth(toolkitCenter(loaded.exercise()));
+                String center = toolkitCenter(loaded.exercise());
+                WorkflowRouter.RoutedStep lth = workflowRouter.resolveLth(center);
                 loaded.workflow().openReview(
                         next,
                         List.of(new ProcessInstance.Assignee(lth.positionId(), lth.assigneeCcgid())),
                         now);
-                if (hasText(lth.assigneeCcgid())) {
-                    nextApproverCcgid = lth.assigneeCcgid();
-                } else {
-                    notifyLth = true;
-                }
+                nextApprovers = workflowRouter.liveLthCcgids(center);
+                notifyLth = nextApprovers.isEmpty();
             } else if (current.getNode() == TaskNode.LOCAL_TRANSFORMATION_HEAD) {
                 volumeTraining.freezeOfficialTrainingAndUpsert(
                         loaded.exercise(), principal.ccgid(), now);
@@ -421,8 +420,8 @@ public class ApprovalService {
         }
 
         persist(loaded);
-        if (nextApproverCcgid != null) {
-            mail.notifyApprovalRequested(nextApproverCcgid, loaded.exercise());
+        if (!nextApprovers.isEmpty()) {
+            mail.notifyApprovalRequested(nextApprovers, loaded.exercise());
         } else if (notifyLth) {
             mail.notifyLthApprovalRequested(toolkitCenter(loaded.exercise()), loaded.exercise());
         } else if (notifyOwnerApproved) {
@@ -847,6 +846,17 @@ public class ApprovalService {
         }
         List<TaskActor> actors = workflow.completedReviewActorsForPositions(myPositions);
         return actors.isEmpty() ? null : actors.get(actors.size() - 1);
+    }
+
+    private List<String> positionRecipients(String center, String positionId, String fallbackCcgid) {
+        List<String> occupants = workforce.boundCcgids(center, positionId);
+        if (!occupants.isEmpty()) {
+            return occupants;
+        }
+        if (fallbackCcgid == null || fallbackCcgid.isBlank()) {
+            return List.of();
+        }
+        return List.of(fallbackCcgid);
     }
 
     private static String toolkitCenter(RstExercise exercise) {
