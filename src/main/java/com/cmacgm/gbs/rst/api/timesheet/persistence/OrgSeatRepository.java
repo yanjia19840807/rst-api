@@ -431,4 +431,58 @@ public interface OrgSeatRepository
             """)
     int deleteDomainHeadSeatsForCenter(
             @Param("snapshotId") UUID snapshotId, @Param("center") String center);
+
+    /**
+     * Local Transformation Head seats for this Center on one snapshot.
+     * A Center has one configured position, so this is the single LTH row plus any
+     * stale row still held by someone in the Center.
+     *
+     * @param snapshotId active Daily or MyHR snapshot
+     * @param center GBS center
+     * @param positionId configured LTH position
+     * @return seats
+     */
+    @Query("""
+            select o
+            from OrgSeat o
+            where o.id.syncRunId = :snapshotId
+              and o.id.roleType = 'LOCAL_TRANSFORMATION_HEAD'
+              and (
+                  o.id.positionId = :positionId
+                  or o.id.ccgid in (
+                      select p.id.ccgid from OrgPerson p
+                      where p.id.syncRunId = :snapshotId and p.center = :center
+                  )
+              )
+            """)
+    List<OrgSeat> findLthSeatsForCenter(
+            @Param("snapshotId") UUID snapshotId,
+            @Param("center") String center,
+            @Param("positionId") String positionId);
+
+    /**
+     * Removes Local Transformation Head seats for this Center on one snapshot.
+     *
+     * @param snapshotId active Daily or MyHR snapshot
+     * @param center GBS center
+     * @param positionId configured LTH position
+     * @return deleted rows
+     */
+    @Modifying(clearAutomatically = true, flushAutomatically = true)
+    @Query("""
+            delete from OrgSeat o
+            where o.id.syncRunId = :snapshotId
+              and o.id.roleType = 'LOCAL_TRANSFORMATION_HEAD'
+              and (
+                  o.id.positionId = :positionId
+                  or o.id.ccgid in (
+                      select p.id.ccgid from OrgPerson p
+                      where p.id.syncRunId = :snapshotId and p.center = :center
+                  )
+              )
+            """)
+    int deleteLthSeatsForCenter(
+            @Param("snapshotId") UUID snapshotId,
+            @Param("center") String center,
+            @Param("positionId") String positionId);
 }

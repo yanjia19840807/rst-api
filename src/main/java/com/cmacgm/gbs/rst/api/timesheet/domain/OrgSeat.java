@@ -37,7 +37,7 @@ public class OrgSeat implements Persistable<OrgSeat.Id> {
      * @param syncRunId Daily run
      * @param ccgid occupant
      * @param positionId Timesheet position
-     * @param roleType AGENT / SUPERVISOR / SR_MANAGER
+     * @param roleType AGENT / SUPERVISOR / SR_MANAGER / DOMAIN_HEAD / LOCAL_TRANSFORMATION_HEAD
      * @return row
      */
     public static OrgSeat create(
@@ -95,7 +95,7 @@ public class OrgSeat implements Persistable<OrgSeat.Id> {
         @Column(name = "position_id", nullable = false, length = 80)
         private String positionId;
 
-        @Column(name = "role_type", nullable = false, length = 20)
+        @Column(name = "role_type", nullable = false, length = 40)
         private String roleType;
 
         protected Id() {
