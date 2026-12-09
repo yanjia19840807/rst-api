@@ -4,6 +4,7 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -187,6 +188,144 @@ public final class GbsProcessCatalog {
             throw conflict("Missing GBS Process field: " + HEADER_ID);
         }
         return new GbsProcessCatalog(codes, names, domains);
+    }
+
+    /**
+     * Every catalog row, including processes sync does not use.
+     *
+     * @param inputStream CSV stream
+     * @return rows with a PL3 code or Level 3 name
+     */
+    public static List<BrowseRow> browse(InputStream inputStream) {
+        if (inputStream == null) {
+            throw conflict("GBS Process catalog is missing.");
+        }
+        CSVFormat format = CSVFormat.DEFAULT.builder()
+                .setHeader()
+                .setSkipHeaderRecord(true)
+                .setIgnoreEmptyLines(true)
+                .setTrim(true)
+                .setIgnoreSurroundingSpaces(true)
+                .build();
+        try (CSVParser parser = format.parse(new InputStreamReader(inputStream, StandardCharsets.UTF_8))) {
+            String idHeader = requireHeader(parser, HEADER_ID);
+            String applicabilityHeader = requireHeader(parser, HEADER_APPLICABILITY);
+            String level3Header = optionalHeader(parser, HEADER_LEVEL_3);
+            String level1Header = optionalHeader(parser, HEADER_LEVEL_1);
+            String level2Header = optionalHeader(parser, HEADER_LEVEL_2);
+            String domainHeader = optionalHeader(parser, HEADER_DOMAIN);
+            String statusHeader = optionalHeader(parser, "Status");
+            List<BrowseRow> rows = new ArrayList<>();
+            for (CSVRecord record : parser) {
+                BrowseRow row = browseRow(
+                        normalize(record.get(idHeader)),
+                        text(record, level3Header),
+                        text(record, domainHeader),
+                        text(record, level1Header),
+                        text(record, level2Header),
+                        text(record, applicabilityHeader),
+                        text(record, statusHeader));
+                if (row != null) {
+                    rows.add(row);
+                }
+            }
+            return List.copyOf(rows);
+        } catch (ApiException ex) {
+            throw ex;
+        } catch (IOException | IllegalArgumentException ex) {
+            throw conflict("Unable to read GBS Process catalog: " + ex.getMessage());
+        }
+    }
+
+    /**
+     * Every SharePoint row, including processes sync does not use.
+     *
+     * @param rows field maps from Graph list items
+     * @return rows with a PL3 code or Level 3 name
+     */
+    public static List<BrowseRow> browseSharePoint(List<Map<String, Object>> rows) {
+        if (rows == null) {
+            throw conflict("GBS Process catalog is missing.");
+        }
+        List<BrowseRow> result = new ArrayList<>();
+        boolean sawId = false;
+        for (Map<String, Object> row : rows) {
+            if (row == null || row.isEmpty()) {
+                continue;
+            }
+            Object idValue = fieldValue(row, HEADER_ID);
+            if (idValue != null) {
+                sawId = true;
+            }
+            BrowseRow browse = browseRow(
+                    normalize(stringValue(idValue)),
+                    clean(stringValue(fieldValue(row, HEADER_LEVEL_3))),
+                    clean(stringValue(fieldValue(row, HEADER_DOMAIN))),
+                    clean(stringValue(fieldValue(row, HEADER_LEVEL_1))),
+                    clean(stringValue(fieldValue(row, HEADER_LEVEL_2))),
+                    applicabilityLabel(fieldValue(row, HEADER_APPLICABILITY)),
+                    clean(stringValue(fieldValue(row, "Status"))));
+            if (browse != null) {
+                result.add(browse);
+            }
+        }
+        if (!rows.isEmpty() && !sawId) {
+            throw conflict("Missing GBS Process field: " + HEADER_ID);
+        }
+        return List.copyOf(result);
+    }
+
+    /**
+     * One GBS Process row for browsing. Blank text fields are empty strings.
+     *
+     * @param pl3Code catalog id
+     * @param level3 Level 3 name
+     * @param domain catalog domain
+     * @param pl1 process level 1
+     * @param pl2 process level 2
+     * @param applicability source text, such as Yes or No
+     * @param rstApplicable true when sync would keep the row
+     * @param status source status, such as Active
+     */
+    public record BrowseRow(
+            String pl3Code,
+            String level3,
+            String domain,
+            String pl1,
+            String pl2,
+            String applicability,
+            boolean rstApplicable,
+            String status) {
+    }
+
+    private static BrowseRow browseRow(
+            String id,
+            String level3,
+            String domain,
+            String pl1,
+            String pl2,
+            String applicability,
+            String status) {
+        if (id == null && level3 == null) {
+            return null;
+        }
+        String applicabilityText = applicability == null ? "" : applicability;
+        return new BrowseRow(
+                id == null ? "" : id,
+                level3 == null ? "" : level3,
+                domain == null ? "" : domain,
+                pl1 == null ? "" : pl1,
+                pl2 == null ? "" : pl2,
+                applicabilityText,
+                isYes(applicabilityText),
+                status == null ? "" : status);
+    }
+
+    private static String applicabilityLabel(Object value) {
+        if (value instanceof Boolean flag) {
+            return flag ? "Yes" : "No";
+        }
+        return clean(stringValue(value));
     }
 
     /**

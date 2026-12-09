@@ -163,15 +163,34 @@ public class CurrentDataService {
 
     /**
      * @param center GBS center
-     * @param q search text
+     * @param q text matched against PL3, carrier, site, or country
+     * @param pl3Code PL3 code fragment
+     * @param carrier carrier fragment
+     * @param site site fragment
+     * @param customerCountry country fragment
      * @param page 1-based page
      * @param pageSize page size
      * @return center Delivery HC
      */
     @Transactional(readOnly = true)
-    public PageResponse<HcView> deliveryHc(String center, String q, int page, int pageSize) {
+    public PageResponse<HcView> deliveryHc(
+            String center,
+            String q,
+            String pl3Code,
+            String carrier,
+            String site,
+            String customerCountry,
+            int page,
+            int pageSize) {
         String canonical = centers.require(center).getCenter();
-        Page<CenterDeliveryHc> rows = deliveryHc.searchActive(canonical, blank(q), pageOf(page, pageSize));
+        Page<CenterDeliveryHc> rows = deliveryHc.searchActive(
+                canonical,
+                blank(q),
+                blank(pl3Code),
+                blank(carrier),
+                blank(site),
+                blank(customerCountry),
+                pageOf(page, pageSize));
         return PageResponse.from(rows, CurrentDataService::toHc);
     }
 

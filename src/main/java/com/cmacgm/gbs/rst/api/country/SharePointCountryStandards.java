@@ -4,6 +4,8 @@ import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.UncheckedIOException;
+import java.time.OffsetDateTime;
+import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -87,6 +89,74 @@ public class SharePointCountryStandards implements CountryStandards {
         } catch (RuntimeException ex) {
             throw unavailable("Country Mapping could not be read.");
         }
+    }
+
+    /**
+     * Every REF Customer Country name, including names sync does not use.
+     *
+     * @return title and status
+     */
+    public List<CountryEntry> browseCountries() {
+        try {
+            List<Map<String, Object>> items = graph.getListItemFields(
+                    properties.getSharepoint().getSite(),
+                    properties.getSharepoint().getList(),
+                    TITLE_AND_STATUS);
+            List<CountryEntry> rows = new ArrayList<>();
+            for (Map<String, Object> fields : items) {
+                if (fields == null) {
+                    continue;
+                }
+                String title = text(fields.get("Title"));
+                if (title.isBlank()) {
+                    continue;
+                }
+                rows.add(new CountryEntry(title, text(fields.get("Status"))));
+            }
+            return List.copyOf(rows);
+        } catch (ApiException ex) {
+            throw ex;
+        } catch (RuntimeException ex) {
+            throw unavailable("REF Customer Country could not be read.");
+        }
+    }
+
+    /**
+     * The newest Country Mapping workbook, without checking REF names.
+     *
+     * @return file name, modified time, and rows
+     */
+    public MappingFile browseMapping() {
+        try {
+            requireTimesheetLibrary();
+            GraphDriveItem file = newestWorkbook();
+            try (InputStream content = graph.getDriveItemContentById(file.id())) {
+                List<MappingRow> rows = CountryMappingWorkbook.parse(
+                        new ByteArrayInputStream(content.readAllBytes()));
+                return new MappingFile(file.name(), file.lastModifiedDateTime(), rows);
+            }
+        } catch (ApiException ex) {
+            throw ex;
+        } catch (IOException | UncheckedIOException ex) {
+            throw unavailable("Country Mapping workbook could not be read.");
+        } catch (RuntimeException ex) {
+            throw unavailable("Country Mapping could not be read.");
+        }
+    }
+
+    /**
+     * @param title REF country name
+     * @param status source status, such as Active
+     */
+    public record CountryEntry(String title, String status) {
+    }
+
+    /**
+     * @param fileName workbook name
+     * @param modifiedAt SharePoint modified time
+     * @param rows mapping rows
+     */
+    public record MappingFile(String fileName, OffsetDateTime modifiedAt, List<MappingRow> rows) {
     }
 
     private void requireTimesheetLibrary() {

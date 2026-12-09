@@ -19,7 +19,11 @@ public interface CenterDeliveryHcRepository extends JpaRepository<CenterDelivery
      * Delivery HC of one center in the ACTIVE SKPI snapshot.
      *
      * @param center GBS center
-     * @param q process, carrier, site, or country
+     * @param q text matched against PL3, carrier, site, or country; blank skips this clause
+     * @param pl3Code PL3 code fragment; blank skips this clause
+     * @param carrier carrier fragment; blank skips this clause
+     * @param site site fragment; blank skips this clause
+     * @param customerCountry country fragment; blank skips this clause
      * @param pageable page
      * @return HC lines
      */
@@ -36,6 +40,11 @@ public interface CenterDeliveryHcRepository extends JpaRepository<CenterDelivery
                            or lower(h.id.carrier) like lower(concat('%', :q, '%'))
                            or lower(h.id.site) like lower(concat('%', :q, '%'))
                            or lower(h.id.customerCountry) like lower(concat('%', :q, '%')))
+                      and (:pl3Code = '' or lower(h.id.pl3Code) like lower(concat('%', :pl3Code, '%')))
+                      and (:carrier = '' or lower(h.id.carrier) like lower(concat('%', :carrier, '%')))
+                      and (:site = '' or lower(h.id.site) like lower(concat('%', :site, '%')))
+                      and (:customerCountry = ''
+                           or lower(h.id.customerCountry) like lower(concat('%', :customerCountry, '%')))
                     order by h.id.pl3Code, h.id.carrier, h.id.site, h.id.customerCountry
                     """,
             countQuery = """
@@ -50,9 +59,20 @@ public interface CenterDeliveryHcRepository extends JpaRepository<CenterDelivery
                            or lower(h.id.carrier) like lower(concat('%', :q, '%'))
                            or lower(h.id.site) like lower(concat('%', :q, '%'))
                            or lower(h.id.customerCountry) like lower(concat('%', :q, '%')))
+                      and (:pl3Code = '' or lower(h.id.pl3Code) like lower(concat('%', :pl3Code, '%')))
+                      and (:carrier = '' or lower(h.id.carrier) like lower(concat('%', :carrier, '%')))
+                      and (:site = '' or lower(h.id.site) like lower(concat('%', :site, '%')))
+                      and (:customerCountry = ''
+                           or lower(h.id.customerCountry) like lower(concat('%', :customerCountry, '%')))
                     """)
     Page<CenterDeliveryHc> searchActive(
-            @Param("center") String center, @Param("q") String q, Pageable pageable);
+            @Param("center") String center,
+            @Param("q") String q,
+            @Param("pl3Code") String pl3Code,
+            @Param("carrier") String carrier,
+            @Param("site") String site,
+            @Param("customerCountry") String customerCountry,
+            Pageable pageable);
 
     /**
      * Delivery HC lines in the ACTIVE SKPI snapshot.

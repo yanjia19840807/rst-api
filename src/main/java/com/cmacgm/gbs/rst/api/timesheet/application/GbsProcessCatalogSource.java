@@ -115,6 +115,29 @@ public class GbsProcessCatalogSource {
         }
     }
 
+    /**
+     * Loads every process row for browsing. Sync continues to use {@link #load()}.
+     *
+     * @return origin, label, and rows
+     */
+    public CatalogBrowse browse() {
+        if (fixed != null) {
+            return new CatalogBrowse("fixed", "Test catalog", List.of());
+        }
+        if (properties.isRemote()) {
+            return browseSharePoint();
+        }
+        return browseClasspath();
+    }
+
+    /**
+     * @param origin {@code sharepoint}, {@code classpath}, or {@code fixed}
+     * @param label list name or file location
+     * @param rows catalog rows
+     */
+    public record CatalogBrowse(String origin, String label, List<GbsProcessCatalog.BrowseRow> rows) {
+    }
+
     private GbsProcessCatalog loadClasspath() {
         String location = properties.getClasspathLocation();
         Resource resource = resources.getResource(
@@ -127,6 +150,28 @@ public class GbsProcessCatalogSource {
         }
         try (InputStream in = resource.getInputStream()) {
             return GbsProcessCatalog.parse(in);
+        } catch (ApiException ex) {
+            throw ex;
+        } catch (IOException ex) {
+            throw new ApiException(
+                    HttpStatus.CONFLICT,
+                    TimesheetSyncErrorCode.SOURCE_UNAVAILABLE.code(),
+                    "Unable to read GBS Process catalog: " + ex.getMessage());
+        }
+    }
+
+    private CatalogBrowse browseClasspath() {
+        String location = properties.getClasspathLocation();
+        Resource resource = resources.getResource(
+                location.startsWith("classpath:") ? location : "classpath:" + location);
+        if (!resource.exists()) {
+            throw new ApiException(
+                    HttpStatus.CONFLICT,
+                    TimesheetSyncErrorCode.SOURCE_UNAVAILABLE.code(),
+                    "GBS Process catalog not found: " + location);
+        }
+        try (InputStream in = resource.getInputStream()) {
+            return new CatalogBrowse("classpath", "Local file · " + location, GbsProcessCatalog.browse(in));
         } catch (ApiException ex) {
             throw ex;
         } catch (IOException ex) {
@@ -152,6 +197,50 @@ public class GbsProcessCatalogSource {
                     sharePoint.getList(),
                     new String[]{"id", "ID", "RSTApplicability", "Title", "LinkTitle"});
             return GbsProcessCatalog.fromSharePointFields(rows);
+        } catch (ApiException ex) {
+            if (ex.getMessage() != null && ex.getMessage().contains("HTTP 403")) {
+                throw new ApiException(
+                        HttpStatus.CONFLICT,
+                        TimesheetSyncErrorCode.SOURCE_UNAVAILABLE.code(),
+                        "GBS Process SharePoint list access denied for "
+                                + sharePoint.getSite()
+                                + " / "
+                                + sharePoint.getList()
+                                + ". Grant the Graph app Sites.Selected (or Sites.Read.All) on that site.");
+            }
+            throw ex;
+        } catch (RuntimeException ex) {
+            throw new ApiException(
+                    HttpStatus.CONFLICT,
+                    TimesheetSyncErrorCode.SOURCE_UNAVAILABLE.code(),
+                    "Unable to read GBS Process SharePoint list "
+                            + sharePoint.getSite()
+                            + " / "
+                            + sharePoint.getList()
+                            + ": "
+                            + ex.getMessage());
+        }
+    }
+
+    private CatalogBrowse browseSharePoint() {
+        if (graph == null) {
+            throw new ApiException(
+                    HttpStatus.SERVICE_UNAVAILABLE,
+                    TimesheetSyncErrorCode.SOURCE_UNAVAILABLE.code(),
+                    "Microsoft Graph is not available for GBS Process.");
+        }
+        ProcessProperties.SharePoint sharePoint = properties.getSharepoint();
+        try {
+            List<Map<String, Object>> rows = graph.getListItemFields(
+                    sharePoint.getSite(),
+                    sharePoint.getList(),
+                    new String[]{
+                            "id", "ID", "RSTApplicability", "Title", "LinkTitle",
+                            "Level_x0020_3", "Level_x0020_1", "Level_x0020_2", "Domain", "Status"});
+            return new CatalogBrowse(
+                    "sharepoint",
+                    "SharePoint · " + sharePoint.getList(),
+                    GbsProcessCatalog.browseSharePoint(rows));
         } catch (ApiException ex) {
             if (ex.getMessage() != null && ex.getMessage().contains("HTTP 403")) {
                 throw new ApiException(

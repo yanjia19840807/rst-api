@@ -35,6 +35,11 @@ import com.cmacgm.gbs.rst.api.sourcedata.application.CurrentDataService.ProcessV
 import com.cmacgm.gbs.rst.api.sourcedata.application.CurrentDataService.SeatView;
 import com.cmacgm.gbs.rst.api.sourcedata.application.CurrentDataService.SourceFileView;
 import com.cmacgm.gbs.rst.api.sourcedata.application.GbsSiteCodeService;
+import com.cmacgm.gbs.rst.api.sourcedata.application.ReferentialBrowseService;
+import com.cmacgm.gbs.rst.api.sourcedata.application.ReferentialBrowseService.CountryItem;
+import com.cmacgm.gbs.rst.api.sourcedata.application.ReferentialBrowseService.MappingItem;
+import com.cmacgm.gbs.rst.api.sourcedata.application.ReferentialBrowseService.ProcessItem;
+import com.cmacgm.gbs.rst.api.sourcedata.application.ReferentialBrowseService.ReferentialSnapshot;
 import com.cmacgm.gbs.rst.api.sourcedata.application.SourceDataImportService;
 import com.cmacgm.gbs.rst.api.sourcedata.application.SourceDataImportService.ImportResult;
 import com.cmacgm.gbs.rst.api.sourcedata.domain.CenterSource;
@@ -56,6 +61,7 @@ public class SourceDataController {
     private final GbsSiteCodeService siteCodes;
     private final CurrentDataService currentData;
     private final TimesheetSyncAdminService snapshots;
+    private final ReferentialBrowseService referential;
 
     /**
      * @param imports file import
@@ -63,18 +69,21 @@ public class SourceDataController {
      * @param siteCodes site map
      * @param currentData mapped current data
      * @param snapshots original file download
+     * @param referential GBS Process, REF Customer Country, and Country Mapping
      */
     public SourceDataController(
             SourceDataImportService imports,
             CenterSourceService centers,
             GbsSiteCodeService siteCodes,
             CurrentDataService currentData,
-            TimesheetSyncAdminService snapshots) {
+            TimesheetSyncAdminService snapshots,
+            ReferentialBrowseService referential) {
         this.imports = imports;
         this.centers = centers;
         this.siteCodes = siteCodes;
         this.currentData = currentData;
         this.snapshots = snapshots;
+        this.referential = referential;
     }
 
     /**
@@ -269,7 +278,11 @@ public class SourceDataController {
 
     /**
      * @param center GBS center
-     * @param q search text
+     * @param q text matched against PL3, carrier, site, or country
+     * @param pl3Code PL3 code fragment
+     * @param carrier carrier fragment
+     * @param site site fragment
+     * @param customerCountry country fragment
      * @param page 1-based page
      * @param pageSize page size
      * @return center Delivery HC
@@ -279,9 +292,45 @@ public class SourceDataController {
             @AuthenticationPrincipal RstPrincipal principal,
             @RequestParam String center,
             @RequestParam(defaultValue = "") String q,
+            @RequestParam(defaultValue = "") String pl3Code,
+            @RequestParam(defaultValue = "") String carrier,
+            @RequestParam(defaultValue = "") String site,
+            @RequestParam(defaultValue = "") String customerCountry,
             @RequestParam(defaultValue = "1") int page,
             @RequestParam(defaultValue = "10") int pageSize) {
-        return currentData.deliveryHc(SourceDataAccess.visibleCenter(principal, center), q, page, pageSize);
+        return currentData.deliveryHc(
+                SourceDataAccess.visibleCenter(principal, center),
+                q,
+                pl3Code,
+                carrier,
+                site,
+                customerCountry,
+                page,
+                pageSize);
+    }
+
+    /**
+     * @return GBS Process rows read from the current source
+     */
+    @GetMapping("/referential/processes")
+    public ReferentialSnapshot<ProcessItem> referentialProcesses() {
+        return referential.processes();
+    }
+
+    /**
+     * @return REF Customer Country rows read from SharePoint
+     */
+    @GetMapping("/referential/countries")
+    public ReferentialSnapshot<CountryItem> referentialCountries() {
+        return referential.countries();
+    }
+
+    /**
+     * @return Country Mapping rows read from the newest workbook
+     */
+    @GetMapping("/referential/country-mappings")
+    public ReferentialSnapshot<MappingItem> referentialCountryMappings() {
+        return referential.countryMappings();
     }
 
     private static CurrentView hideGlobalFiles(RstPrincipal principal, CurrentView view) {

@@ -137,4 +137,46 @@ class GbsProcessCatalogTests {
                 .isInstanceOf(ApiException.class)
                 .hasMessageContaining("Microsoft Graph");
     }
+
+    @Test
+    void browseKeepsRowsSyncWouldDrop() {
+        String csv =
+                """
+                ID,RST Applicability,Level 3,Domain,Level 1,Level 2,Status
+                320,Yes,AP Helpdesk,Finance,Pay,Accounts,Active
+                321,No,AP Payment,Finance,Pay,Accounts,Inactive
+                322,,,Finance,Pay,Accounts,Active
+                ,,, ,,,
+                """;
+
+        List<GbsProcessCatalog.BrowseRow> rows = GbsProcessCatalog.browse(
+                new ByteArrayInputStream(csv.getBytes(StandardCharsets.UTF_8)));
+
+        assertThat(rows).extracting(GbsProcessCatalog.BrowseRow::pl3Code).containsExactly("320", "321", "322");
+        assertThat(rows.get(0).rstApplicable()).isTrue();
+        assertThat(rows.get(0).level3()).isEqualTo("AP Helpdesk");
+        assertThat(rows.get(1).rstApplicable()).isFalse();
+        assertThat(rows.get(1).status()).isEqualTo("Inactive");
+        assertThat(rows.get(2).rstApplicable()).isFalse();
+    }
+
+    @Test
+    void browseSharePointReadsLevelAndStatus() {
+        List<GbsProcessCatalog.BrowseRow> rows = GbsProcessCatalog.browseSharePoint(List.of(
+                Map.of(
+                        "ID", "320",
+                        "RSTApplicability", "Yes",
+                        "Level_x0020_3", "AP Helpdesk",
+                        "Domain", "Finance",
+                        "Level_x0020_1", "Pay",
+                        "Level_x0020_2", "Accounts",
+                        "Status", "Active"),
+                Map.of("ID", 321, "RSTApplicability", false, "Status", "Inactive")));
+
+        assertThat(rows).hasSize(2);
+        assertThat(rows.get(0).pl1()).isEqualTo("Pay");
+        assertThat(rows.get(0).rstApplicable()).isTrue();
+        assertThat(rows.get(1).applicability()).isEqualTo("No");
+        assertThat(rows.get(1).rstApplicable()).isFalse();
+    }
 }
