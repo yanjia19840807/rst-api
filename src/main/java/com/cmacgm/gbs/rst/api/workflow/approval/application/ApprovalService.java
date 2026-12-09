@@ -45,6 +45,7 @@ import com.cmacgm.gbs.rst.api.exercise.submission.domain.ValidationRule;
 import com.cmacgm.gbs.rst.api.exercise.submission.persistence.ValidationResultRepository;
 import com.cmacgm.gbs.rst.api.mail.application.MailNotificationService;
 import com.cmacgm.gbs.rst.api.mail.application.MailNotificationService.OwnerOutcome;
+import com.cmacgm.gbs.rst.api.security.Handler;
 import com.cmacgm.gbs.rst.api.security.RstPrincipal;
 import com.cmacgm.gbs.rst.api.timesheet.application.TimesheetAlignment;
 import com.cmacgm.gbs.rst.api.workforce.WorkforceRead;
@@ -377,9 +378,10 @@ public class ApprovalService {
                         "workflow-step-not-ready",
                         "Current workflow step is not READY."));
         TaskActor actor = requirePendingActor(principal, current);
-        actor.applyHandler(actors.handlerFor(principal));
+        Handler handler = actors.handlerFor(principal);
         Instant now = clock.instant();
         loaded.workflow().approve(actor, request.comments(), requestId, now);
+        stampDecision(loaded, actor, AuditAction.APPROVE, handler);
 
         List<String> nextApprovers = List.of();
         boolean notifyLth = false;
@@ -413,8 +415,6 @@ public class ApprovalService {
                         loaded.exercise(), principal.ccgid(), now);
                 RstExercise exercise = loaded.exercise();
                 exercise.markApproved(now);
-                exercise.setLatestAuditEventId(audits.recordCurrent(
-                        AuditEntityType.EXERCISE, exercise.getId(), AuditAction.UPDATE).getId());
                 notifyOwnerApproved = true;
             }
         }
@@ -469,9 +469,10 @@ public class ApprovalService {
                         "workflow-step-not-ready",
                         "Current workflow step is not READY."));
         TaskActor actor = requirePendingActor(principal, current);
-        actor.applyHandler(actors.handlerFor(principal));
+        Handler handler = actors.handlerFor(principal);
         Instant now = clock.instant();
         loaded.workflow().returnToSupervisor(actor, request.comments(), requestId, now);
+        stampDecision(loaded, actor, AuditAction.RETURN, handler);
         reopenExercise(loaded, principal.ccgid(), now);
         persist(loaded);
         mail.notifyOwner(
@@ -481,17 +482,42 @@ public class ApprovalService {
                 request.comments());
         Set<String> exclude = new HashSet<>();
         exclude.add(loaded.exercise().getOwnerCcgid());
-        if (actor.getCcgid() != null) {
-            exclude.add(actor.getCcgid());
+        if (handler.subjectCcgid() != null) {
+            exclude.add(handler.subjectCcgid());
         }
-        if (actor.getActedByCcgid() != null) {
-            exclude.add(actor.getActedByCcgid());
+        if (handler.hasActor()) {
+            exclude.add(handler.actorCcgid());
         }
         mail.notifyPriorApproversReturned(
-                loaded.workflow().priorApproverCcgids(exclude),
+                loaded.workflow().priorApproverCcgids(exclude, actorCcgids(loaded.workflow())),
                 loaded.exercise(),
                 request.comments());
         return toDetail(loaded, principal);
+    }
+
+    private void stampDecision(Loaded loaded, TaskActor actor, AuditAction action, Handler handler) {
+        var event = audits.recordHandler(
+                AuditEntityType.EXERCISE,
+                loaded.exercise().getId(),
+                action,
+                handler,
+                actor.getPositionId());
+        actor.setLatestAuditEventId(event.getId());
+        loaded.exercise().setLatestAuditEventId(event.getId());
+    }
+
+    private Map<UUID, String> actorCcgids(ProcessInstance workflow) {
+        Map<UUID, String> ccgids = new HashMap<>();
+        audits.actors(workflow.getTasks().stream()
+                        .flatMap(task -> task.getActors().stream())
+                        .map(TaskActor::getLatestAuditEventId)
+                        .toList())
+                .forEach((id, view) -> {
+                    if (view.actorCcgid() != null && !view.actorCcgid().isBlank()) {
+                        ccgids.put(id, view.actorCcgid());
+                    }
+                });
+        return ccgids;
     }
 
     /**
@@ -502,8 +528,6 @@ public class ApprovalService {
     private void reopenExercise(Loaded loaded, String actorCcgid, Instant now) {
         RstExercise exercise = loaded.exercise();
         exercise.markReturned();
-        exercise.setLatestAuditEventId(audits.recordCurrent(
-                AuditEntityType.EXERCISE, exercise.getId(), AuditAction.UPDATE).getId());
     }
 
     private Loaded load(UUID submissionId) {
@@ -793,10 +817,20 @@ public class ApprovalService {
             if (actor.getCcgid() != null) {
                 ids.add(actor.getCcgid());
             }
-            if (actor.getActedByCcgid() != null) {
-                ids.add(actor.getActedByCcgid());
-            }
         }));
+        audits.actors(workflow.getTasks().stream()
+                        .flatMap(task -> task.getActors().stream())
+                        .map(TaskActor::getLatestAuditEventId)
+                        .toList())
+                .values()
+                .forEach(view -> {
+                    if (view.actorCcgid() != null) {
+                        ids.add(view.actorCcgid());
+                    }
+                    if (view.subjectCcgid() != null) {
+                        ids.add(view.subjectCcgid());
+                    }
+                });
         Map<String, String> names = new HashMap<>();
         for (String ccgid : ids) {
             names.put(ccgid, workforce.displayNameByCcgid(ccgid));

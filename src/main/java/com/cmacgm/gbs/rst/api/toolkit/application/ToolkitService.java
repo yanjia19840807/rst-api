@@ -278,7 +278,10 @@ public class ToolkitService {
         Instant now = clock.instant();
         subtask.setEnabled(enabled);
         toolkit.setLatestAuditEventId(audits.record(
-                AuditEntityType.TOOLKIT, toolkit.getId(), AuditAction.UPDATE, "SUPERVISOR").getId());
+                AuditEntityType.TOOLKIT,
+                toolkit.getId(),
+                enabled ? AuditAction.ENABLE : AuditAction.DISABLE,
+                "SUPERVISOR").getId());
         int synced = syncSessions(tmsSessions.findByToolkitSubtask_Id(subtaskId), enabled, now);
         return toAlignedResponse(toolkits.saveAndFlush(toolkit), synced, true);
     }

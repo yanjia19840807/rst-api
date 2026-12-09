@@ -6,6 +6,7 @@ import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
 
+import com.cmacgm.gbs.rst.api.audit.application.AuditRecorder;
 import com.cmacgm.gbs.rst.api.audit.api.dto.AuditActorView;
 import com.cmacgm.gbs.rst.api.delegation.domain.Delegation;
 import com.cmacgm.gbs.rst.api.delegation.persistence.DelegationRepository;
@@ -25,6 +26,7 @@ public class ApprovalActorResolver {
 
     private final WorkforceRead workforce;
     private final DelegationRepository delegations;
+    private final AuditRecorder audits;
     private final Clock clock;
 
     /**
@@ -32,14 +34,17 @@ public class ApprovalActorResolver {
      *
      * @param timesheet live occupant and names
      * @param delegations open position grants
+     * @param audits stored decision actors
      * @param clock now for usable grants
      */
     public ApprovalActorResolver(
             WorkforceRead workforce,
             DelegationRepository delegations,
+            AuditRecorder audits,
             Clock clock) {
         this.workforce = workforce;
         this.delegations = delegations;
+        this.audits = audits;
         this.clock = clock;
     }
 
@@ -101,27 +106,26 @@ public class ApprovalActorResolver {
     }
 
     /**
-     * Stored handler on a completed (or pending) task actor, with live names.
+     * Stored decision on a completed step. Pending actors have no audit event.
      *
      * @param actor task actor
      * @param names ccgid → name fallback
-     * @return actor view, or null when actor is null
+     * @return actor view, or null when actor is null or still pending
      */
     public AuditActorView fromActor(TaskActor actor, Map<String, String> names) {
         if (actor == null) {
             return null;
         }
-        Handler handler = actor.handler();
-        String subject = nameOf(handler.subjectCcgid(), names, handler.subjectName());
-        if (!handler.hasActor()) {
-            return AuditActorView.self(handler.subjectCcgid(), subject);
+        if (actor.getLatestAuditEventId() != null) {
+            AuditActorView stored = audits.actor(actor.getLatestAuditEventId());
+            if (stored != null) {
+                return stored;
+            }
         }
-        return AuditActorView.via(
-                handler.actorCcgid(),
-                nameOf(handler.actorCcgid(), names, handler.actorName()),
-                handler.subjectCcgid(),
-                subject,
-                actor.getPositionId());
+        if (!actor.getStatus().isHistory()) {
+            return null;
+        }
+        return AuditActorView.self(actor.getCcgid(), nameOf(actor.getCcgid(), names));
     }
 
     private Delegation latestUsable(String positionId) {
@@ -133,13 +137,6 @@ public class ApprovalActorResolver {
                 .filter(row -> row.isUsable(now))
                 .max(Comparator.comparing(Delegation::getCreatedAt, Comparator.nullsLast(Comparator.naturalOrder())))
                 .orElse(null);
-    }
-
-    private String nameOf(String ccgid, Map<String, String> names, String stored) {
-        if (hasText(stored) && (ccgid == null || !stored.equalsIgnoreCase(ccgid))) {
-            return stored;
-        }
-        return nameOf(ccgid, names);
     }
 
     private String nameOf(String ccgid, Map<String, String> names) {

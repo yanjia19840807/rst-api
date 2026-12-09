@@ -6,6 +6,7 @@ import java.util.Collections;
 import java.util.Comparator;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
@@ -40,15 +41,6 @@ public class ProcessInstance {
 
     @Column(name = "submitted_by_ccgid", nullable = false)
     private String submittedByCcgid;
-
-    @Column(name = "submitted_by_name", length = 200)
-    private String submittedByName;
-
-    @Column(name = "submitted_by_actor_ccgid", length = 64)
-    private String submittedByActorCcgid;
-
-    @Column(name = "submitted_by_actor_name", length = 200)
-    private String submittedByActorName;
 
     @Column(name = "submitted_at", nullable = false)
     private Instant submittedAt;
@@ -217,6 +209,19 @@ public class ProcessInstance {
      * @return distinct approver CCGIDs, possibly empty
      */
     public List<String> priorApproverCcgids(Set<String> exclude) {
+        return priorApproverCcgids(exclude, Map.of());
+    }
+
+    /**
+     * CCGIDs who approved a review hop in the current submit cycle.
+     * The audit event's actor is the person who clicked; {@code ccgid} is only
+     * the occupant assigned when the step opened.
+     *
+     * @param exclude CCGIDs not to notify (owner, current returner)
+     * @param actorCcgidByEvent audit event id to the person who decided
+     * @return distinct approver CCGIDs, possibly empty
+     */
+    public List<String> priorApproverCcgids(Set<String> exclude, Map<UUID, String> actorCcgidByEvent) {
         int lastSubmit = -1;
         for (int i = 0; i < tasks.size(); i++) {
             if (tasks.get(i).getNode() == TaskNode.SUBMIT) {
@@ -234,7 +239,7 @@ public class ProcessInstance {
                 if (actor.getStatus() != ActorStatus.APPROVED || actor.getActorType() == ActorType.INITIATOR) {
                     continue;
                 }
-                String ccgid = actor.getActedByCcgid() != null ? actor.getActedByCcgid() : actor.getCcgid();
+                String ccgid = actedCcgid(actor, actorCcgidByEvent);
                 if (ccgid == null || ccgid.isBlank()) {
                     continue;
                 }
@@ -295,15 +300,17 @@ public class ProcessInstance {
     }
 
     private void applySubmittedBy(Handler handler) {
-        this.submittedByCcgid = handler.subjectCcgid();
-        this.submittedByName = handler.subjectName();
-        if (handler.hasActor()) {
-            this.submittedByActorCcgid = handler.actorCcgid();
-            this.submittedByActorName = handler.actorName();
-        } else {
-            this.submittedByActorCcgid = null;
-            this.submittedByActorName = null;
+        this.submittedByCcgid = handler == null ? null : handler.subjectCcgid();
+    }
+
+    private static String actedCcgid(TaskActor actor, Map<UUID, String> actorCcgidByEvent) {
+        if (actor.getLatestAuditEventId() != null && actorCcgidByEvent != null) {
+            String fromEvent = actorCcgidByEvent.get(actor.getLatestAuditEventId());
+            if (fromEvent != null && !fromEvent.isBlank()) {
+                return fromEvent;
+            }
         }
+        return actor.getCcgid();
     }
 
     /**
@@ -423,13 +430,6 @@ public class ProcessInstance {
     public UUID getId() { return id; }
     public UUID getExerciseId() { return exerciseId; }
     public String getSubmittedByCcgid() { return submittedByCcgid; }
-
-    /**
-     * @return who submitted, including an optional delegate
-     */
-    public Handler getSubmittedBy() {
-        return new Handler(submittedByCcgid, submittedByName, submittedByActorCcgid, submittedByActorName);
-    }
     public Instant getSubmittedAt() { return submittedAt; }
     public String getRemarks() { return remarks; }
     public ProcessStatus getStatus() { return status; }

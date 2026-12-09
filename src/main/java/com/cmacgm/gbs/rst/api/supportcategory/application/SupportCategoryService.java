@@ -150,20 +150,26 @@ public class SupportCategoryService {
         }
         Instant now = clock.instant();
         String actor = actorCcgid(principal);
+        boolean changed = false;
         if (!name.equals(category.getName())) {
             category.rename(name, actor, now);
+            changed = true;
         }
         if (!category.isActive()) {
             category.setStatus(SupportCategory.STATUS_ACTIVE, actor, now);
+            changed = true;
         }
         int nextOrder = request.displayOrder();
         if (nextOrder != category.getDisplayOrder()) {
             swapDisplayOrder(category, nextOrder, actor, now);
             category.reorder(nextOrder, actor, now);
+            changed = true;
         }
-        return toAdminRow(
-                categories.save(category),
-                audits.createdBy(AuditEntityType.SUPPORT_CATEGORY, category.getId()));
+        SupportCategory saved = categories.save(category);
+        if (changed) {
+            audits.recordCurrent(AuditEntityType.SUPPORT_CATEGORY, saved.getId(), AuditAction.UPDATE);
+        }
+        return toAdminRow(saved, audits.createdBy(AuditEntityType.SUPPORT_CATEGORY, category.getId()));
     }
 
     /**
@@ -198,6 +204,7 @@ public class SupportCategoryService {
             if (category.getDisplayOrder() != order) {
                 category.reorder(order, actor, now);
                 categories.save(category);
+                audits.recordCurrent(AuditEntityType.SUPPORT_CATEGORY, category.getId(), AuditAction.UPDATE);
             }
             order += 1;
         }
@@ -217,6 +224,7 @@ public class SupportCategoryService {
                         HttpStatus.NOT_FOUND, "category-not-found", "The Category was not found."));
         category.softDelete(actorCcgid(principal), clock.instant());
         categories.save(category);
+        audits.recordCurrent(AuditEntityType.SUPPORT_CATEGORY, category.getId(), AuditAction.DELETE);
     }
 
     private void swapDisplayOrder(SupportCategory moving, int targetOrder, String actor, Instant now) {
@@ -226,6 +234,7 @@ public class SupportCategoryService {
             }
             other.reorder(moving.getDisplayOrder(), actor, now);
             categories.save(other);
+            audits.recordCurrent(AuditEntityType.SUPPORT_CATEGORY, other.getId(), AuditAction.UPDATE);
             return;
         }
     }

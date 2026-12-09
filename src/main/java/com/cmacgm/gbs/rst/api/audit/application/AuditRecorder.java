@@ -15,6 +15,7 @@ import com.cmacgm.gbs.rst.api.audit.domain.AuditEntityType;
 import com.cmacgm.gbs.rst.api.audit.domain.AuditEvent;
 import com.cmacgm.gbs.rst.api.audit.persistence.AuditEventRepository;
 import com.cmacgm.gbs.rst.api.delegation.application.PositionCoverage;
+import com.cmacgm.gbs.rst.api.security.Handler;
 import com.cmacgm.gbs.rst.api.security.RstPrincipal;
 import com.cmacgm.gbs.rst.api.workforce.WorkforceRead;
 import org.springframework.security.core.context.SecurityContextHolder;
@@ -142,6 +143,48 @@ public class AuditRecorder {
                 actorCcgid,
                 displayName(actorCcgid, actorName),
                 positionId,
+                clock.instant());
+        return events.save(event);
+    }
+
+    /**
+     * One event from an already resolved handler. The caller supplies the business
+     * position, so a review step records the seat that was decided, not only the
+     * position on the login.
+     *
+     * @param entityType aggregate
+     * @param entityId business id
+     * @param action what changed
+     * @param handler subject plus optional delegate; null means {@code SYSTEM}
+     * @param subjectPositionId covered position, or null
+     * @return saved event
+     */
+    @Transactional
+    public AuditEvent recordHandler(
+            AuditEntityType entityType,
+            UUID entityId,
+            AuditAction action,
+            Handler handler,
+            String subjectPositionId) {
+        String subjectCcgid = handler == null || !hasText(handler.subjectCcgid())
+                ? "SYSTEM"
+                : handler.subjectCcgid().trim();
+        String actorCcgid = handler != null && handler.hasActor()
+                ? handler.actorCcgid().trim()
+                : subjectCcgid;
+        String actorName = handler == null
+                ? "SYSTEM"
+                : handler.hasActor() ? handler.actorName() : handler.subjectName();
+        String subjectName = handler == null ? "SYSTEM" : handler.subjectName();
+        AuditEvent event = AuditEvent.record(
+                entityType,
+                entityId,
+                action,
+                subjectCcgid,
+                displayName(subjectCcgid, subjectName),
+                actorCcgid,
+                displayName(actorCcgid, actorName),
+                subjectPositionId,
                 clock.instant());
         return events.save(event);
     }

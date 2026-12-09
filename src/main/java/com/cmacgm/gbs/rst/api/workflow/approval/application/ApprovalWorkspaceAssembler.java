@@ -196,7 +196,7 @@ public class ApprovalWorkspaceAssembler {
                 task.getNodeOrder(),
                 historyStep(task, actor),
                 roleLabel(task.getNode().roleCode()),
-                actedBy != null ? actedBy.displayName() : actor.handlerDisplayName(displayNames),
+                actedBy != null ? actedBy.displayName() : actor.getCcgid(),
                 decision,
                 actor.getComments(),
                 actor.getActedAt(),

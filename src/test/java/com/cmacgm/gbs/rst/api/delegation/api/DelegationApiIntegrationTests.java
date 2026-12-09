@@ -163,7 +163,7 @@ class DelegationApiIntegrationTests {
         assertThat(jdbcTemplate.queryForObject(
                         """
                         select count(*) from audit_event
-                        where entity_type = 'DELEGATION' and entity_id = ?::uuid and action = 'DISABLE'
+                        where entity_type = 'DELEGATION' and entity_id = ?::uuid and action = 'REVOKE'
                         """,
                         Integer.class,
                         id))

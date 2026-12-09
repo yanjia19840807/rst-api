@@ -9,5 +9,12 @@ public enum AuditAction {
     DELETE,
     DISABLE,
     ENABLE,
-    SUBMIT
+    SUBMIT,
+    PAUSE,
+    RESUME,
+    END,
+    DISCARD,
+    APPROVE,
+    RETURN,
+    REVOKE
 }

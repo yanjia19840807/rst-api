@@ -60,6 +60,7 @@ import com.cmacgm.gbs.rst.api.mail.application.MailNotificationService;
 import com.cmacgm.gbs.rst.api.security.Handler;
 import com.cmacgm.gbs.rst.api.security.RstPrincipal;
 import com.cmacgm.gbs.rst.api.workflow.domain.ProcessInstance;
+import com.cmacgm.gbs.rst.api.workflow.domain.ProcessTask;
 import com.cmacgm.gbs.rst.api.workflow.domain.TaskNode;
 import com.cmacgm.gbs.rst.api.workflow.persistence.ProcessInstanceRepository;
 import org.springframework.http.HttpStatus;
@@ -249,8 +250,8 @@ public class SubmissionService {
         workflows.save(workflow);
 
         exercise.markSubmitted(now);
-        exercise.setLatestAuditEventId(
-                audits.record(AuditEntityType.EXERCISE, exercise.getId(), AuditAction.SUBMIT, "SUPERVISOR").getId());
+        stampSubmit(exercise, workflow);
+        workflows.save(workflow);
         exerciseRepository.save(exercise);
         mail.notifyApprovalRequested(managerRecipients(exercise, manager), exercise);
 
@@ -283,11 +284,25 @@ public class SubmissionService {
         workflows.save(workflow);
 
         exercise.markSubmitted(now);
-        exercise.setLatestAuditEventId(
-                audits.record(AuditEntityType.EXERCISE, exercise.getId(), AuditAction.SUBMIT, "SUPERVISOR").getId());
+        stampSubmit(exercise, workflow);
+        workflows.save(workflow);
         exerciseRepository.save(exercise);
         mail.notifyApprovalRequested(managerRecipients(exercise, manager), exercise);
         return toDetails(exercise, workflow);
+    }
+
+    private void stampSubmit(RstExercise exercise, ProcessInstance workflow) {
+        var event = audits.record(
+                AuditEntityType.EXERCISE, exercise.getId(), AuditAction.SUBMIT, "SUPERVISOR");
+        exercise.setLatestAuditEventId(event.getId());
+        for (int i = workflow.getTasks().size() - 1; i >= 0; i--) {
+            ProcessTask task = workflow.getTasks().get(i);
+            if (task.getNode() != TaskNode.SUBMIT || task.getActors().isEmpty()) {
+                continue;
+            }
+            task.getActors().get(task.getActors().size() - 1).setLatestAuditEventId(event.getId());
+            return;
+        }
     }
 
     private WorkflowRouter.RoutedStep managerHop(RstExercise exercise) {

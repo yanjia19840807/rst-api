@@ -110,7 +110,7 @@ public class TmsSessionCommandService {
         var now = clock.instant();
         applyDetails(session, request, now);
         session.pause(now);
-        stamp(session, AuditAction.UPDATE);
+        stamp(session, AuditAction.PAUSE);
         return toResponse(session, now);
     }
 
@@ -122,11 +122,11 @@ public class TmsSessionCommandService {
                 .filter(running -> !running.getSessionNo().equals(sessionNo))
                 .ifPresent(running -> {
                     running.pause(now);
-                    stamp(running, AuditAction.UPDATE);
+                    stamp(running, AuditAction.PAUSE);
                     sessionRepository.flush();
                 });
         session.resume(now);
-        stamp(session, AuditAction.UPDATE);
+        stamp(session, AuditAction.RESUME);
         flushRunningChange();
         return toResponse(session, now);
     }
@@ -138,7 +138,7 @@ public class TmsSessionCommandService {
         var now = clock.instant();
         applyDetails(session, request, now);
         session.end(now);
-        stamp(session, AuditAction.UPDATE);
+        stamp(session, AuditAction.END);
         return toResponse(session, now);
     }
 
@@ -147,7 +147,7 @@ public class TmsSessionCommandService {
         TmsSession session = ownedSession(agentCcgid, sessionNo);
         var now = clock.instant();
         session.discard(reason == null ? "" : reason.trim(), now);
-        stamp(session, AuditAction.DELETE);
+        stamp(session, AuditAction.DISCARD);
         return toResponse(session, now);
     }
 

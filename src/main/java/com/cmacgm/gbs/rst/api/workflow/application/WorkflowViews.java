@@ -85,7 +85,7 @@ public class WorkflowViews {
                 actor.getStatus().name(),
                 actor.getCcgid(),
                 task.getNode().roleCode(),
-                actedBy != null ? actedBy.displayName() : actor.handlerDisplayName(displayNames),
+                actedBy != null ? actedBy.displayName() : actor.getCcgid(),
                 actor.getComments(),
                 actor.getActedAt(),
                 actor.getRequestId(),

@@ -372,7 +372,7 @@ public class DelegationService {
         Instant now = clock.instant();
         Delegation row = requireRevocable(principal, id, now);
         row.revoke(now);
-        audit(row, AuditAction.DISABLE);
+        audit(row, AuditAction.REVOKE);
         return DelegationView.from(delegations.save(row));
     }
 

@@ -16,16 +16,15 @@ class ProcessInstanceTests {
     private static final Instant T1 = Instant.parse("2026-01-02T00:00:00Z");
 
     @Test
-    void submitHandlerRecordsDelegateOnInitiator() {
+    void submitKeepsTheSubjectWithoutCopyingTheDelegate() {
         Handler handler = new Handler("sup1", "Yang Brenda", "agt1", "Li Wei");
         ProcessInstance instance = ProcessInstance.start(
                 UUID.randomUUID(), "go", handler, UUID.randomUUID(), T0);
 
-        assertThat(instance.getSubmittedBy().hasActor()).isTrue();
-        assertThat(instance.getSubmittedBy().displayName())
-                .isEqualTo("Yang Brenda via Li Wei");
-        assertThat(instance.getTasks().get(0).getActors().get(0).handlerDisplayName(java.util.Map.of()))
-                .isEqualTo("Yang Brenda via Li Wei");
+        assertThat(instance.getSubmittedByCcgid()).isEqualTo("sup1");
+        TaskActor initiator = instance.getTasks().get(0).getActors().get(0);
+        assertThat(initiator.getCcgid()).isEqualTo("sup1");
+        assertThat(initiator.getLatestAuditEventId()).isNull();
     }
 
     @Test
@@ -94,6 +93,10 @@ class ProcessInstanceTests {
 
         assertThat(instance.priorApproverCcgids(Set.of("cdh1", "sup1"))).containsExactly("mgr1");
         assertThat(instance.priorApproverCcgids(Set.of())).containsExactly("mgr1");
+        UUID eventId = UUID.randomUUID();
+        manager.setLatestAuditEventId(eventId);
+        assertThat(instance.priorApproverCcgids(Set.of(), java.util.Map.of(eventId, "delegate1")))
+                .containsExactly("delegate1");
     }
 
     @Test
