@@ -45,7 +45,7 @@ server:
     max-swallow-size: 25MB
   servlet:
     session:
-      timeout: 8h
+      timeout: 1h
       cookie:
         http-only: true
         same-site: lax
