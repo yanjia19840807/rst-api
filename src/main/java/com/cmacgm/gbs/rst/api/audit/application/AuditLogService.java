@@ -1,6 +1,5 @@
 package com.cmacgm.gbs.rst.api.audit.application;
 
-import java.time.Clock;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Collection;
@@ -58,7 +57,6 @@ public class AuditLogService {
     private final CenterDomainHeadRepository domainHeads;
     private final SupportCategoryRepository categories;
     private final DelegationRepository delegations;
-    private final Clock clock;
 
     /**
      * @param events audit rows
@@ -70,7 +68,6 @@ public class AuditLogService {
      * @param domainHeads domain head seats
      * @param categories support categories
      * @param delegations delegations
-     * @param clock clock
      */
     public AuditLogService(
             AuditEventRepository events,
@@ -81,8 +78,7 @@ public class AuditLogService {
             CenterLthRepository centerLths,
             CenterDomainHeadRepository domainHeads,
             SupportCategoryRepository categories,
-            DelegationRepository delegations,
-            Clock clock) {
+            DelegationRepository delegations) {
         this.events = events;
         this.sessions = sessions;
         this.exercises = exercises;
@@ -92,14 +88,13 @@ public class AuditLogService {
         this.domainHeads = domainHeads;
         this.categories = categories;
         this.delegations = delegations;
-        this.clock = clock;
     }
 
     /**
-     * Newest first. Omitted dates cover the last seven days.
+     * Newest first. A missing bound stays open.
      *
-     * @param from inclusive start
-     * @param to exclusive end
+     * @param from inclusive start, or null for no lower bound
+     * @param to exclusive end, or null for no upper bound
      * @param entityType raw type, or blank
      * @param action raw action, or blank
      * @param person name or CCGID
@@ -117,7 +112,7 @@ public class AuditLogService {
             int page,
             int pageSize) {
         AuditLogQuery query = AuditLogQuery.resolve(
-                from, to, entityType, action, person, page, pageSize, clock.instant());
+                from, to, entityType, action, person, page, pageSize);
         Page<AuditEvent> result = events.findAll(matching(query), PageRequest.of(
                 query.page() - 1,
                 query.pageSize(),
@@ -135,8 +130,12 @@ public class AuditLogService {
     private Specification<AuditEvent> matching(AuditLogQuery query) {
         return (root, criteria, cb) -> {
             List<Predicate> predicates = new ArrayList<>();
-            predicates.add(cb.greaterThanOrEqualTo(root.get("occurredAt"), query.from()));
-            predicates.add(cb.lessThan(root.get("occurredAt"), query.to()));
+            if (query.from() != null) {
+                predicates.add(cb.greaterThanOrEqualTo(root.get("occurredAt"), query.from()));
+            }
+            if (query.to() != null) {
+                predicates.add(cb.lessThan(root.get("occurredAt"), query.to()));
+            }
             if (query.entityType() != null) {
                 predicates.add(cb.equal(root.get("entityType"), query.entityType()));
             }
@@ -150,6 +149,9 @@ public class AuditLogService {
                         like(cb, root.get("actorCcgid"), pattern),
                         like(cb, root.get("subjectName"), pattern),
                         like(cb, root.get("subjectCcgid"), pattern)));
+            }
+            if (predicates.isEmpty()) {
+                return cb.conjunction();
             }
             return cb.and(predicates.toArray(Predicate[]::new));
         };

@@ -30,10 +30,10 @@ public class AuditLogController {
     }
 
     /**
-     * Newest first. Omitted dates cover the last seven days. {@code to} is exclusive.
+     * Newest first. Each bound is optional. {@code to} is exclusive.
      *
-     * @param from inclusive start
-     * @param to exclusive end
+     * @param from inclusive start, or omitted for no lower bound
+     * @param to exclusive end, or omitted for no upper bound
      * @param entityType aggregate name
      * @param action action name
      * @param q person name or CCGID, matched on actor and subject

@@ -6,9 +6,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
-import java.time.Clock;
 import java.time.Instant;
-import java.time.ZoneOffset;
 import java.util.List;
 import java.util.UUID;
 
@@ -38,21 +36,24 @@ class AuditLogServiceTests {
     private static final Instant NOW = Instant.parse("2026-08-28T10:00:00Z");
 
     @Test
-    void omittedDatesCoverTheLastSevenDaysAndUnknownActionsAreRejected() {
-        AuditLogQuery query = AuditLogQuery.resolve(null, null, null, null, "  Ann%  ", 0, 100, NOW);
+    void omittedDatesStayOpenAndUnknownActionsAreRejected() {
+        AuditLogQuery query = AuditLogQuery.resolve(null, null, null, null, "  Ann%  ", 0, 100);
 
-        assertThat(query.from()).isEqualTo(NOW.minusSeconds(7 * 24 * 3600L));
-        assertThat(query.to()).isEqualTo(NOW);
+        assertThat(query.from()).isNull();
+        assertThat(query.to()).isNull();
         assertThat(query.person()).isEqualTo("Ann%");
         assertThat(query.likePattern()).isEqualTo("%ann\\%%");
         assertThat(query.page()).isEqualTo(1);
         assertThat(query.pageSize()).isEqualTo(10);
-        assertThat(AuditLogQuery.resolve(null, null, "exercise", null, null, 2, 25, NOW).entityType())
+        assertThat(AuditLogQuery.resolve(NOW, null, null, null, null, 1, 10).to()).isNull();
+        assertThat(AuditLogQuery.resolve(null, NOW, null, null, null, 1, 10).from()).isNull();
+        assertThat(AuditLogQuery.resolve(null, NOW, null, null, null, 1, 10).to()).isEqualTo(NOW);
+        assertThat(AuditLogQuery.resolve(null, null, "exercise", null, null, 2, 25).entityType())
                 .isEqualTo(AuditEntityType.EXERCISE);
-        assertThatThrownBy(() -> AuditLogQuery.resolve(null, null, null, "NOPE", null, 1, 10, NOW))
+        assertThatThrownBy(() -> AuditLogQuery.resolve(null, null, null, "NOPE", null, 1, 10))
                 .isInstanceOf(ApiException.class)
                 .hasMessage("Unknown audit action.");
-        assertThatThrownBy(() -> AuditLogQuery.resolve(NOW, NOW.minusSeconds(1), null, null, null, 1, 10, NOW))
+        assertThatThrownBy(() -> AuditLogQuery.resolve(NOW, NOW.minusSeconds(1), null, null, null, 1, 10))
                 .isInstanceOf(ApiException.class)
                 .hasMessage("The end is before the start.");
     }
@@ -99,8 +100,7 @@ class AuditLogServiceTests {
                 mock(CenterLthRepository.class),
                 mock(CenterDomainHeadRepository.class),
                 mock(SupportCategoryRepository.class),
-                mock(DelegationRepository.class),
-                Clock.fixed(NOW, ZoneOffset.UTC));
+                mock(DelegationRepository.class));
 
         PageResponse<AuditEventRow> page = service.search(null, null, null, null, null, 1, 10);
 
