@@ -3,6 +3,7 @@ package com.cmacgm.gbs.rst.api.tms.domain;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import java.lang.reflect.Field;
 import java.math.BigDecimal;
 import java.time.Instant;
 
@@ -98,6 +99,20 @@ class TmsSessionTests {
                 session.updateDetails(subtask, new BigDecimal("0.5"), "INV-1", "", START.plusSeconds(1)))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessage("Volume must be a whole number of at least 1.");
+    }
+
+    @Test
+    void pauseStillStopsWhenTheRunningTimestampIsMissing() throws Exception {
+        TmsSession session = newSession();
+        Field runningSince = TmsSession.class.getDeclaredField("runningSince");
+        runningSince.setAccessible(true);
+        runningSince.set(session, null);
+
+        assertThat(session.elapsedSeconds(START.plusSeconds(5))).isZero();
+        session.pause(START.plusSeconds(5));
+
+        assertThat(session.getStatus()).isEqualTo(TmsSessionStatus.PAUSED);
+        assertThat(session.getNetDurationSeconds()).isZero();
     }
 
     @Test

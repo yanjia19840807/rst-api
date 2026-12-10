@@ -228,9 +228,13 @@ public class TmsSession {
                 : netDurationSeconds;
     }
 
+    /**
+     * A missing or future running timestamp contributes no extra time.
+     * Pause, end, and the current-session read must still succeed so the agent can leave Running.
+     */
     private long secondsSinceRunning(Instant now) {
         if (runningSince == null || now.isBefore(runningSince)) {
-            throw new TmsStateException("The session running timestamp is invalid.");
+            return 0;
         }
         return Duration.between(runningSince, now).toSeconds();
     }

@@ -9,6 +9,7 @@ import java.time.ZoneId;
 import com.cmacgm.gbs.rst.api.common.time.CenterZones;
 import java.time.format.DateTimeFormatter;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
@@ -386,7 +387,14 @@ public class TmsSessionCommandService {
         String detail = sessionNo == null
                 ? "Another session is still running. Pause or end it before starting another."
                 : "Session " + sessionNo + " is still running. Pause or end it before starting another.";
-        return new ApiException(HttpStatus.CONFLICT, "active-session-exists", detail);
+        if (sessionNo == null || sessionNo.isBlank()) {
+            return new ApiException(HttpStatus.CONFLICT, "active-session-exists", detail);
+        }
+        return new ApiException(
+                HttpStatus.CONFLICT,
+                "active-session-exists",
+                detail,
+                Map.of("sessionNo", sessionNo));
     }
 
     private String nextSessionNumber(String ccgid, Toolkit toolkit) {

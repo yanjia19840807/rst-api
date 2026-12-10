@@ -20,12 +20,14 @@ public class GlobalExceptionHandler {
 
     @ExceptionHandler(ApiException.class)
     ProblemDetail handleApiException(ApiException exception, HttpServletRequest request) {
-        return problem(
+        ProblemDetail problem = problem(
                 exception.status(),
                 exception.code(),
                 exception.status().getReasonPhrase(),
                 exception.getMessage(),
                 request);
+        exception.properties().forEach(problem::setProperty);
+        return problem;
     }
 
     @ExceptionHandler(TmsStateException.class)
