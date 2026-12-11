@@ -1,6 +1,9 @@
 package com.cmacgm.gbs.rst.api.supervisor.api;
 
+import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.greaterThan;
+import static org.hamcrest.Matchers.hasItem;
+import static org.hamcrest.Matchers.not;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -156,7 +159,35 @@ class SupervisorApiIntegrationTests {
     }
 
     @Test
-    void createsToolkitWithChildrenAndRejectsDuplicateBusinessIdentity() throws Exception {
+    void keepsCommaInsideCustomerCountryOnSharedKpiCandidates() throws Exception {
+        insertKpi(MONTHLY_RUN_ID, "CMA CGM", "CNCKG", "HONG KONG SAR, CHINA", "1.500000");
+
+        mockMvc.perform(get("/api/v1/timesheet/shared-kpi-candidates")
+                        .header("X-Dev-Role", "SUPERVISOR")
+                        .queryParam("pl3Code", PL3_CODE)
+                        .queryParam("supervisorPositionId", SUPERVISOR_POSITION_ID)
+                        .queryParam("customerCountry", "HONG KONG SAR, CHINA"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.items.length()").value(1))
+                .andExpect(jsonPath("$.items[0].carrier").value("CMA CGM"))
+                .andExpect(jsonPath("$.items[0].site").value("CNCKG"))
+                .andExpect(jsonPath("$.items[0].customerCountry").value("HONG KONG SAR, CHINA"))
+                .andExpect(jsonPath("$.customerCountries", hasItem("HONG KONG SAR, CHINA")))
+                .andExpect(jsonPath("$.customerCountries", not(hasItem("HONG KONG SAR"))))
+                .andExpect(jsonPath("$.customerCountries", not(hasItem("CHINA"))));
+
+        mockMvc.perform(get("/api/v1/timesheet/shared-kpi-candidates")
+                        .header("X-Dev-Role", "SUPERVISOR")
+                        .queryParam("pl3Code", PL3_CODE)
+                        .queryParam("supervisorPositionId", SUPERVISOR_POSITION_ID)
+                        .queryParam("customerCountry", "CHINA")
+                        .queryParam("customerCountry", "HONG KONG SAR"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.items.length()").value(0));
+    }
+
+    @Test
+    void createsToolkitWithChildrenAndAllowsAnotherCountryOnTheSameHierarchy() throws Exception {
         String created = createToolkit("Bank Reconciliation Toolkit");
         String toolkitId = JsonPath.read(created, "$.id");
 
@@ -170,13 +201,287 @@ class SupervisorApiIntegrationTests {
                 .andExpect(jsonPath("$.sharedKpiSelections.length()").value(1))
                 .andExpect(jsonPath("$.sharedKpiSelections[0].carrier").value("Carrier A"));
 
+        String second = mockMvc.perform(post("/api/v1/toolkits")
+                        .header("X-Dev-Role", "SUPERVISOR")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(createToolkitRequest(
+                                "Bank Reconciliation Germany", "Carrier B", "Singapore", "Germany")))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.sharedKpiSelections.length()").value(1))
+                .andExpect(jsonPath("$.sharedKpiSelections[0].customerCountry").value("Germany"))
+                .andReturn()
+                .getResponse()
+                .getContentAsString();
+        String secondId = JsonPath.read(second, "$.id");
+
+        org.junit.jupiter.api.Assertions.assertEquals(2, countActiveToolkits());
+        org.junit.jupiter.api.Assertions.assertEquals(
+                1, countActiveKpi(UUID.fromString(toolkitId), "Carrier A", "GBS INDIA", "Australia"));
+        org.junit.jupiter.api.Assertions.assertEquals(
+                1, countActiveKpi(UUID.fromString(secondId), "Carrier B", "Singapore", "Germany"));
+
         mockMvc.perform(post("/api/v1/toolkits")
                         .header("X-Dev-Role", "SUPERVISOR")
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content(createToolkitRequest("Duplicate Toolkit", true)))
+                        .content(createToolkitRequest(
+                                "Duplicate Australia", "Carrier A", "GBS INDIA", "Australia")))
                 .andExpect(status().isConflict())
                 .andExpect(jsonPath("$.type")
-                        .value("https://rst.cmacgm.com/problems/toolkit-hierarchy-exists"));
+                        .value("https://rst.cmacgm.com/problems/shared-kpi-already-assigned"))
+                .andExpect(jsonPath("$.detail", containsString("Bank Reconciliation Toolkit")))
+                .andExpect(jsonPath("$.detail", containsString("Carrier A / GBS INDIA / Australia")));
+
+        org.junit.jupiter.api.Assertions.assertEquals(2, countActiveToolkits());
+        org.junit.jupiter.api.Assertions.assertEquals(
+                1, countActiveKpi(UUID.fromString(toolkitId), "Carrier A", "GBS INDIA", "Australia"));
+    }
+
+    @Test
+    void sharedKpiClaimKeepsRowsOnOverlapAndReleasesThemWhenTheLineIsGone() throws Exception {
+        String first = createToolkit("Australia and Germany");
+        String firstId = JsonPath.read(first, "$.id");
+        mockMvc.perform(put("/api/v1/toolkits/{id}", firstId)
+                        .header("X-Dev-Role", "SUPERVISOR")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(updateKpis(
+                                "Australia and Germany",
+                                JsonPath.read(first, "$.version"),
+                                kpiSelection("Carrier A", "GBS INDIA", "Australia"),
+                                kpiSelection("Carrier B", "Singapore", "Germany"))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.sharedKpiSelections.length()").value(2));
+
+        mockMvc.perform(post("/api/v1/toolkits")
+                        .header("X-Dev-Role", "SUPERVISOR")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(createToolkitRequest(
+                                "Germany only", "Carrier B", "Singapore", "Germany")))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.type")
+                        .value("https://rst.cmacgm.com/problems/shared-kpi-already-assigned"));
+        org.junit.jupiter.api.Assertions.assertEquals(1, countActiveToolkits());
+        org.junit.jupiter.api.Assertions.assertEquals(
+                2,
+                jdbcTemplate.queryForObject(
+                        """
+                        select count(*) from toolkit_shared_kpi_selection
+                        where toolkit_id = ? and is_deleted = false
+                        """,
+                        Integer.class,
+                        UUID.fromString(firstId)));
+
+        insertKpi(MONTHLY_RUN_ID, "Carrier A", "Shanghai", "Australia", "1.000000");
+        String otherSite = mockMvc.perform(post("/api/v1/toolkits")
+                        .header("X-Dev-Role", "SUPERVISOR")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(createToolkitRequest(
+                                "Australia Shanghai", "Carrier A", "Shanghai", "Australia")))
+                .andExpect(status().isCreated())
+                .andReturn()
+                .getResponse()
+                .getContentAsString();
+        String otherSiteId = JsonPath.read(otherSite, "$.id");
+
+        mockMvc.perform(post("/api/v1/toolkits")
+                        .header("X-Dev-Role", "SUPERVISOR")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(createToolkitRequest(
+                                "lowercase country", "Carrier A", "GBS INDIA", "australia")))
+                .andExpect(status().is(422))
+                .andExpect(jsonPath("$.type")
+                        .value("https://rst.cmacgm.com/problems/invalid-shared-kpi"));
+
+        mockMvc.perform(post("/api/v1/toolkits")
+                        .header("X-Dev-Role", "SUPERVISOR")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "name": "Duplicated lines",
+                                  "description": "Integration test toolkit",
+                                  "supervisorPositionId": "%s",
+                                  "center": "GBS INDIA",
+                                  "domain": "Finance",
+                                  "pl1": "Accounting",
+                                  "pl2": "Record to Report",
+                                  "pl3Code": "%s",
+                                  "pl3Name": "Bank Reconciliation",
+                                  "combineSubtasksTime": false,
+                                  "subtasks": [],
+                                  "sharedKpiSelections": [
+                                    %s,
+                                    %s
+                                  ]
+                                }
+                                """.formatted(
+                                SUPERVISOR_POSITION_ID,
+                                PL3_CODE,
+                                kpiSelection("Carrier A", "Shanghai", "Australia"),
+                                kpiSelection("Carrier A", "Shanghai", "Australia"))))
+                .andExpect(status().is(422))
+                .andExpect(jsonPath("$.type")
+                        .value("https://rst.cmacgm.com/problems/invalid-shared-kpi"));
+        org.junit.jupiter.api.Assertions.assertEquals(2, countActiveToolkits());
+
+        mockMvc.perform(post("/api/v1/toolkits/{id}/disable", firstId)
+                        .header("X-Dev-Role", "SUPERVISOR"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.enabled").value(false));
+        mockMvc.perform(post("/api/v1/toolkits")
+                        .header("X-Dev-Role", "SUPERVISOR")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(createToolkitRequest(
+                                "Australia while disabled", "Carrier A", "GBS INDIA", "Australia")))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.type")
+                        .value("https://rst.cmacgm.com/problems/shared-kpi-already-assigned"));
+
+        String held = mockMvc.perform(get("/api/v1/toolkits/{id}", otherSiteId)
+                        .header("X-Dev-Role", "SUPERVISOR"))
+                .andExpect(status().isOk())
+                .andReturn()
+                .getResponse()
+                .getContentAsString();
+        mockMvc.perform(put("/api/v1/toolkits/{id}", otherSiteId)
+                        .header("X-Dev-Role", "SUPERVISOR")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(updateKpis(
+                                "Australia Shanghai",
+                                JsonPath.read(held, "$.version"),
+                                kpiSelection("Carrier B", "Singapore", "Germany"))))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.type")
+                        .value("https://rst.cmacgm.com/problems/shared-kpi-already-assigned"));
+        String unchanged = mockMvc.perform(get("/api/v1/toolkits/{id}", otherSiteId)
+                        .header("X-Dev-Role", "SUPERVISOR"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.name").value("Australia Shanghai"))
+                .andExpect(jsonPath("$.sharedKpiSelections[0].site").value("Shanghai"))
+                .andReturn()
+                .getResponse()
+                .getContentAsString();
+        Object heldVersion = JsonPath.read(held, "$.version");
+        Object unchangedVersion = JsonPath.read(unchanged, "$.version");
+        org.junit.jupiter.api.Assertions.assertEquals(heldVersion, unchangedVersion);
+        org.junit.jupiter.api.Assertions.assertEquals(
+                1, countActiveKpi(UUID.fromString(otherSiteId), "Carrier A", "Shanghai", "Australia"));
+        org.junit.jupiter.api.Assertions.assertEquals(
+                0, countActiveKpi(UUID.fromString(otherSiteId), "Carrier B", "Singapore", "Germany"));
+
+        mockMvc.perform(put("/api/v1/toolkits/{id}", otherSiteId)
+                        .header("X-Dev-Role", "SUPERVISOR")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(updateKpis(
+                                "Australia and Germany",
+                                JsonPath.read(held, "$.version"),
+                                kpiSelection("Carrier A", "Shanghai", "Australia"))))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.type")
+                        .value("https://rst.cmacgm.com/problems/toolkit-name-exists"));
+        mockMvc.perform(get("/api/v1/toolkits/{id}", otherSiteId)
+                        .header("X-Dev-Role", "SUPERVISOR"))
+                .andExpect(jsonPath("$.name").value("Australia Shanghai"));
+
+        String released = mockMvc.perform(get("/api/v1/toolkits/{id}", firstId)
+                        .header("X-Dev-Role", "SUPERVISOR"))
+                .andReturn()
+                .getResponse()
+                .getContentAsString();
+        mockMvc.perform(put("/api/v1/toolkits/{id}", firstId)
+                        .header("X-Dev-Role", "SUPERVISOR")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(updateKpis(
+                                "Australia and Germany",
+                                JsonPath.read(released, "$.version"),
+                                kpiSelection("Carrier B", "Singapore", "Germany"))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.sharedKpiSelections.length()").value(1))
+                .andExpect(jsonPath("$.sharedKpiSelections[0].customerCountry").value("Germany"));
+        org.junit.jupiter.api.Assertions.assertEquals(
+                0, countActiveKpi(UUID.fromString(firstId), "Carrier A", "GBS INDIA", "Australia"));
+        org.junit.jupiter.api.Assertions.assertEquals(
+                2,
+                jdbcTemplate.queryForObject(
+                        """
+                        select count(*) from toolkit_shared_kpi_selection
+                        where toolkit_id = ? and is_deleted = true
+                          and carrier = 'Carrier A' and customer_country = 'Australia'
+                        """,
+                        Integer.class,
+                        UUID.fromString(firstId)));
+
+        String reclaimed = mockMvc.perform(post("/api/v1/toolkits")
+                        .header("X-Dev-Role", "SUPERVISOR")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(createToolkitRequest(
+                                "Australia reclaimed", "Carrier A", "GBS INDIA", "Australia")))
+                .andExpect(status().isCreated())
+                .andReturn()
+                .getResponse()
+                .getContentAsString();
+        org.junit.jupiter.api.Assertions.assertEquals(
+                1,
+                countActiveKpi(
+                        UUID.fromString(JsonPath.read(reclaimed, "$.id")),
+                        "Carrier A",
+                        "GBS INDIA",
+                        "Australia"));
+
+        jdbcTemplate.update("update toolkit set is_deleted = true where id = ?", UUID.fromString(firstId));
+        mockMvc.perform(post("/api/v1/toolkits")
+                        .header("X-Dev-Role", "SUPERVISOR")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(createToolkitRequest(
+                                "Germany after delete", "Carrier B", "Singapore", "Germany")))
+                .andExpect(status().isCreated());
+
+        insertHierarchy("OTHER_PL3", "Other Process");
+        insertKpi(MONTHLY_RUN_ID, "OTHER_PL3", "Carrier A", "GBS INDIA", "Australia", "4.000000");
+        mockMvc.perform(post("/api/v1/toolkits")
+                        .header("X-Dev-Role", "SUPERVISOR")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(createToolkitRequest(
+                                "Other PL3 Australia",
+                                "OTHER_PL3",
+                                "Other Process",
+                                "Carrier A",
+                                "GBS INDIA",
+                                "Australia")))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.pl3Code").value("OTHER_PL3"));
+
+        insertKpi(MONTHLY_RUN_ID, "Carrier C", "London", "France", "1.000000");
+        UUID customerCareToolkit = UUID.fromString("10000000-0000-0000-0000-000000000077");
+        insertToolkit(customerCareToolkit, SUPERVISOR_POSITION_ID, "Customer Care", "Customer Care France");
+        insertSelection(customerCareToolkit, "Carrier C", "London", "France");
+        mockMvc.perform(post("/api/v1/toolkits")
+                        .header("X-Dev-Role", "SUPERVISOR")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(createToolkitRequest(
+                                "Finance France", "Carrier C", "London", "France")))
+                .andExpect(status().isCreated());
+
+        insertKpi(MONTHLY_RUN_ID, "Carrier D", "Paris", "France", "1.000000");
+        UUID otherSupervisorToolkit = UUID.fromString("10000000-0000-0000-0000-000000000088");
+        insertToolkit(otherSupervisorToolkit, "POS-OTHER", "Finance", "Other supervisor France");
+        insertSelection(otherSupervisorToolkit, "Carrier D", "Paris", "France");
+        String ownFrance = mockMvc.perform(post("/api/v1/toolkits")
+                        .header("X-Dev-Role", "SUPERVISOR")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(createToolkitRequest(
+                                "Own France", "Carrier D", "Paris", "France")))
+                .andExpect(status().isCreated())
+                .andReturn()
+                .getResponse()
+                .getContentAsString();
+        org.junit.jupiter.api.Assertions.assertEquals(
+                1,
+                countActiveKpi(
+                        UUID.fromString(JsonPath.read(ownFrance, "$.id")),
+                        "Carrier D",
+                        "Paris",
+                        "France"));
+        org.junit.jupiter.api.Assertions.assertEquals(
+                1, countActiveKpi(otherSupervisorToolkit, "Carrier D", "Paris", "France"));
     }
 
     @Test
@@ -1187,6 +1492,134 @@ class SupervisorApiIntegrationTests {
                 exerciseId);
     }
 
+    private String createToolkitRequest(String name, String carrier, String site, String country) {
+        return createToolkitRequest(name, PL3_CODE, "Bank Reconciliation", carrier, site, country);
+    }
+
+    private String createToolkitRequest(
+            String name, String pl3Code, String pl3Name, String carrier, String site, String country) {
+        return """
+                {
+                  "name": "%s",
+                  "description": "Integration test toolkit",
+                  "supervisorPositionId": "%s",
+                  "center": "GBS INDIA",
+                  "domain": "Finance",
+                  "pl1": "Accounting",
+                  "pl2": "Record to Report",
+                  "pl3Code": "%s",
+                  "pl3Name": "%s",
+                  "combineSubtasksTime": false,
+                  "subtasks": [
+                    {
+                      "name": "Manual match",
+                      "description": "Match bank transactions",
+                      "displayOrder": 1
+                    }
+                  ],
+                  "sharedKpiSelections": [
+                    %s
+                  ]
+                }
+                """.formatted(
+                name,
+                SUPERVISOR_POSITION_ID,
+                pl3Code,
+                pl3Name,
+                kpiSelection(carrier, site, country));
+    }
+
+    private String updateKpis(String name, Object version, String... selections) {
+        return """
+                {
+                  "name": "%s",
+                  "description": "Integration test toolkit",
+                  "combineSubtasksTime": false,
+                  "version": %d,
+                  "sharedKpiSelections": [%s]
+                }
+                """.formatted(name, ((Number) version).longValue(), String.join(",", selections));
+    }
+
+    private static String kpiSelection(String carrier, String site, String country) {
+        return """
+                {"carrier":"%s","site":"%s","customerCountry":"%s"}
+                """.formatted(carrier, site, country);
+    }
+
+    private int countActiveToolkits() {
+        return jdbcTemplate.queryForObject(
+                "select count(*) from toolkit where is_deleted = false", Integer.class);
+    }
+
+    private int countActiveKpi(UUID toolkitId, String carrier, String site, String country) {
+        return jdbcTemplate.queryForObject(
+                """
+                select count(*) from toolkit_shared_kpi_selection
+                where toolkit_id = ? and is_deleted = false
+                  and carrier = ? and site = ? and customer_country = ?
+                """,
+                Integer.class,
+                toolkitId,
+                carrier,
+                site,
+                country);
+    }
+
+    private void insertHierarchy(String pl3Code, String pl3Name) {
+        jdbcTemplate.update(
+                """
+                insert into process_scope
+                    (source_snapshot_id, center, pl3_code, pl3_name, domain, pl1, pl2)
+                values (?, 'GBS INDIA', ?, ?, 'Finance', 'Accounting', 'Record to Report')
+                """,
+                MONTHLY_RUN_ID,
+                pl3Code,
+                pl3Name);
+        jdbcTemplate.update(
+                """
+                insert into supervisor_process
+                    (source_snapshot_id, supervisor_position_id, pl3_code, center)
+                values (?, ?, ?, 'GBS INDIA')
+                """,
+                MONTHLY_RUN_ID,
+                SUPERVISOR_POSITION_ID,
+                pl3Code);
+    }
+
+    private void insertToolkit(UUID id, String supervisorPositionId, String domain, String name) {
+        jdbcTemplate.update(
+                """
+                insert into toolkit
+                    (id, name, supervisor_position_id, center, domain, pl1, pl2,
+                     pl3_name, primary_pl3_code, combine_subtasks_time, enabled,
+                     is_deleted, owner_ccgid, created_at, version)
+                values (?, ?, ?, 'GBS INDIA', ?, 'Accounting', 'Record to Report',
+                        'Bank Reconciliation', ?, false, true, false, ?, ?, 0)
+                """,
+                id,
+                name,
+                supervisorPositionId,
+                domain,
+                PL3_CODE,
+                SUPERVISOR_CCGID,
+                NOW);
+    }
+
+    private void insertSelection(UUID toolkitId, String carrier, String site, String country) {
+        jdbcTemplate.update(
+                """
+                insert into toolkit_shared_kpi_selection
+                    (id, toolkit_id, carrier, site, customer_country, is_deleted, version)
+                values (?, ?, ?, ?, ?, false, 0)
+                """,
+                UUID.randomUUID(),
+                toolkitId,
+                carrier,
+                site,
+                country);
+    }
+
     private String createToolkitRequest(String name, boolean withKpi) {
         String sharedKpis = withKpi
                 ? """
@@ -1412,6 +1845,11 @@ class SupervisorApiIntegrationTests {
     }
 
     private void insertKpi(UUID runId, String carrier, String site, String country, String hc) {
+        insertKpi(runId, PL3_CODE, carrier, site, country, hc);
+    }
+
+    private void insertKpi(
+            UUID runId, String pl3Code, String carrier, String site, String country, String hc) {
         jdbcTemplate.update(
                 """
                 insert into supervisor_delivery_hc
@@ -1421,7 +1859,7 @@ class SupervisorApiIntegrationTests {
                 """,
                 runId,
                 SUPERVISOR_POSITION_ID,
-                PL3_CODE,
+                pl3Code,
                 "GBS INDIA",
                 carrier,
                 site,

@@ -368,64 +368,7 @@ class TmsSessionApiIntegrationTests {
     }
 
     @Test
-    void findsPausedSessionByToolkitAndReference() throws Exception {
-        String response = mockMvc.perform(post("/api/v1/tms/sessions")
-                        .header("X-Dev-Ccgid", "AGENT001")
-                        .header("X-Dev-Role", "AGENT")
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content("""
-                                {
-                                  "toolkitId": "%s",
-                                  "subtaskId": "%s",
-                                  "processedVolume": 2,
-                                  "reference": "INV-100"
-                                }
-                                """.formatted(TOOLKIT_ID, SUBTASK_ID)))
-                .andExpect(status().isCreated())
-                .andReturn()
-                .getResponse()
-                .getContentAsString();
-        String sessionId = JsonPath.read(response, "$.id");
-
-        mockMvc.perform(post("/api/v1/tms/sessions/{id}/pause", sessionId)
-                        .header("X-Dev-Ccgid", "AGENT001")
-                        .header("X-Dev-Role", "AGENT"))
-                .andExpect(status().isOk());
-
-        mockMvc.perform(get("/api/v1/tms/sessions/paused-match")
-                        .header("X-Dev-Ccgid", "AGENT001")
-                        .header("X-Dev-Role", "AGENT")
-                        .queryParam("toolkitId", TOOLKIT_ID.toString())
-                        .queryParam("subtaskId", SUBTASK_ID.toString())
-                        .queryParam("reference", "inv-100"))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.matchCount").value(1))
-                .andExpect(jsonPath("$.latest.id").value(sessionId))
-                .andExpect(jsonPath("$.latest.reference").value("INV-100"));
-
-        mockMvc.perform(get("/api/v1/tms/sessions/paused-match")
-                        .header("X-Dev-Ccgid", "AGENT001")
-                        .header("X-Dev-Role", "AGENT")
-                        .queryParam("toolkitId", TOOLKIT_ID.toString())
-                        .queryParam("subtaskId", SUBTASK_ID_2.toString())
-                        .queryParam("reference", "INV-100"))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.matchCount").value(0))
-                .andExpect(jsonPath("$.latest").value(nullValue()));
-
-        mockMvc.perform(get("/api/v1/tms/sessions/paused-match")
-                        .header("X-Dev-Ccgid", "AGENT001")
-                        .header("X-Dev-Role", "AGENT")
-                        .queryParam("toolkitId", TOOLKIT_ID.toString())
-                        .queryParam("subtaskId", SUBTASK_ID.toString())
-                        .queryParam("reference", "INV-999"))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.matchCount").value(0))
-                .andExpect(jsonPath("$.latest").value(nullValue()));
-    }
-
-    @Test
-    void rejectsStartWhenPausedDocumentKeyExists() throws Exception {
+    void allowsStartWhenPausedDocumentKeyExists() throws Exception {
         String response = mockMvc.perform(post("/api/v1/tms/sessions")
                         .header("X-Dev-Ccgid", "AGENT001")
                         .header("X-Dev-Role", "AGENT")
@@ -461,27 +404,12 @@ class TmsSessionApiIntegrationTests {
                                   "reference": "inv-100"
                                 }
                                 """.formatted(TOOLKIT_ID, SUBTASK_ID)))
-                .andExpect(status().isConflict())
-                .andExpect(jsonPath("$.type")
-                        .value("https://rst.cmacgm.com/problems/document-session-exists"));
-
-        mockMvc.perform(post("/api/v1/tms/sessions")
-                        .header("X-Dev-Ccgid", "AGENT001")
-                        .header("X-Dev-Role", "AGENT")
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content("""
-                                {
-                                  "toolkitId": "%s",
-                                  "subtaskId": "%s",
-                                  "processedVolume": 1,
-                                  "reference": "INV-100"
-                                }
-                                """.formatted(TOOLKIT_ID, SUBTASK_ID_2)))
-                .andExpect(status().isCreated());
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.reference").value("inv-100"));
     }
 
     @Test
-    void rejectsStartAndEndWhenCompletedDocumentKeyExists() throws Exception {
+    void allowsStartAndEndWhenCompletedDocumentKeyExists() throws Exception {
         String first = mockMvc.perform(post("/api/v1/tms/sessions")
                         .header("X-Dev-Ccgid", "AGENT001")
                         .header("X-Dev-Role", "AGENT")
@@ -505,7 +433,7 @@ class TmsSessionApiIntegrationTests {
                         .header("X-Dev-Role", "AGENT"))
                 .andExpect(status().isOk());
 
-        mockMvc.perform(post("/api/v1/tms/sessions")
+        String repeated = mockMvc.perform(post("/api/v1/tms/sessions")
                         .header("X-Dev-Ccgid", "AGENT001")
                         .header("X-Dev-Role", "AGENT")
                         .contentType(MediaType.APPLICATION_JSON)
@@ -517,9 +445,16 @@ class TmsSessionApiIntegrationTests {
                                   "reference": "INV-100"
                                 }
                                 """.formatted(TOOLKIT_ID, SUBTASK_ID)))
-                .andExpect(status().isConflict())
-                .andExpect(jsonPath("$.type")
-                        .value("https://rst.cmacgm.com/problems/document-session-exists"));
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.reference").value("INV-100"))
+                .andReturn()
+                .getResponse()
+                .getContentAsString();
+        String repeatedId = JsonPath.read(repeated, "$.id");
+        mockMvc.perform(post("/api/v1/tms/sessions/{id}/end", repeatedId)
+                        .header("X-Dev-Ccgid", "AGENT001")
+                        .header("X-Dev-Role", "AGENT"))
+                .andExpect(status().isOk());
 
         String second = mockMvc.perform(post("/api/v1/tms/sessions")
                         .header("X-Dev-Ccgid", "AGENT001")
@@ -550,9 +485,9 @@ class TmsSessionApiIntegrationTests {
                                   "reference": "INV-100"
                                 }
                                 """.formatted(SUBTASK_ID)))
-                .andExpect(status().isConflict())
-                .andExpect(jsonPath("$.type")
-                        .value("https://rst.cmacgm.com/problems/document-session-exists"));
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.reference").value("INV-100"))
+                .andExpect(jsonPath("$.status").value("completed"));
     }
 
     @Test
@@ -873,6 +808,138 @@ class TmsSessionApiIntegrationTests {
                 .andExpect(status().isNotFound())
                 .andExpect(jsonPath("$.type")
                         .value("https://rst.cmacgm.com/problems/toolkit-not-found"));
+    }
+
+    @Test
+    void storesTheAgentsOwnSeatWhenNoDelegationIsUsed() throws Exception {
+        String response = mockMvc.perform(post("/api/v1/tms/sessions")
+                        .header("X-Dev-Ccgid", "AGENT001")
+                        .header("X-Dev-Role", "AGENT")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "toolkitId": "%s",
+                                  "subtaskId": "%s",
+                                  "processedVolume": 3,
+                                  "reference": "INV-OWN-SEAT"
+                                }
+                                """.formatted(TOOLKIT_ID, SUBTASK_ID)))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.agentCcgid").value("AGENT001"))
+                .andReturn()
+                .getResponse()
+                .getContentAsString();
+        String sessionNo = JsonPath.read(response, "$.id");
+        String positionId = jdbcTemplate.queryForObject(
+                "select position_id from tms_session where session_no = ?",
+                String.class,
+                sessionNo);
+        assertEquals("POS-AGENT-001", positionId);
+    }
+
+    @Test
+    void rejectsStartWhenTheAgentHasNoSeat() throws Exception {
+        jdbcTemplate.update("delete from org_seat where ccgid = 'AGENT001'");
+
+        mockMvc.perform(post("/api/v1/tms/sessions")
+                        .header("X-Dev-Ccgid", "AGENT001")
+                        .header("X-Dev-Role", "AGENT")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "toolkitId": "%s",
+                                  "subtaskId": "%s",
+                                  "processedVolume": 1,
+                                  "reference": "INV-NO-SEAT"
+                                }
+                                """.formatted(TOOLKIT_ID, SUBTASK_ID)))
+                .andExpect(status().isUnprocessableEntity())
+                .andExpect(jsonPath("$.type")
+                        .value("https://rst.cmacgm.com/problems/agent-seat-required"));
+    }
+
+    @Test
+    void rejectsStartWhenTheAgentHasTwoSeats() throws Exception {
+        UUID dailyRunId = jdbcTemplate.queryForObject(
+                "select id from source_snapshot where kind = 'DAILY' and status = 'ACTIVE'",
+                UUID.class);
+        jdbcTemplate.update(
+                """
+                insert into org_position (source_snapshot_id, position_id, role_type)
+                values (?, 'POS-AGENT-002', 'AGENT')
+                """,
+                dailyRunId);
+        jdbcTemplate.update(
+                """
+                insert into org_position_parent
+                    (source_snapshot_id, position_id, role_type, parent_position_id, parent_role_type)
+                values (?, 'POS-AGENT-002', 'AGENT', 'POS-SUP-001', 'SUPERVISOR')
+                """,
+                dailyRunId);
+        jdbcTemplate.update(
+                """
+                insert into org_seat (source_snapshot_id, ccgid, position_id, role_type)
+                values (?, 'AGENT001', 'POS-AGENT-002', 'AGENT')
+                """,
+                dailyRunId);
+
+        mockMvc.perform(post("/api/v1/tms/sessions")
+                        .header("X-Dev-Ccgid", "AGENT001")
+                        .header("X-Dev-Role", "AGENT")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "toolkitId": "%s",
+                                  "subtaskId": "%s",
+                                  "processedVolume": 1,
+                                  "reference": "INV-TWO-SEATS"
+                                }
+                                """.formatted(TOOLKIT_ID, SUBTASK_ID)))
+                .andExpect(status().isUnprocessableEntity())
+                .andExpect(jsonPath("$.type")
+                        .value("https://rst.cmacgm.com/problems/agent-seat-ambiguous"));
+    }
+
+    @Test
+    void rejectsStartWhenTheSeatAlreadyHasARunningSession() throws Exception {
+        jdbcTemplate.update(
+                """
+                insert into tms_session
+                    (id, session_no, agent_ccgid, position_id, toolkit_id, toolkit_subtask_id,
+                     processed_volume, reference, remarks, status, enabled, started_at,
+                     running_since, net_duration_seconds, created_at, updated_at, version)
+                values (?, 'TMS-OTHER-RUNNING', 'OTHER001', 'POS-AGENT-001', ?, ?,
+                        1, 'INV-OTHER', '', 'RUNNING', true, ?, ?, 0, ?, ?, 0)
+                """,
+                UUID.randomUUID(),
+                TOOLKIT_ID,
+                SUBTASK_ID,
+                Instant.parse("2026-08-05T02:00:00Z"),
+                Instant.parse("2026-08-05T02:00:00Z"),
+                Instant.parse("2026-08-05T02:00:00Z"),
+                Instant.parse("2026-08-05T02:00:00Z"));
+
+        mockMvc.perform(get("/api/v1/tms/sessions/current")
+                        .header("X-Dev-Ccgid", "AGENT001")
+                        .header("X-Dev-Role", "AGENT"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.id").value("TMS-OTHER-RUNNING"));
+
+        mockMvc.perform(post("/api/v1/tms/sessions")
+                        .header("X-Dev-Ccgid", "AGENT001")
+                        .header("X-Dev-Role", "AGENT")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "toolkitId": "%s",
+                                  "subtaskId": "%s",
+                                  "processedVolume": 1,
+                                  "reference": "INV-SEAT-BUSY"
+                                }
+                                """.formatted(TOOLKIT_ID, SUBTASK_ID)))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.type")
+                        .value("https://rst.cmacgm.com/problems/active-session-exists"));
     }
 
     @Test

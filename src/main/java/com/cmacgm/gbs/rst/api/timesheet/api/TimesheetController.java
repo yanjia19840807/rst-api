@@ -4,7 +4,10 @@ import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.util.List;
 
+import jakarta.servlet.http.HttpServletRequest;
+
 import com.cmacgm.gbs.rst.api.common.error.ApiException;
+import com.cmacgm.gbs.rst.api.common.web.RawQueryParameters;
 import com.cmacgm.gbs.rst.api.common.paging.PageResponse;
 import com.cmacgm.gbs.rst.api.security.RstPrincipal;
 import com.cmacgm.gbs.rst.api.security.SourceDataAccess;
@@ -83,8 +86,7 @@ public class TimesheetController {
             @AuthenticationPrincipal RstPrincipal principal,
             @RequestParam String pl3Code,
             @RequestParam(required = false) String supervisorPositionId,
-            @RequestParam(name = "customerCountry", required = false)
-                    List<String> customerCountries) {
+            HttpServletRequest request) {
         var positions = workforce.supervisorHierarchy(principal.ccgid()).stream()
                 .filter(item -> item.pl3Code().equals(pl3Code))
                 .map(HierarchyCandidate::supervisorPositionId)
@@ -115,7 +117,8 @@ public class TimesheetController {
                 .findFirst()
                 .orElse(principal.center());
         var countries = workforce.countries(center, resolvedPosition, pl3Code);
-        var selected = customerCountries == null ? List.<String>of() : customerCountries;
+        // A List conversion would split "HONG KONG SAR, CHINA" into two countries.
+        var selected = RawQueryParameters.values(request, "customerCountry");
         var items = workforce.kpis(center, resolvedPosition, pl3Code, selected).stream()
                 .map(item -> new SharedKpiItem(
                         item.carrier(), item.site(), item.customerCountry(), item.deliveryHc()))

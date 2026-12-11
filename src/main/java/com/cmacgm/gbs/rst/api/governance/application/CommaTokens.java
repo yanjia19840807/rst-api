@@ -4,7 +4,8 @@ import java.util.LinkedHashSet;
 import java.util.List;
 
 /**
- * Splits comma-separated labels, then keeps first-seen literals.
+ * Keeps each customer country whole. A comma belongs to the Referential name:
+ * {@code HONG KONG SAR, CHINA} is one country, and {@code CHINA} is another.
  */
 public final class CommaTokens {
 
@@ -12,11 +13,10 @@ public final class CommaTokens {
     }
 
     /**
-     * Splits each value on commas, trims, and keeps first-seen tokens.
-     * {@code CHINA} + {@code HONG KONG SAR, CHINA} becomes {@code CHINA}, {@code HONG KONG SAR}.
+     * Trims each value and keeps first-seen countries. Does not split on commas.
      *
-     * @param values raw labels
-     * @return distinct tokens in first-seen order
+     * @param values country names
+     * @return distinct countries in first-seen order
      */
     public static List<String> distinct(List<String> values) {
         if (values == null || values.isEmpty()) {
@@ -27,47 +27,42 @@ public final class CommaTokens {
             if (value == null || value.isBlank()) {
                 continue;
             }
-            for (String part : value.split(",")) {
-                String token = part.trim();
-                if (!token.isEmpty()) {
-                    tokens.add(token);
-                }
-            }
+            tokens.add(value.trim());
         }
         return List.copyOf(tokens);
     }
 
     /**
-     * Distinct tokens, sorted, for dropdown options.
+     * Distinct countries, sorted, for dropdown options.
      *
-     * @param values raw labels
-     * @return sorted distinct tokens
+     * @param values country names
+     * @return sorted distinct countries
      */
     public static List<String> distinctSorted(List<String> values) {
         return distinct(values).stream().sorted().toList();
     }
 
     /**
-     * Join distinct tokens with {@code ", "}.
+     * Join distinct countries with {@code ", "}.
      *
-     * @param values raw labels
-     * @return display text, or empty when there are no tokens
+     * @param values country names
+     * @return display text, or empty when there are no countries
      */
     public static String joined(List<String> values) {
         return String.join(", ", distinct(values));
     }
 
     /**
-     * Whether {@code raw} contains {@code selected} after comma-splitting.
+     * Whether {@code raw} is the same country as {@code selected}.
      *
-     * @param raw stored label, may contain commas
-     * @param selected dropdown token
-     * @return true when the token is present
+     * @param raw stored country
+     * @param selected selected country
+     * @return true when both name the same country
      */
     public static boolean contains(String raw, String selected) {
         if (selected == null || selected.isBlank()) {
             return true;
         }
-        return distinct(List.of(raw == null ? "" : raw)).contains(selected);
+        return distinct(List.of(raw == null ? "" : raw)).contains(selected.trim());
     }
 }

@@ -8,6 +8,7 @@ import java.time.ZoneId;
 
 import com.cmacgm.gbs.rst.api.common.time.CenterZones;
 import java.time.format.DateTimeFormatter;
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
@@ -64,7 +65,8 @@ public class TmsSessionCommandService {
 
     @Transactional
     public TmsSessionResponse start(String agentCcgid, StartTmsSessionRequest request) {
-        ensureNoActiveSession(agentCcgid);
+        SeatOwner owner = resolveOwner(agentCcgid);
+        ensureNoActiveSession(owner);
         Toolkit toolkit = toolkitRepository.findActiveById(request.toolkitId())
                 .orElseThrow(() -> new ApiException(
                         HttpStatus.NOT_FOUND,
@@ -78,20 +80,12 @@ public class TmsSessionCommandService {
         }
         var subtask = resolveSubtask(toolkit, request.subtaskId(), true);
         requireWholeVolume(request.processedVolume());
-        ensureDocumentKeyAvailable(
-                agentCcgid,
-                toolkit.getId(),
-                subtask == null ? null : subtask.getId(),
-                normalize(request.reference()),
-                null);
 
         var now = clock.instant();
-        String positionId = coverage.positionId("AGENT");
-        String storedAgent = storedAgentCcgid(agentCcgid, positionId);
         TmsSession session = TmsSession.start(
-                nextSessionNumber(storedAgent == null ? agentCcgid : storedAgent, toolkit),
-                storedAgent,
-                positionId,
+                nextSessionNumber(owner.agentCcgid() == null ? agentCcgid : owner.agentCcgid(), toolkit),
+                owner.agentCcgid(),
+                owner.positionId(),
                 toolkit,
                 subtask,
                 request.processedVolume(),
@@ -119,8 +113,7 @@ public class TmsSessionCommandService {
     public TmsSessionResponse resume(String agentCcgid, String sessionNo) {
         TmsSession session = ownedSession(agentCcgid, sessionNo);
         var now = clock.instant();
-        runningSession(agentCcgid)
-                .filter(running -> !running.getSessionNo().equals(sessionNo))
+        blockingRunning(session.getAgentCcgid(), session.getPositionId(), sessionNo)
                 .ifPresent(running -> {
                     running.pause(now);
                     stamp(running, AuditAction.PAUSE);
@@ -193,12 +186,6 @@ public class TmsSessionCommandService {
                 ? currentSubtask
                 : resolveSubtask(toolkit, requestedSubtaskId, false);
         String reference = request == null ? session.getReference() : normalize(request.reference());
-        ensureDocumentKeyAvailable(
-                session.getAgentCcgid(),
-                toolkit.getId(),
-                subtask == null ? null : subtask.getId(),
-                reference,
-                session.getSessionNo());
         if (request == null) {
             return;
         }
@@ -209,46 +196,6 @@ public class TmsSessionCommandService {
                 reference,
                 normalize(request.remarks()),
                 now);
-    }
-
-    private void ensureDocumentKeyAvailable(
-            String agentCcgid,
-            UUID toolkitId,
-            UUID subtaskId,
-            String reference,
-            String excludeSessionNo) {
-        String trimmed = normalize(reference);
-        if (trimmed.isEmpty()) {
-            return;
-        }
-        sessionRepository
-                .findOccupyingDocumentKey(
-                        agentCcgid, toolkitId, subtaskId, trimmed, TmsSessionStatus.DISCARDED)
-                .stream()
-                .filter(session -> excludeSessionNo == null || !session.getSessionNo().equals(excludeSessionNo))
-                .findFirst()
-                .ifPresent(existing -> {
-                    throw documentKeyConflict(existing);
-                });
-    }
-
-    private static ApiException documentKeyConflict(TmsSession existing) {
-        if (existing.getStatus() == TmsSessionStatus.PAUSED) {
-            return new ApiException(
-                    HttpStatus.CONFLICT,
-                    "document-session-exists",
-                    "A paused session already exists for this Toolkit, TASK and Reference. Resume it, or discard it from Paused Sessions.");
-        }
-        if (existing.getStatus() == TmsSessionStatus.COMPLETED) {
-            return new ApiException(
-                    HttpStatus.CONFLICT,
-                    "document-session-exists",
-                    "A completed session already exists for this Toolkit, TASK and Reference.");
-        }
-        return new ApiException(
-                HttpStatus.CONFLICT,
-                "document-session-exists",
-                "Another session already exists for this Toolkit, TASK and Reference.");
     }
 
     private ToolkitSubtask resolveSubtask(Toolkit toolkit, UUID subtaskId, boolean requireEnabled) {
@@ -272,6 +219,34 @@ public class TmsSessionCommandService {
                         "The selected active Subtask does not belong to the Toolkit."));
     }
 
+    /**
+     * Who the new session belongs to. A delegation uses the covered seat.
+     * Otherwise the caller must occupy exactly one AGENT seat.
+     *
+     * @param subjectCcgid person this request is acting for
+     * @return owner stored on the session
+     */
+    private SeatOwner resolveOwner(String subjectCcgid) {
+        String covered = coverage.positionId("AGENT");
+        if (covered != null) {
+            return new SeatOwner(storedAgentCcgid(subjectCcgid, covered), covered);
+        }
+        List<String> seats = agentSeats(subjectCcgid);
+        if (seats.isEmpty()) {
+            throw new ApiException(
+                    HttpStatus.UNPROCESSABLE_ENTITY,
+                    "agent-seat-required",
+                    "You have no AGENT seat, so a TMS session cannot be started.");
+        }
+        if (seats.size() > 1) {
+            throw new ApiException(
+                    HttpStatus.UNPROCESSABLE_ENTITY,
+                    "agent-seat-ambiguous",
+                    "You have more than one AGENT seat. A TMS session needs one owning seat.");
+        }
+        return new SeatOwner(subjectCcgid, seats.getFirst());
+    }
+
     private String storedAgentCcgid(String subjectCcgid, String positionId) {
         if (positionId == null) {
             return subjectCcgid;
@@ -284,6 +259,33 @@ public class TmsSessionCommandService {
         return occupant.ccgid();
     }
 
+    private List<String> agentSeats(String ccgid) {
+        if (ccgid == null || ccgid.isBlank()) {
+            return List.of();
+        }
+        return workforce.positionsForRole(ccgid, "AGENT").stream()
+                .filter(positionId -> positionId != null && !positionId.isBlank())
+                .map(String::trim)
+                .distinct()
+                .toList();
+    }
+
+    /**
+     * The seat this request is allowed to act for: the delegated seat, or the
+     * caller's single AGENT seat.
+     *
+     * @param agentCcgid subject of this request
+     * @return position id, or null when the caller has no single seat
+     */
+    private String actingSeat(String agentCcgid) {
+        String covered = coverage.positionId("AGENT");
+        if (covered != null) {
+            return covered;
+        }
+        List<String> seats = agentSeats(agentCcgid);
+        return seats.size() == 1 ? seats.getFirst() : null;
+    }
+
     private TmsSession ownedSession(String agentCcgid, String sessionNo) {
         Optional<TmsSession> byAgent = agentCcgid == null
                 ? Optional.empty()
@@ -291,13 +293,13 @@ public class TmsSessionCommandService {
         if (byAgent.isPresent()) {
             return byAgent.get();
         }
-        String positionId = coverage.positionId("AGENT");
         TmsSession session = sessionRepository.findBySessionNo(sessionNo)
                 .orElseThrow(() -> new ApiException(
                         HttpStatus.NOT_FOUND,
                         "tms-session-not-found",
                         "The TMS session was not found."));
-        if (positionId != null && positionId.equals(session.getPositionId())) {
+        String seat = actingSeat(agentCcgid);
+        if (seat != null && seat.equals(session.getPositionId())) {
             return session;
         }
         throw new ApiException(
@@ -327,26 +329,40 @@ public class TmsSessionCommandService {
         sessionRepository.save(session);
     }
 
-    private Optional<TmsSession> runningSession(String agentCcgid) {
-        Optional<TmsSession> byAgent = agentCcgid == null
-                ? Optional.empty()
-                : sessionRepository.findFirstByAgentCcgidAndStatusIn(
-                        agentCcgid, Set.of(TmsSessionStatus.RUNNING));
-        if (byAgent.isPresent()) {
-            return byAgent;
+    private Optional<TmsSession> blockingRunning(
+            String agentCcgid, String positionId, String exceptSessionNo) {
+        if (positionId != null) {
+            Optional<TmsSession> bySeat = sessionRepository
+                    .findFirstByPositionIdAndStatusIn(positionId, Set.of(TmsSessionStatus.RUNNING))
+                    .filter(session -> exceptSessionNo == null || !session.getSessionNo().equals(exceptSessionNo));
+            if (bySeat.isPresent()) {
+                return bySeat;
+            }
         }
-        String positionId = coverage.positionId("AGENT");
-        if (positionId == null) {
+        if (agentCcgid == null) {
             return Optional.empty();
         }
-        return sessionRepository.findFirstByPositionIdAndStatusIn(
-                positionId, Set.of(TmsSessionStatus.RUNNING));
+        Optional<TmsSession> byAgent = positionId == null
+                ? sessionRepository.findFirstByAgentCcgidAndStatusIn(
+                        agentCcgid, Set.of(TmsSessionStatus.RUNNING))
+                : sessionRepository.findFirstByAgentCcgidAndPositionIdIsNullAndStatusIn(
+                        agentCcgid, Set.of(TmsSessionStatus.RUNNING));
+        return byAgent.filter(session -> exceptSessionNo == null || !session.getSessionNo().equals(exceptSessionNo));
     }
 
-    private void ensureNoActiveSession(String agentCcgid) {
-        runningSession(agentCcgid).ifPresent(session -> {
+    private void ensureNoActiveSession(SeatOwner owner) {
+        blockingRunning(owner.agentCcgid(), owner.positionId(), null).ifPresent(session -> {
             throw activeSessionExists(session.getSessionNo());
         });
+    }
+
+    /**
+     * Owner stored on a new session. {@code agentCcgid} is null on a vacant seat.
+     *
+     * @param agentCcgid occupant, or null when the seat is vacant
+     * @param positionId owning seat
+     */
+    private record SeatOwner(String agentCcgid, String positionId) {
     }
 
     private TmsSession insertRunning(TmsSession session) {

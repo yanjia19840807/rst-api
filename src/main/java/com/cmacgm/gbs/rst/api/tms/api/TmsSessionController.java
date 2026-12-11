@@ -10,7 +10,6 @@ import com.cmacgm.gbs.rst.api.delegation.application.PositionCoverage;
 import com.cmacgm.gbs.rst.api.security.RstPrincipal;
 
 import com.cmacgm.gbs.rst.api.tms.api.dto.DiscardTmsSessionRequest;
-import com.cmacgm.gbs.rst.api.tms.api.dto.PausedSessionMatchView;
 import com.cmacgm.gbs.rst.api.tms.api.dto.StartTmsSessionRequest;
 import com.cmacgm.gbs.rst.api.tms.api.dto.TmsSessionResponse;
 import com.cmacgm.gbs.rst.api.tms.api.dto.UpdateTmsSessionRequest;
@@ -63,15 +62,6 @@ public class TmsSessionController {
     @GetMapping("/sessions/current")
     public TmsSessionResponse current(@AuthenticationPrincipal RstPrincipal principal) {
         return queryService.current(agentCcgid(principal));
-    }
-
-    @GetMapping("/sessions/paused-match")
-    public PausedSessionMatchView pausedMatch(
-            @AuthenticationPrincipal RstPrincipal principal,
-            @RequestParam UUID toolkitId,
-            @RequestParam(required = false) UUID subtaskId,
-            @RequestParam(required = false) String reference) {
-        return queryService.pausedMatch(agentCcgid(principal), toolkitId, subtaskId, reference);
     }
 
     @GetMapping("/sessions/export")

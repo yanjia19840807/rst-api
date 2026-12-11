@@ -111,10 +111,10 @@ public final class SupportRepositoryFilters {
     }
 
     /**
-     * Splits each value on commas, trims, and keeps first-seen literals.
+     * Trims each country and keeps first-seen names. A comma stays inside the name.
      *
-     * @param values raw country names
-     * @return distinct tokens in first-seen order
+     * @param values country names
+     * @return distinct countries in first-seen order
      */
     public static List<String> distinctCommaTokens(List<String> values) {
         return CommaTokens.distinct(values);

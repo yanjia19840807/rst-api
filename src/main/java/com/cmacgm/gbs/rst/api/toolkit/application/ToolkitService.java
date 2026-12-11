@@ -38,7 +38,9 @@ import com.cmacgm.gbs.rst.api.toolkit.api.dto.UpdateToolkitRequest;
 import com.cmacgm.gbs.rst.api.toolkit.api.dto.WriteSubtaskRequest;
 import com.cmacgm.gbs.rst.api.toolkit.domain.Toolkit;
 import com.cmacgm.gbs.rst.api.toolkit.domain.ToolkitSubtask;
+import com.cmacgm.gbs.rst.api.toolkit.persistence.SharedKpiClaim;
 import com.cmacgm.gbs.rst.api.toolkit.persistence.ToolkitRepository;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -190,7 +192,6 @@ public class ToolkitService {
         ensureScope(ccgid, request);
         String name = request.name().trim();
         ensureNameAvailable(request.supervisorPositionId(), name, null);
-        ensureHierarchyAvailable(request);
         Instant now = clock.instant();
         Toolkit toolkit = Toolkit.create(
                 name, request.description(), request.supervisorPositionId(),
@@ -201,10 +202,10 @@ public class ToolkitService {
                     toolkit.addSubtask(item.name(), item.description(), item.displayOrder(), now));
         }
         validateAndAddKpis(toolkit, request.sharedKpiSelections(), now);
-        Toolkit saved = toolkits.saveAndFlush(toolkit);
+        Toolkit saved = flushToolkit(toolkit);
         saved.setLatestAuditEventId(
                 audits.record(AuditEntityType.TOOLKIT, saved.getId(), AuditAction.CREATE, "SUPERVISOR").getId());
-        return toAlignedResponse(toolkits.saveAndFlush(saved), 0, true);
+        return toAlignedResponse(flushToolkit(saved), 0, true);
     }
 
     @Transactional
@@ -224,9 +225,9 @@ public class ToolkitService {
                 .filter(selection -> !selection.isDeleted())
                 .forEach(selection -> selection.softDelete(now));
         // Flush old active KPI rows before inserting replacements due to partial uniqueness.
-        toolkits.saveAndFlush(toolkit);
+        flushToolkit(toolkit);
         validateAndAddKpis(toolkit, request.sharedKpiSelections(), now);
-        return toAlignedResponse(toolkits.saveAndFlush(toolkit), 0, true);
+        return toAlignedResponse(flushToolkit(toolkit), 0, true);
     }
 
     @Transactional
@@ -372,18 +373,79 @@ public class ToolkitService {
         }
     }
 
-    private void ensureHierarchyAvailable(CreateToolkitRequest request) {
-        if (toolkits.existsBySupervisorPositionIdAndCenterAndDomainAndPl1AndPl2AndPrimaryPl3CodeAndDeletedFalse(
-                request.supervisorPositionId(),
-                request.center(),
-                request.domain(),
-                request.pl1(),
-                request.pl2(),
-                request.pl3Code())) {
-            throw conflict(
-                    "toolkit-hierarchy-exists",
-                    "A Toolkit already exists for this Supervisor Position and hierarchy path.");
+    /**
+     * One active Shared KPI line belongs to one undeleted Toolkit on a hierarchy.
+     * A disabled Toolkit still holds its lines. A deleted Toolkit releases them.
+     */
+    private void ensureSharedKpisAvailable(Toolkit toolkit, List<SharedKpiSelectionRequest> requested) {
+        toolkits.lockActiveHierarchy(
+                toolkit.getSupervisorPositionId(),
+                toolkit.getCenter(),
+                toolkit.getDomain(),
+                toolkit.getPl1(),
+                toolkit.getPl2(),
+                toolkit.getPrimaryPl3Code());
+        Map<String, SharedKpiClaim> held = new HashMap<>();
+        for (SharedKpiClaim claim : claimsOnHierarchy(toolkit)) {
+            held.putIfAbsent(kpiIdentity(claim.carrier(), claim.site(), claim.customerCountry()), claim);
         }
+        for (SharedKpiSelectionRequest item : requested) {
+            SharedKpiClaim claim = held.get(kpiIdentity(item.carrier(), item.site(), item.customerCountry()));
+            if (claim == null) {
+                continue;
+            }
+            throw conflict(
+                    "shared-kpi-already-assigned",
+                    "Shared KPI " + item.carrier() + " / " + item.site() + " / " + item.customerCountry()
+                            + " is already selected on Toolkit \"" + claim.toolkitName() + "\".");
+        }
+    }
+
+    private List<SharedKpiClaim> claimsOnHierarchy(Toolkit toolkit) {
+        if (toolkit.getId() == null) {
+            return toolkits.findActiveSharedKpiClaims(
+                    toolkit.getSupervisorPositionId(),
+                    toolkit.getCenter(),
+                    toolkit.getDomain(),
+                    toolkit.getPl1(),
+                    toolkit.getPl2(),
+                    toolkit.getPrimaryPl3Code());
+        }
+        return toolkits.findActiveSharedKpiClaimsExcluding(
+                toolkit.getSupervisorPositionId(),
+                toolkit.getCenter(),
+                toolkit.getDomain(),
+                toolkit.getPl1(),
+                toolkit.getPl2(),
+                toolkit.getPrimaryPl3Code(),
+                toolkit.getId());
+    }
+
+    private Toolkit flushToolkit(Toolkit toolkit) {
+        try {
+            return toolkits.saveAndFlush(toolkit);
+        } catch (DataIntegrityViolationException ex) {
+            if (claimsSharedKpi(ex)) {
+                throw conflict(
+                        "shared-kpi-already-assigned",
+                        "A selected Shared KPI is already used by another Toolkit on this hierarchy.");
+            }
+            throw ex;
+        }
+    }
+
+    private static boolean claimsSharedKpi(Throwable ex) {
+        for (Throwable current = ex; current != null; current = current.getCause()) {
+            String text = current.getMessage() == null ? "" : current.getMessage();
+            if (text.contains("shared-kpi-already-assigned")) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static String kpiIdentity(String carrier, String site, String customerCountry) {
+        return carrier + "\u0000" + site + "\u0000" + customerCountry;
     }
 
     private void validateAndAddKpis(
@@ -401,8 +463,9 @@ public class ToolkitService {
         var candidates = workforce.kpis(
                 toolkit.getCenter(), toolkit.getSupervisorPositionId(), toolkit.getPrimaryPl3Code(), countries);
         var seen = new HashSet<String>();
+        List<SharedKpiSelectionRequest> accepted = new ArrayList<>();
         for (SharedKpiSelectionRequest item : requested) {
-            String key = item.carrier() + "\u0000" + item.site() + "\u0000" + item.customerCountry();
+            String key = kpiIdentity(item.carrier(), item.site(), item.customerCountry());
             boolean valid = seen.add(key) && candidates.stream().anyMatch(candidate ->
                     Objects.equals(candidate.carrier(), item.carrier())
                             && candidate.site().equals(item.site())
@@ -413,6 +476,10 @@ public class ToolkitService {
                         "invalid-shared-kpi",
                         "A selected Shared KPI is duplicated or absent from the ACTIVE snapshot.");
             }
+            accepted.add(item);
+        }
+        ensureSharedKpisAvailable(toolkit, accepted);
+        for (SharedKpiSelectionRequest item : accepted) {
             toolkit.selectKpi(item.carrier(), item.site(), item.customerCountry(), now);
         }
     }

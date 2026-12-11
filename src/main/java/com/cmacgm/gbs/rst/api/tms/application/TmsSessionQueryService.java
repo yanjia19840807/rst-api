@@ -24,7 +24,6 @@ import com.cmacgm.gbs.rst.api.delegation.application.PositionCoverage;
 import com.cmacgm.gbs.rst.api.common.paging.PageResponse;
 import com.cmacgm.gbs.rst.api.workforce.WorkforceRead;
 import com.cmacgm.gbs.rst.api.timesheet.application.TimesheetReadService.TeamAgent;
-import com.cmacgm.gbs.rst.api.tms.api.dto.PausedSessionMatchView;
 import com.cmacgm.gbs.rst.api.tms.api.dto.TmsSessionResponse;
 import com.cmacgm.gbs.rst.api.tms.api.dto.TmsSummaryResponse;
 import com.cmacgm.gbs.rst.api.tms.domain.TmsSession;
@@ -69,57 +68,45 @@ public class TmsSessionQueryService {
         this.clock = clock;
     }
 
-    /**
-     * Finds paused sessions for the same agent, Toolkit, TASK, and exact reference.
-     * Blank references are ignored so empty invoices do not collide.
-     *
-     * @param agentCcgid current agent
-     * @param toolkitId selected Toolkit
-     * @param subtaskId selected TASK, or null when the Toolkit has none
-     * @param reference trimmed invoice / case id
-     * @return latest paused match and how many paused rows share the key
-     */
-    @Transactional(readOnly = true)
-    public PausedSessionMatchView pausedMatch(
-            String agentCcgid, UUID toolkitId, UUID subtaskId, String reference) {
-        String trimmed = reference == null ? "" : reference.trim();
-        if (toolkitId == null || trimmed.isEmpty()) {
-            return new PausedSessionMatchView(null, 0);
-        }
-        List<TmsSession> matches = sessionRepository
-                .findOccupyingDocumentKey(
-                        agentCcgid, toolkitId, subtaskId, trimmed, TmsSessionStatus.DISCARDED)
-                .stream()
-                .filter(session -> session.getStatus() == TmsSessionStatus.PAUSED)
-                .toList();
-        if (matches.isEmpty()) {
-            return new PausedSessionMatchView(null, 0);
-        }
-        return new PausedSessionMatchView(toResponse(matches.get(0), clock.instant()), matches.size());
-    }
-
     @Transactional(readOnly = true)
     public TmsSessionResponse current(String agentCcgid) {
         var now = clock.instant();
-        Optional<TmsSession> byAgent = sessionRepository.findFirstByAgentCcgidAndStatusIn(
-                agentCcgid, Set.of(TmsSessionStatus.RUNNING));
-        if (byAgent.isPresent()) {
-            return toResponse(byAgent.get(), now);
+        String seat = actingSeat(agentCcgid);
+        if (seat != null) {
+            TmsSessionResponse onSeat = runningSession(
+                    sessionRepository.findSessionNosByPositionIdAndStatusIn(
+                            seat, Set.of(TmsSessionStatus.RUNNING), PageRequest.of(0, 1)),
+                    now);
+            if (onSeat != null) {
+                return onSeat;
+            }
         }
-        String positionId = coverage.positionId("AGENT");
-        if (positionId == null) {
+        if (agentCcgid == null) {
             return null;
         }
-        return sessionRepository.findFirstByPositionIdAndStatusIn(
-                        positionId, Set.of(TmsSessionStatus.RUNNING))
+        return runningSession(
+                sessionRepository.findSessionNosByAgentCcgidAndStatusIn(
+                        agentCcgid, Set.of(TmsSessionStatus.RUNNING), PageRequest.of(0, 1)),
+                now);
+    }
+
+    /**
+     * Loads a running session by number. The limited seat lookup must not be the
+     * query that fetches the entity: mapping that entity fails while reading shared KPI.
+     */
+    private TmsSessionResponse runningSession(List<String> sessionNos, Instant now) {
+        if (sessionNos.isEmpty()) {
+            return null;
+        }
+        return sessionRepository.findBySessionNo(sessionNos.getFirst())
                 .map(session -> toResponse(session, now))
                 .orElse(null);
     }
 
     /**
      * Session visible to this agent. A vacant seat stores a null {@code agent_ccgid},
-     * so a miss by CCGID falls back to the Agent position covered on this request,
-     * the same check pause and resume use.
+     * so a miss by CCGID falls back to the delegated seat, or to the caller's single
+     * AGENT seat. Pause and resume use the same check.
      *
      * @param agentCcgid current agent, or the signed-in user when the covered seat is vacant
      * @param sessionNo session number
@@ -134,12 +121,10 @@ public class TmsSessionQueryService {
         if (byAgent.isPresent()) {
             return toResponse(byAgent.get(), now);
         }
-        String positionId = coverage.positionId("AGENT");
-        if (positionId != null) {
-            Optional<TmsSession> byNumber = sessionRepository.findBySessionNo(sessionNo);
-            if (byNumber.isPresent() && positionId.equals(byNumber.get().getPositionId())) {
-                return toResponse(byNumber.get(), now);
-            }
+        Optional<TmsSession> byNumber = sessionRepository.findBySessionNo(sessionNo);
+        String seat = actingSeat(agentCcgid);
+        if (byNumber.isPresent() && seat != null && seat.equals(byNumber.get().getPositionId())) {
+            return toResponse(byNumber.get(), now);
         }
         throw new ApiException(
                 HttpStatus.NOT_FOUND,
@@ -515,6 +500,29 @@ public class TmsSessionQueryService {
                 customerCountry,
                 null,
                 null);
+    }
+
+    /**
+     * Seat this request is acting for. A delegation uses that seat. Otherwise a
+     * person with exactly one AGENT seat uses that seat.
+     *
+     * @param agentCcgid subject of this request
+     * @return position id, or null when there is no single seat
+     */
+    private String actingSeat(String agentCcgid) {
+        String covered = coverage.positionId("AGENT");
+        if (covered != null) {
+            return covered;
+        }
+        if (agentCcgid == null || agentCcgid.isBlank()) {
+            return null;
+        }
+        List<String> seats = workforce.positionsForRole(agentCcgid, "AGENT").stream()
+                .filter(positionId -> positionId != null && !positionId.isBlank())
+                .map(String::trim)
+                .distinct()
+                .toList();
+        return seats.size() == 1 ? seats.getFirst() : null;
     }
 
     private String vacantPositionId() {

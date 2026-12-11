@@ -117,13 +117,13 @@ class SupportRepositoryFiltersTests {
     }
 
     @Test
-    void distinctCommaTokensSplitsThenDedupes() {
+    void distinctCommaTokensKeepsHongKongAsOneCountry() {
         assertThat(SupportRepositoryFilters.distinctCommaTokens(
                 List.of("CHINA", "HONG KONG SAR, CHINA")))
-                .containsExactly("CHINA", "HONG KONG SAR");
+                .containsExactly("CHINA", "HONG KONG SAR, CHINA");
         assertThat(SupportRepositoryFilters.distinctCommaTokens(
-                List.of("HONG KONG SAR, CHINA", "CHINA")))
-                .containsExactly("HONG KONG SAR", "CHINA");
+                List.of("HONG KONG SAR, CHINA", " CHINA ")))
+                .containsExactly("HONG KONG SAR, CHINA", "CHINA");
     }
 
     private static SupportRepositoryQuery query(

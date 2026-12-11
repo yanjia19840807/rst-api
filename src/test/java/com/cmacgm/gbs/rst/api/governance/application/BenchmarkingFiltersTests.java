@@ -84,11 +84,14 @@ class BenchmarkingFiltersTests {
                 "2026-06",
                 "2026-03-10");
         assertThat(BenchmarkingFilters.matches(
-                row, query(null, null, null, null, null, "PL3-BANK", null, null, "CHINA", null, null, null)))
+                row, query(null, null, null, null, null, "PL3-BANK", null, null, "HONG KONG SAR, CHINA", null, null, null)))
                 .isTrue();
         assertThat(BenchmarkingFilters.matches(
+                row, query(null, null, null, null, null, "PL3-BANK", null, null, "CHINA", null, null, null)))
+                .isFalse();
+        assertThat(BenchmarkingFilters.matches(
                 row, query(null, null, null, null, null, "PL3-BANK", null, null, "HONG KONG SAR", null, null, null)))
-                .isTrue();
+                .isFalse();
         assertThat(BenchmarkingFilters.matches(
                 row, query(null, null, null, null, null, "PL3-BANK", null, null, "FRANCE", null, null, null)))
                 .isFalse();

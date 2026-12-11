@@ -31,9 +31,9 @@ class TmsToolkitScopeTests {
     }
 
     @Test
-    void hongKongTokenDoesNotRequireExactCountryString() {
-        List<UUID> ids = TmsToolkitScope.matchingIds(
-                List.of(booking()),
+    void hongKongCountryMatchesOnlyTheFullReferentialName() {
+        List<UUID> fragment = TmsToolkitScope.matchingIds(
+                List.of(hongKongOnly()),
                 null,
                 null,
                 null,
@@ -42,7 +42,29 @@ class TmsToolkitScopeTests {
                 null,
                 null,
                 "HONG KONG SAR");
-        assertThat(ids).containsExactly(BOOKING);
+        assertThat(fragment).isEmpty();
+        List<UUID> china = TmsToolkitScope.matchingIds(
+                List.of(hongKongOnly()),
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                "CHINA");
+        assertThat(china).isEmpty();
+        List<UUID> exact = TmsToolkitScope.matchingIds(
+                List.of(hongKongOnly()),
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                "HONG KONG SAR, CHINA");
+        assertThat(exact).containsExactly(BOOKING);
     }
 
     @Test
@@ -58,6 +80,35 @@ class TmsToolkitScopeTests {
                 "CNCKG",
                 null);
         assertThat(ids).containsExactly(STANDARD);
+    }
+
+    private static ToolkitResponse hongKongOnly() {
+        return new ToolkitResponse(
+                BOOKING,
+                "BOOKING AMENDMENTS",
+                null,
+                "175344",
+                "GBS CHINA",
+                "CUSTOMER CARE",
+                "BOOKING",
+                "BOOKING",
+                "367",
+                "BOOKING AMENDMENTS",
+                false,
+                true,
+                0,
+                List.<SubtaskResponse>of(),
+                List.of(new SharedKpiResponse(
+                        UUID.randomUUID(), "CMA CGM", "CNCKG", "HONG KONG SAR, CHINA")),
+                false,
+                0,
+                0,
+                0,
+                false,
+                null,
+                null,
+                null,
+                null);
     }
 
     private static ToolkitResponse booking() {

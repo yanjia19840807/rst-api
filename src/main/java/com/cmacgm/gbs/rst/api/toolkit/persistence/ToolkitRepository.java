@@ -5,8 +5,10 @@ import java.util.Optional;
 import java.util.UUID;
 
 import com.cmacgm.gbs.rst.api.toolkit.domain.Toolkit;
+import jakarta.persistence.LockModeType;
 import org.springframework.data.jpa.repository.EntityGraph;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
@@ -174,13 +176,105 @@ public interface ToolkitRepository extends JpaRepository<Toolkit, UUID> {
     List<Toolkit> findBySupervisorPositionIdAndDeletedFalseOrderByCreatedAtDesc(
             String supervisorPositionId);
 
-    boolean existsBySupervisorPositionIdAndCenterAndDomainAndPl1AndPl2AndPrimaryPl3CodeAndDeletedFalse(
-            String supervisorPositionId,
-            String center,
-            String domain,
-            String pl1,
-            String pl2,
-            String primaryPl3Code);
+    /**
+     * Locks undeleted Toolkits on one hierarchy so a second claim waits for the first.
+     *
+     * @param supervisorPositionId supervisor position
+     * @param center GBS center
+     * @param domain domain
+     * @param pl1 PL1
+     * @param pl2 PL2
+     * @param primaryPl3Code PL3
+     * @return locked toolkits
+     */
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("""
+            select toolkit
+            from Toolkit toolkit
+            where toolkit.deleted = false
+              and toolkit.supervisorPositionId = :supervisorPositionId
+              and toolkit.center = :center
+              and toolkit.domain = :domain
+              and toolkit.pl1 = :pl1
+              and toolkit.pl2 = :pl2
+              and toolkit.primaryPl3Code = :primaryPl3Code
+            """)
+    List<Toolkit> lockActiveHierarchy(
+            @Param("supervisorPositionId") String supervisorPositionId,
+            @Param("center") String center,
+            @Param("domain") String domain,
+            @Param("pl1") String pl1,
+            @Param("pl2") String pl2,
+            @Param("primaryPl3Code") String primaryPl3Code);
+
+    /**
+     * Active Shared KPI lines held by undeleted Toolkits on one hierarchy.
+     *
+     * @param supervisorPositionId supervisor position
+     * @param center GBS center
+     * @param domain domain
+     * @param pl1 PL1
+     * @param pl2 PL2
+     * @param primaryPl3Code PL3
+     * @return claims, including lines on a disabled Toolkit
+     */
+    @Query("""
+            select new com.cmacgm.gbs.rst.api.toolkit.persistence.SharedKpiClaim(
+                toolkit.id, toolkit.name, selection.carrier, selection.site, selection.customerCountry)
+            from ToolkitSharedKpiSelection selection
+            join selection.toolkit toolkit
+            where toolkit.deleted = false
+              and selection.deleted = false
+              and toolkit.supervisorPositionId = :supervisorPositionId
+              and toolkit.center = :center
+              and toolkit.domain = :domain
+              and toolkit.pl1 = :pl1
+              and toolkit.pl2 = :pl2
+              and toolkit.primaryPl3Code = :primaryPl3Code
+            """)
+    List<SharedKpiClaim> findActiveSharedKpiClaims(
+            @Param("supervisorPositionId") String supervisorPositionId,
+            @Param("center") String center,
+            @Param("domain") String domain,
+            @Param("pl1") String pl1,
+            @Param("pl2") String pl2,
+            @Param("primaryPl3Code") String primaryPl3Code);
+
+    /**
+     * Active Shared KPI lines on one hierarchy, excluding the Toolkit being saved.
+     *
+     * @param supervisorPositionId supervisor position
+     * @param center GBS center
+     * @param domain domain
+     * @param pl1 PL1
+     * @param pl2 PL2
+     * @param primaryPl3Code PL3
+     * @param excludeToolkitId toolkit whose own lines are being replaced
+     * @return claims held by other toolkits
+     */
+    @Query("""
+            select new com.cmacgm.gbs.rst.api.toolkit.persistence.SharedKpiClaim(
+                toolkit.id, toolkit.name, selection.carrier, selection.site, selection.customerCountry)
+            from ToolkitSharedKpiSelection selection
+            join selection.toolkit toolkit
+            where toolkit.deleted = false
+              and selection.deleted = false
+              and toolkit.id <> :excludeToolkitId
+              and toolkit.supervisorPositionId = :supervisorPositionId
+              and toolkit.center = :center
+              and toolkit.domain = :domain
+              and toolkit.pl1 = :pl1
+              and toolkit.pl2 = :pl2
+              and toolkit.primaryPl3Code = :primaryPl3Code
+            """)
+    List<SharedKpiClaim> findActiveSharedKpiClaimsExcluding(
+            @Param("supervisorPositionId") String supervisorPositionId,
+            @Param("center") String center,
+            @Param("domain") String domain,
+            @Param("pl1") String pl1,
+            @Param("pl2") String pl2,
+            @Param("primaryPl3Code") String primaryPl3Code,
+            @Param("excludeToolkitId") UUID excludeToolkitId);
 
     boolean existsBySupervisorPositionIdAndNameAndDeletedFalse(
             String supervisorPositionId, String name);

@@ -4,6 +4,9 @@ import java.time.LocalDate;
 import java.util.List;
 import java.util.UUID;
 
+import jakarta.servlet.http.HttpServletRequest;
+
+import com.cmacgm.gbs.rst.api.common.web.RawQueryParameters;
 import com.cmacgm.gbs.rst.api.exercise.api.dto.ExerciseSnapshot;
 import com.cmacgm.gbs.rst.api.governance.api.dto.BenchmarkingQuery;
 import com.cmacgm.gbs.rst.api.governance.api.dto.BenchmarkingView;
@@ -121,7 +124,6 @@ public class GovernanceController {
             @RequestParam(required = false) String toolkitName,
             @RequestParam(required = false) String carrier,
             @RequestParam(required = false) String site,
-            @RequestParam(required = false) List<String> customerCountry,
             @RequestParam(required = false) List<String> region,
             @RequestParam(required = false) List<String> cluster,
             @RequestParam(required = false) String sizingMonth,
@@ -134,7 +136,8 @@ public class GovernanceController {
             @RequestParam(defaultValue = "1") int page,
             @RequestParam(defaultValue = "10") int pageSize,
             @RequestParam(required = false) String sort,
-            @RequestParam(required = false) String direction) {
+            @RequestParam(required = false) String direction,
+            HttpServletRequest request) {
         return rstRepository.listApproved(
                 principal.realCcgid(),
                 new RepositoryListQuery(
@@ -145,7 +148,7 @@ public class GovernanceController {
                         toolkitName,
                         carrier,
                         site,
-                        customerCountry,
+                        RawQueryParameters.values(request, "customerCountry"),
                         region,
                         cluster,
                         sizingMonth,
@@ -171,7 +174,6 @@ public class GovernanceController {
             @RequestParam(required = false) String toolkitName,
             @RequestParam(required = false) String carrier,
             @RequestParam(required = false) String site,
-            @RequestParam(required = false) List<String> customerCountry,
             @RequestParam(required = false) List<String> region,
             @RequestParam(required = false) List<String> cluster,
             @RequestParam(required = false) String sizingMonth,
@@ -182,7 +184,8 @@ public class GovernanceController {
                     @DateTimeFormat(iso = DateTimeFormat.ISO.DATE)
                     LocalDate validatedTo,
             @RequestParam(required = false) String sort,
-            @RequestParam(required = false) String direction) {
+            @RequestParam(required = false) String direction,
+            HttpServletRequest request) {
         return excelResponse(
                 excel.exportRepository(rstRepository.listApprovedAll(
                         principal.realCcgid(),
@@ -194,7 +197,7 @@ public class GovernanceController {
                                 toolkitName,
                                 carrier,
                                 site,
-                                customerCountry,
+                                RawQueryParameters.values(request, "customerCountry"),
                                 region,
                                 cluster,
                                 sizingMonth,
