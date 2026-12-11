@@ -5,6 +5,7 @@ import java.util.UUID;
 
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Size;
 
 /**
  * Support item write payload. Server derives annual multiplier from frequency.
@@ -15,7 +16,7 @@ public record SupportItemRequest(
         @NotBlank String activity,
         @NotBlank String frequencyCode,
         @NotNull BigDecimal volume,
-        @NotBlank String unitOfMeasure,
+        @NotBlank @Size(max = 40) String unitOfMeasure,
         @NotNull BigDecimal workloadPerUnitMinutes,
         String comments) {
 }

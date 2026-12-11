@@ -8,13 +8,19 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
-import java.util.Set;
 
 import org.apache.poi.ss.usermodel.Cell;
 import org.apache.poi.ss.usermodel.DataFormatter;
+import org.apache.poi.ss.usermodel.DataValidation;
+import org.apache.poi.ss.usermodel.DataValidationConstraint;
+import org.apache.poi.ss.usermodel.Name;
 import org.apache.poi.ss.usermodel.Row;
 import org.apache.poi.ss.usermodel.Sheet;
+import org.apache.poi.ss.usermodel.SheetVisibility;
 import org.apache.poi.ss.usermodel.Workbook;
+import org.apache.poi.ss.util.CellRangeAddressList;
+import org.apache.poi.xssf.usermodel.XSSFDataValidationHelper;
+import org.apache.poi.xssf.usermodel.XSSFSheet;
 import org.apache.poi.xssf.usermodel.XSSFWorkbook;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Component;
@@ -34,19 +40,56 @@ public class SupportExcelService {
             "Category", "Activity", "Frequency", "Volume", "UOM", "Minutes", "Comments");
     private static final List<String> REQUIRED = List.of(
             "category", "activity", "frequency", "volume", "uom", "minutes");
-    private static final Set<String> UOMS = Set.of(
-            "Cases", "Packs", "Queries", "Sessions", "Emails", "Tickets",
-            "Calls", "Documents", "Hours", "Other");
+    private static final int UOM_MAX_LENGTH = 40;
+    private static final int CATEGORY_COLUMN = 0;
+    private static final int FREQUENCY_COLUMN = 2;
+    /** Last 0-based row that carries a dropdown (Excel row 501). */
+    private static final int TEMPLATE_LAST_ROW = 500;
+    private static final String CATEGORY_SHEET = "Categories";
+    private static final String CATEGORY_RANGE = "SupportCategories";
+    private static final String[] FREQUENCY_LABELS = {"Daily", "Weekly", "Monthly"};
 
     private final DataFormatter formatter = new DataFormatter(Locale.ROOT);
 
     /**
-     * Blank template used when SharePoint Graph is off.
+     * Header workbook used when seeding SharePoint.
+     * The download endpoint uses {@link #exportTemplate(List)} with the live catalog.
      *
      * @return xlsx bytes
      */
     public byte[] exportBlank() {
-        return ExcelSheets.write("Production Support", HEADERS, List.of());
+        return exportTemplate(List.of());
+    }
+
+    /**
+     * Blank template whose Category dropdown is the catalog at call time.
+     * Frequency is Daily, Weekly, or Monthly. The category list sits on a hidden sheet
+     * because an inline Excel list is limited to 255 characters.
+     *
+     * @param categoryNames active category names, in catalog order
+     * @return xlsx bytes
+     */
+    public byte[] exportTemplate(List<String> categoryNames) {
+        List<String> categories = categoryNames == null ? List.of() : categoryNames.stream()
+                .map(name -> name == null ? "" : name.trim())
+                .filter(name -> !name.isEmpty())
+                .toList();
+        try (XSSFWorkbook workbook = new XSSFWorkbook()) {
+            ExcelSheets.writeSheet(workbook, "Production Support", HEADERS, List.of());
+            XSSFSheet sheet = workbook.getSheet("Production Support");
+            sheet.setColumnWidth(CATEGORY_COLUMN, Math.max(sheet.getColumnWidth(CATEGORY_COLUMN), 24 * 256));
+            sheet.setColumnWidth(FREQUENCY_COLUMN, Math.max(sheet.getColumnWidth(FREQUENCY_COLUMN), 14 * 256));
+            XSSFDataValidationHelper helper = new XSSFDataValidationHelper(sheet);
+            addListValidation(sheet, helper, helper.createExplicitListConstraint(FREQUENCY_LABELS), FREQUENCY_COLUMN);
+            if (!categories.isEmpty()) {
+                writeCategoryList(workbook, categories);
+                addListValidation(
+                        sheet, helper, helper.createFormulaListConstraint(CATEGORY_RANGE), CATEGORY_COLUMN);
+            }
+            return ExcelSheets.bytes(workbook);
+        } catch (IOException ex) {
+            throw conflict("excel-export-failed", "Unable to export Excel: " + ex.getMessage());
+        }
     }
 
     /**
@@ -101,7 +144,7 @@ public class SupportExcelService {
                     throw conflict("invalid-excel", "Row " + displayRow + ": " + ex.getMessage());
                 }
                 BigDecimal volume = requireDecimal(excelRow, headers.get("volume"), displayRow, "Volume");
-                String uom = canonicalizeUom(requireText(excelRow, headers.get("uom"), displayRow, "UOM"), displayRow);
+                String uom = requireUom(requireText(excelRow, headers.get("uom"), displayRow, "UOM"), displayRow);
                 BigDecimal minutes = requireDecimal(excelRow, headers.get("minutes"), displayRow, "Minutes");
                 String comments = headers.containsKey("comments")
                         ? cell(excelRow, headers.get("comments"))
@@ -208,15 +251,14 @@ public class SupportExcelService {
         }
     }
 
-    private String canonicalizeUom(String raw, int displayRow) {
-        for (String allowed : UOMS) {
-            if (allowed.equalsIgnoreCase(raw.trim())) {
-                return allowed;
-            }
+    private String requireUom(String raw, int displayRow) {
+        String value = raw.trim();
+        if (value.length() > UOM_MAX_LENGTH) {
+            throw conflict(
+                    "invalid-excel",
+                    "Row " + displayRow + ": UOM must be 40 characters or fewer.");
         }
-        throw conflict(
-                "invalid-excel",
-                "Row " + displayRow + ": UOM must be one of " + String.join(", ", UOMS) + ".");
+        return value;
     }
 
     private String cell(Row row, Integer index) {
@@ -236,6 +278,29 @@ public class SupportExcelService {
 
     private static String decimal(BigDecimal value) {
         return value == null ? "" : value.stripTrailingZeros().toPlainString();
+    }
+
+    private static void writeCategoryList(XSSFWorkbook workbook, List<String> categories) {
+        XSSFSheet hidden = workbook.createSheet(CATEGORY_SHEET);
+        for (int i = 0; i < categories.size(); i++) {
+            hidden.createRow(i).createCell(0).setCellValue(categories.get(i));
+        }
+        Name range = workbook.createName();
+        range.setNameName(CATEGORY_RANGE);
+        range.setRefersToFormula(CATEGORY_SHEET + "!$A$1:$A$" + categories.size());
+        workbook.setSheetVisibility(workbook.getSheetIndex(hidden), SheetVisibility.VERY_HIDDEN);
+    }
+
+    private static void addListValidation(
+            XSSFSheet sheet,
+            XSSFDataValidationHelper helper,
+            DataValidationConstraint constraint,
+            int column) {
+        CellRangeAddressList range = new CellRangeAddressList(1, TEMPLATE_LAST_ROW, column, column);
+        DataValidation validation = helper.createValidation(constraint, range);
+        validation.setEmptyCellAllowed(true);
+        validation.setShowErrorBox(true);
+        sheet.addValidationData(validation);
     }
 
     private static ApiException conflict(String code, String detail) {

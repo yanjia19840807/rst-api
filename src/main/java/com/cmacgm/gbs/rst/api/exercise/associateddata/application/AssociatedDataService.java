@@ -50,6 +50,7 @@ import com.cmacgm.gbs.rst.api.exercise.domain.RstExercise;
 import com.cmacgm.gbs.rst.api.exercise.persistence.RstExerciseRepository;
 import com.cmacgm.gbs.rst.api.exercise.scenario.application.ResultClearScope;
 import com.cmacgm.gbs.rst.api.exercise.scenario.application.ScenarioCommitService;
+import com.cmacgm.gbs.rst.api.supportcategory.api.dto.SupportCategoryOption;
 import com.cmacgm.gbs.rst.api.supportcategory.application.SupportCategoryService;
 import com.cmacgm.gbs.rst.api.supportcategory.application.SupportCategoryService.ResolvedCategory;
 import org.springframework.http.HttpStatus;
@@ -289,12 +290,16 @@ public class AssociatedDataService {
     }
 
     /**
-     * Downloads the Production Support Excel template.
+     * Builds the Production Support Excel template from the categories enabled right now.
+     * The SharePoint copy is not read.
      */
     @Transactional(readOnly = true)
     public byte[] exportSupportTemplate(String ownerCcgid, UUID exerciseId) {
         exercises.requireOwned(ownerCcgid, exerciseId);
-        return importTemplates.download(ImportTemplateService.Kind.SUPPORT);
+        List<String> categoryNames = supportCategories.listActive().stream()
+                .map(SupportCategoryOption::name)
+                .toList();
+        return supportExcel.exportTemplate(categoryNames);
     }
 
     /**

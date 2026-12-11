@@ -91,7 +91,7 @@ public class ExerciseProductionSupportItem {
         item.activity = activity;
         item.frequencyCode = SupportWorkloadMath.canonicalFrequency(frequencyCode);
         item.volume = volume;
-        item.unitOfMeasure = unitOfMeasure;
+        item.unitOfMeasure = normalizeUom(unitOfMeasure);
         item.workloadPerUnitMinutes = workloadPerUnitMinutes;
         item.comments = comments;
         return item;
@@ -140,7 +140,7 @@ public class ExerciseProductionSupportItem {
         this.activity = activity;
         this.frequencyCode = SupportWorkloadMath.canonicalFrequency(frequencyCode);
         this.volume = volume;
-        this.unitOfMeasure = unitOfMeasure;
+        this.unitOfMeasure = normalizeUom(unitOfMeasure);
         this.workloadPerUnitMinutes = workloadPerUnitMinutes;
         this.comments = comments;
     }
@@ -150,6 +150,10 @@ public class ExerciseProductionSupportItem {
      */
     public void softDelete(String actorCcgid, Instant now) {
         this.deleted = true;
+    }
+
+    private static String normalizeUom(String unitOfMeasure) {
+        return unitOfMeasure == null ? "" : unitOfMeasure.trim();
     }
 
     public UUID getId() { return id; }

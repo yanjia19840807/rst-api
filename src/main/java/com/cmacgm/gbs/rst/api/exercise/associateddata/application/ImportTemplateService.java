@@ -67,13 +67,15 @@ public class ImportTemplateService {
     }
 
     /**
-     * Downloads a template. Uses SharePoint when Graph is configured; otherwise a local blank.
+     * Downloads a Calendar or Volume template from SharePoint when Graph is configured,
+     * otherwise generates it. Production Support is never read from SharePoint; the
+     * exercise download builds that file from the live category catalog.
      *
      * @param kind template kind
      * @return xlsx bytes
      */
     public byte[] download(Kind kind) {
-        if (graphProperties.hasCredentials()) {
+        if (kind != Kind.SUPPORT && graphProperties.hasCredentials()) {
             return graph.getFileBytes(sharePoint.templateFolder(), kind.fileName());
         }
         return generate(kind);
