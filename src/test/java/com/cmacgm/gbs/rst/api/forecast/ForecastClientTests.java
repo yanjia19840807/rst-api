@@ -32,6 +32,23 @@ class ForecastClientTests {
         assertThat(exception.status()).isEqualTo(HttpStatus.BAD_GATEWAY);
         assertThat(exception.code()).isEqualTo("forecast-service-error");
         assertThat(exception.getMessage()).contains("HTTP 500");
+        assertThat(exception.getMessage()).doesNotContain("Traceback");
+    }
+
+    @Test
+    void includesUpstreamTraceOnlyWhenExposeEnabled() {
+        String body = """
+                {"type":"forecast-internal-error","detail":"RuntimeError: secret-bug","trace":"Traceback (most recent call last):\\n  File \\"forecast_service.py\\", line 10, in forecast_monthly\\nRuntimeError: secret-bug"}
+                """;
+
+        ApiException hidden = ForecastClient.translate(response(500, body), false);
+        ApiException shown = ForecastClient.translate(response(500, body), true);
+
+        assertThat(hidden.getMessage()).contains("RuntimeError: secret-bug");
+        assertThat(hidden.getMessage()).doesNotContain("forecast_service.py");
+        assertThat(shown.getMessage()).contains("RuntimeError: secret-bug");
+        assertThat(shown.getMessage()).contains("forecast_service.py");
+        assertThat(shown.status()).isEqualTo(HttpStatus.BAD_GATEWAY);
     }
 
     private static RestClientResponseException response(int status, String body) {

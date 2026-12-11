@@ -4,6 +4,8 @@
 # Timesheet sync: SharePoint library Timesheet / 4.RST/3.Production via Microsoft Graph
 
 app:
+  errors:
+    expose-stacktrace: true
   cors:
     allowed-origins: https://rightsizingtool-dev.cma-cgm.com,http://localhost:5173,http://127.0.0.1:5173
   security:
@@ -61,3 +63,4 @@ mail:
 
 forecast:
   base-url: http://rst-forecast-svc.rightsizingtool-dev.svc.cluster.local:8000
+  expose-upstream-errors: true

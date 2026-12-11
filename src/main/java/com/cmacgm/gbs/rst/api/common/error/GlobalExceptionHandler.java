@@ -1,5 +1,7 @@
 package com.cmacgm.gbs.rst.api.common.error;
 
+import java.io.PrintWriter;
+import java.io.StringWriter;
 import java.net.URI;
 import java.util.Map;
 import java.util.stream.Collectors;
@@ -7,16 +9,32 @@ import java.util.stream.Collectors;
 import jakarta.servlet.http.HttpServletRequest;
 
 import com.cmacgm.gbs.rst.api.tms.domain.TmsStateException;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.dao.OptimisticLockingFailureException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ProblemDetail;
+import org.springframework.security.access.AccessDeniedException;
+import org.springframework.security.core.AuthenticationException;
+import org.springframework.web.ErrorResponse;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 
 @RestControllerAdvice
 public class GlobalExceptionHandler {
+
+    private static final Logger log = LoggerFactory.getLogger(GlobalExceptionHandler.class);
+    private static final int TRACE_LIMIT = 8_000;
+
+    private final boolean exposeStacktrace;
+
+    public GlobalExceptionHandler(
+            @Value("${app.errors.expose-stacktrace:false}") boolean exposeStacktrace) {
+        this.exposeStacktrace = exposeStacktrace;
+    }
 
     @ExceptionHandler(ApiException.class)
     ProblemDetail handleApiException(ApiException exception, HttpServletRequest request) {
@@ -71,6 +89,33 @@ public class GlobalExceptionHandler {
                 request);
     }
 
+    /**
+     * Unexpected failures on every endpoint. Dev and UAT add the stack trace.
+     * Spring MVC and security errors keep the status they already have.
+     */
+    @ExceptionHandler(Exception.class)
+    ProblemDetail handleUnexpected(Exception exception, HttpServletRequest request) throws Exception {
+        if (exception instanceof ErrorResponse
+                || exception instanceof AccessDeniedException
+                || exception instanceof AuthenticationException) {
+            throw exception;
+        }
+        log.error("Unhandled error {} {}", request.getMethod(), request.getRequestURI(), exception);
+        String detail = exposeStacktrace
+                ? exception.getClass().getSimpleName() + ": " + exception.getMessage()
+                : "An unexpected error occurred.";
+        ProblemDetail problem = problem(
+                HttpStatus.INTERNAL_SERVER_ERROR,
+                "internal-error",
+                "Internal Server Error",
+                detail,
+                request);
+        if (exposeStacktrace) {
+            problem.setProperty("trace", stackTrace(exception));
+        }
+        return problem;
+    }
+
     @ExceptionHandler(OptimisticLockingFailureException.class)
     ProblemDetail handleOptimisticLock(
             OptimisticLockingFailureException exception,
@@ -94,5 +139,12 @@ public class GlobalExceptionHandler {
         problem.setType(URI.create("https://rst.cmacgm.com/problems/" + code));
         problem.setInstance(URI.create(request.getRequestURI()));
         return problem;
+    }
+
+    private static String stackTrace(Throwable exception) {
+        StringWriter writer = new StringWriter();
+        exception.printStackTrace(new PrintWriter(writer));
+        String text = writer.toString().trim();
+        return text.length() <= TRACE_LIMIT ? text : text.substring(0, TRACE_LIMIT) + "…";
     }
 }

@@ -11,6 +11,7 @@ import org.springframework.boot.context.properties.ConfigurationProperties;
  * @param enabled when false, forecast endpoints return forecast-disabled
  * @param confidenceLevel prediction interval level
  * @param apiKey shared secret sent as {@code X-API-Key}; blank disables the header
+ * @param exposeUpstreamErrors when true, a forecast failure keeps the upstream traceback
  */
 @ConfigurationProperties(prefix = "forecast")
 public record ForecastProperties(
@@ -19,7 +20,8 @@ public record ForecastProperties(
         int readTimeoutMs,
         boolean enabled,
         double confidenceLevel,
-        String apiKey) {
+        String apiKey,
+        boolean exposeUpstreamErrors) {
 
     /**
      * Defaults for local development.
@@ -33,6 +35,7 @@ public record ForecastProperties(
                 60_000,
                 true,
                 0.95,
-                "");
+                "",
+                false);
     }
 }

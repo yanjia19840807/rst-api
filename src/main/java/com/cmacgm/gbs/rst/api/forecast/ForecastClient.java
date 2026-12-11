@@ -26,7 +26,10 @@ import org.springframework.web.client.RestClientResponseException;
 @Component
 public class ForecastClient {
 
+    private static final int EXPOSED_ERROR_LIMIT = 8_000;
+
     private final RestClient restClient;
+    private final boolean exposeUpstreamErrors;
 
     /**
      * Creates the forecast client.
@@ -53,6 +56,7 @@ public class ForecastClient {
             builder.defaultHeader("X-API-Key", apiKey.trim());
         }
         this.restClient = builder.build();
+        this.exposeUpstreamErrors = properties.exposeUpstreamErrors();
     }
 
     /**
@@ -106,7 +110,7 @@ public class ForecastClient {
             }
             return response;
         } catch (RestClientResponseException ex) {
-            throw translate(ex);
+            throw translate(ex, exposeUpstreamErrors);
         } catch (RestClientException ex) {
             throw new ApiException(
                     HttpStatus.BAD_GATEWAY,
@@ -117,20 +121,83 @@ public class ForecastClient {
 
     /**
      * A 422 from rst-forecast is an input error. Its detail is shown as-is.
-     * Other responses stay a gateway error.
+     * Other responses stay a gateway error. Dev and UAT keep the upstream traceback.
      */
     static ApiException translate(RestClientResponseException ex) {
-        String detail = unprocessableDetail(ex.getStatusCode().value(), ex.getResponseBodyAsString());
+        return translate(ex, false);
+    }
+
+    static ApiException translate(RestClientResponseException ex, boolean exposeUpstreamErrors) {
+        String body = ex.getResponseBodyAsString();
+        String detail = unprocessableDetail(ex.getStatusCode().value(), body);
         if (detail != null) {
             return new ApiException(HttpStatus.UNPROCESSABLE_CONTENT, "forecast-input-error", detail);
         }
+        String shown = exposeUpstreamErrors ? exposedError(body) : publicError(body);
         return new ApiException(
                 HttpStatus.BAD_GATEWAY,
                 "forecast-service-error",
                 "Forecast service rejected the request: HTTP "
                         + ex.getStatusCode().value()
                         + " "
-                        + truncate(ex.getResponseBodyAsString()));
+                        + shown);
+    }
+
+    /**
+     * Pre and prod keep a short message. A traceback in the body is dropped.
+     */
+    private static String publicError(String body) {
+        if (body == null || body.isBlank()) {
+            return "";
+        }
+        try {
+            JsonNode root = JsonMapper.builder().build().readTree(body);
+            if (text(root.get("trace")) != null) {
+                String detail = text(root.get("detail"));
+                return truncate(detail == null ? "Internal Server Error" : detail);
+            }
+        } catch (RuntimeException ignored) {
+            // Plain text. Fall through.
+        }
+        return truncate(body);
+    }
+
+    /**
+     * Detail plus traceback from a test-environment forecast failure.
+     * Plain-text bodies are kept as-is. Both are capped.
+     */
+    private static String exposedError(String body) {
+        if (body == null || body.isBlank()) {
+            return "";
+        }
+        try {
+            JsonNode root = JsonMapper.builder().build().readTree(body);
+            String detail = text(root.get("detail"));
+            String trace = text(root.get("trace"));
+            if (trace != null) {
+                return cap(detail == null ? trace : detail + "\n" + trace);
+            }
+            if (detail != null) {
+                return cap(detail);
+            }
+        } catch (RuntimeException ignored) {
+            // Not JSON. Show the raw body.
+        }
+        return cap(body.trim());
+    }
+
+    private static String text(JsonNode node) {
+        if (node == null || !node.isString()) {
+            return null;
+        }
+        String value = node.asString().trim();
+        return value.isEmpty() ? null : value;
+    }
+
+    private static String cap(String value) {
+        return value.length() <= EXPOSED_ERROR_LIMIT
+                ? value
+                : value.substring(0, EXPOSED_ERROR_LIMIT) + "…";
     }
 
     private static String unprocessableDetail(int status, String body) {
