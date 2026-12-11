@@ -16,7 +16,9 @@ import java.util.UUID;
 import com.cmacgm.gbs.rst.api.common.paging.PageResponse;
 import com.cmacgm.gbs.rst.api.delegation.api.dto.DelegationCandidateView;
 import com.cmacgm.gbs.rst.api.delegation.application.DelegationService;
+import com.cmacgm.gbs.rst.api.security.RstAuthenticationToken;
 import com.cmacgm.gbs.rst.api.security.RstPrincipal;
+import com.cmacgm.gbs.rst.api.security.sso.SsoSessions;
 import com.jayway.jsonpath.JsonPath;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -25,6 +27,11 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.mock.web.MockHttpSession;
+import org.springframework.security.core.authority.SimpleGrantedAuthority;
+import org.springframework.security.core.context.SecurityContext;
+import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.security.web.context.HttpSessionSecurityContextRepository;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.web.servlet.MockMvc;
 
@@ -553,6 +560,198 @@ class DelegationApiIntegrationTests {
     }
 
     @Test
+    void stopDelegationLeavesTheSignedInUserOnTheSameSession() throws Exception {
+        UUID position = insertOpenDelegation("SUPERVISOR001", "SUPERVISOR003", "SUPERVISOR", "POS-SUP-001");
+        UUID agentPosition = insertOpenDelegation("AGENT010", "SUPERVISOR003", "AGENT", "POS-AGT-010");
+        UUID impersonation = insertOpenDelegation("SUPERVISOR001", "SUPERVISOR003", "SUPERVISOR", null);
+        MockHttpSession session = loginSession(signedInSupervisor());
+
+        mockMvc.perform(get("/api/v1/me")
+                        .session(session)
+                        .header("X-Rst-Delegation-Id", position.toString()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.ccgid").value("SUPERVISOR003"))
+                .andExpect(jsonPath("$.delegationId").value(position.toString()))
+                .andExpect(jsonPath("$.delegatedPositionId").value("POS-SUP-001"))
+                .andExpect(jsonPath("$.roles[0]").value("SUPERVISOR"));
+        assertThat(storedPrincipal(session).isDelegated()).isFalse();
+        assertThat(storedPrincipal(session).ccgid()).isEqualTo("SUPERVISOR003");
+
+        mockMvc.perform(post("/api/v1/delegations")
+                        .session(session)
+                        .header("X-Rst-Delegation-Id", position.toString())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"delegateCcgids\":[\"AGENT010\"]}"))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.type")
+                        .value("https://rst.cmacgm.com/problems/delegation-write-forbidden"));
+        assertThat(storedPrincipal(session).isDelegated()).isFalse();
+
+        mockMvc.perform(get("/api/v1/me").session(session))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.ccgid").value("SUPERVISOR003"))
+                .andExpect(jsonPath("$.actor.ccgid").value("SUPERVISOR003"))
+                .andExpect(jsonPath("$.delegationId").value(nullValue()))
+                .andExpect(jsonPath("$.delegatedPositionId").value(nullValue()))
+                .andExpect(jsonPath("$.roles[0]").value("SUPERVISOR"));
+
+        mockMvc.perform(get("/api/v1/me")
+                        .session(session)
+                        .header("X-Rst-Delegation-Id", "   "))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.delegationId").value(nullValue()))
+                .andExpect(jsonPath("$.ccgid").value("SUPERVISOR003"));
+
+        mockMvc.perform(get("/api/v1/me")
+                        .session(session)
+                        .header("X-Rst-Delegation-Id", agentPosition.toString()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.ccgid").value("SUPERVISOR003"))
+                .andExpect(jsonPath("$.delegationId").value(agentPosition.toString()))
+                .andExpect(jsonPath("$.delegatedPositionId").value("POS-AGT-010"))
+                .andExpect(jsonPath("$.roles[0]").value("AGENT"));
+        assertThat(storedPrincipal(session).ccgid()).isEqualTo("SUPERVISOR003");
+        assertThat(storedPrincipal(session).roles()).containsExactly("SUPERVISOR");
+
+        mockMvc.perform(get("/api/v1/me").session(session))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.roles[0]").value("SUPERVISOR"))
+                .andExpect(jsonPath("$.delegatedPositionId").value(nullValue()))
+                .andExpect(jsonPath("$.delegationId").value(nullValue()));
+
+        mockMvc.perform(get("/api/v1/me")
+                        .session(session)
+                        .header("X-Rst-Delegation-Id", impersonation.toString()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.ccgid").value("SUPERVISOR001"))
+                .andExpect(jsonPath("$.actor.ccgid").value("SUPERVISOR003"))
+                .andExpect(jsonPath("$.delegationId").value(impersonation.toString()))
+                .andExpect(jsonPath("$.delegatedPositionId").value(nullValue()));
+        assertThat(storedPrincipal(session).ccgid()).isEqualTo("SUPERVISOR003");
+        assertThat(storedPrincipal(session).isDelegated()).isFalse();
+
+        mockMvc.perform(get("/api/v1/me").session(session))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.ccgid").value("SUPERVISOR003"))
+                .andExpect(jsonPath("$.actor.ccgid").value("SUPERVISOR003"))
+                .andExpect(jsonPath("$.delegationId").value(nullValue()));
+
+        mockMvc.perform(get("/api/v1/me")
+                        .session(session)
+                        .header("X-Rst-Delegation-Id", position.toString()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.delegatedPositionId").value("POS-SUP-001"))
+                .andExpect(jsonPath("$.ccgid").value("SUPERVISOR003"));
+        mockMvc.perform(get("/api/v1/me").session(session))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.ccgid").value("SUPERVISOR003"))
+                .andExpect(jsonPath("$.delegationId").value(nullValue()));
+    }
+
+    @Test
+    void inactiveOrUnknownDelegationDoesNotStickToTheSession() throws Exception {
+        UUID id = insertOpenDelegation("SUPERVISOR001", "SUPERVISOR003", "SUPERVISOR", "POS-SUP-001");
+        MockHttpSession session = loginSession(signedInSupervisor());
+
+        mockMvc.perform(get("/api/v1/me")
+                        .session(session)
+                        .header("X-Rst-Delegation-Id", id.toString()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.delegationId").value(id.toString()));
+        assertThat(storedPrincipal(session).isDelegated()).isFalse();
+
+        mockMvc.perform(post("/api/v1/delegations/{id}/revoke", id)
+                        .header("X-Dev-Ccgid", "SUPERVISOR001")
+                        .header("X-Dev-Role", "SUPERVISOR"))
+                .andExpect(status().isOk());
+
+        mockMvc.perform(get("/api/v1/me")
+                        .session(session)
+                        .header("X-Rst-Delegation-Id", id.toString()))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.type")
+                        .value("https://rst.cmacgm.com/problems/delegation-inactive"));
+        assertThat(storedPrincipal(session).isDelegated()).isFalse();
+        assertThat(storedPrincipal(session).ccgid()).isEqualTo("SUPERVISOR003");
+
+        mockMvc.perform(get("/api/v1/me").session(session))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.ccgid").value("SUPERVISOR003"))
+                .andExpect(jsonPath("$.delegationId").value(nullValue()));
+
+        mockMvc.perform(get("/api/v1/me")
+                        .session(session)
+                        .header("X-Rst-Delegation-Id", "not-a-uuid"))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.type")
+                        .value("https://rst.cmacgm.com/problems/delegation-inactive"));
+
+        mockMvc.perform(get("/api/v1/me")
+                        .session(session)
+                        .header("X-Rst-Delegation-Id", UUID.randomUUID().toString()))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.type")
+                        .value("https://rst.cmacgm.com/problems/delegation-inactive"));
+
+        mockMvc.perform(get("/api/v1/me").session(session))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.ccgid").value("SUPERVISOR003"))
+                .andExpect(jsonPath("$.roles[0]").value("SUPERVISOR"))
+                .andExpect(jsonPath("$.delegationId").value(nullValue()))
+                .andExpect(jsonPath("$.delegatedPositionId").value(nullValue()));
+    }
+
+    @Test
+    void poisonedDelegationSessionReturnsToTheSignedInUser() throws Exception {
+        RstPrincipal signedIn = signedInSupervisor();
+        RstPrincipal stuck = new RstPrincipal(
+                "SUPERVISOR001",
+                "Test Supervisor",
+                "supervisor001@cma-cgm.com",
+                Set.of("AGENT"),
+                Set.of(),
+                "GBS INDIA",
+                "SUPERVISOR003",
+                "Peer Supervisor",
+                UUID.randomUUID(),
+                "POS-AGT-010");
+        SecurityContext context = SecurityContextHolder.createEmptyContext();
+        context.setAuthentication(new RstAuthenticationToken(
+                stuck,
+                "sso",
+                List.of(new SimpleGrantedAuthority("ROLE_AGENT"))));
+        MockHttpSession session = new MockHttpSession();
+        session.setAttribute(HttpSessionSecurityContextRepository.SPRING_SECURITY_CONTEXT_KEY, context);
+        session.setAttribute(SsoSessions.PRINCIPAL, signedIn);
+
+        mockMvc.perform(get("/api/v1/me").session(session))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.ccgid").value("SUPERVISOR003"))
+                .andExpect(jsonPath("$.roles[0]").value("SUPERVISOR"))
+                .andExpect(jsonPath("$.delegationId").value(nullValue()))
+                .andExpect(jsonPath("$.delegatedPositionId").value(nullValue()));
+        assertThat(storedPrincipal(session).isDelegated()).isFalse();
+        assertThat(storedPrincipal(session).ccgid()).isEqualTo("SUPERVISOR003");
+
+        UUID id = insertOpenDelegation("AGENT010", "SUPERVISOR003", "AGENT", "POS-AGT-010");
+        mockMvc.perform(get("/api/v1/me")
+                        .session(session)
+                        .header("X-Rst-Delegation-Id", id.toString()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.ccgid").value("SUPERVISOR003"))
+                .andExpect(jsonPath("$.delegatedPositionId").value("POS-AGT-010"))
+                .andExpect(jsonPath("$.roles[0]").value("AGENT"));
+        assertThat(storedPrincipal(session).isDelegated()).isFalse();
+        assertThat(storedPrincipal(session).roles()).containsExactly("SUPERVISOR");
+
+        mockMvc.perform(get("/api/v1/me").session(session))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.ccgid").value("SUPERVISOR003"))
+                .andExpect(jsonPath("$.roles[0]").value("SUPERVISOR"))
+                .andExpect(jsonPath("$.delegationId").value(nullValue()));
+    }
+
+    @Test
     void supervisorCanRevokeCoverageOnAPositionInScope() throws Exception {
         insertParent("POS-AGT-010", "AGENT", "POS-SUP-001", "SUPERVISOR");
         UUID id = UUID.randomUUID();
@@ -578,6 +777,58 @@ class DelegationApiIntegrationTests {
                         .header("X-Dev-Role", "SUPERVISOR"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.status").value("REVOKED"));
+    }
+
+    private UUID insertOpenDelegation(
+            String delegatorCcgid, String delegateCcgid, String roles, String positionId) {
+        UUID id = UUID.randomUUID();
+        jdbcTemplate.update(
+                """
+                insert into rst_delegation (
+                    id, delegator_ccgid, delegator_name, delegate_ccgid, delegate_name,
+                    delegator_roles, delegator_center, status, subject_position_id,
+                    assigned_by_ccgid, assigned_by_name, created_at)
+                values (?, ?, ?, ?, ?, ?, 'GBS INDIA', 'ACTIVE', ?, ?, ?, ?)
+                """,
+                id,
+                delegatorCcgid,
+                delegatorCcgid,
+                delegateCcgid,
+                delegateCcgid,
+                roles,
+                positionId,
+                delegatorCcgid,
+                delegatorCcgid,
+                Instant.now());
+        return id;
+    }
+
+    private static RstPrincipal signedInSupervisor() {
+        return new RstPrincipal(
+                "SUPERVISOR003",
+                "Peer Supervisor",
+                "supervisor003@cma-cgm.com",
+                Set.of("SUPERVISOR"),
+                Set.of("TIMESHEET", "SELF"),
+                "GBS INDIA");
+    }
+
+    private static MockHttpSession loginSession(RstPrincipal signedIn) {
+        SecurityContext context = SecurityContextHolder.createEmptyContext();
+        context.setAuthentication(new RstAuthenticationToken(
+                signedIn,
+                "sso",
+                signedIn.roles().stream().map(role -> new SimpleGrantedAuthority("ROLE_" + role)).toList()));
+        MockHttpSession session = new MockHttpSession();
+        session.setAttribute(HttpSessionSecurityContextRepository.SPRING_SECURITY_CONTEXT_KEY, context);
+        session.setAttribute(SsoSessions.PRINCIPAL, signedIn);
+        return session;
+    }
+
+    private static RstPrincipal storedPrincipal(MockHttpSession session) {
+        SecurityContext context = (SecurityContext) session.getAttribute(
+                HttpSessionSecurityContextRepository.SPRING_SECURITY_CONTEXT_KEY);
+        return ((RstAuthenticationToken) context.getAuthentication()).getPrincipal();
     }
 
     private void insertPerson(String ccgid, String name, String center) {

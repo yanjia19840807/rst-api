@@ -19,18 +19,21 @@ import com.cmacgm.gbs.rst.api.delegation.application.DelegationService;
 import com.cmacgm.gbs.rst.api.delegation.domain.Delegation;
 import com.cmacgm.gbs.rst.api.security.RstAuthenticationToken;
 import com.cmacgm.gbs.rst.api.security.RstPrincipal;
+import com.cmacgm.gbs.rst.api.security.sso.SsoSessions;
 import com.cmacgm.gbs.rst.api.workforce.WorkforceRead;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ProblemDetail;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
+import org.springframework.security.core.context.SecurityContext;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.stereotype.Component;
 import org.springframework.web.filter.OncePerRequestFilter;
 
 /**
  * Rebuilds the security principal when {@code X-Rst-Delegation-Id} is present.
+ * The signed-in principal stays in the HTTP session. Delegation applies only to this request.
  */
 @Component
 public class DelegationAuthenticationFilter extends OncePerRequestFilter {
@@ -55,15 +58,14 @@ public class DelegationAuthenticationFilter extends OncePerRequestFilter {
             HttpServletRequest request,
             HttpServletResponse response,
             FilterChain filterChain) throws ServletException, IOException {
-        String raw = request.getHeader(HEADER);
-        if (raw == null || raw.isBlank()) {
+        RstAuthenticationToken signedIn = signedInToken(request);
+        if (signedIn == null) {
             filterChain.doFilter(request, response);
             return;
         }
-        var authentication = SecurityContextHolder.getContext().getAuthentication();
-        if (!(authentication instanceof RstAuthenticationToken token)
-                || !(token.getPrincipal() instanceof RstPrincipal principal)
-                || principal.isDelegated()) {
+        RstPrincipal principal = signedIn.getPrincipal();
+        String raw = request.getHeader(HEADER);
+        if (raw == null || raw.isBlank()) {
             filterChain.doFilter(request, response);
             return;
         }
@@ -76,17 +78,53 @@ public class DelegationAuthenticationFilter extends OncePerRequestFilter {
         }
         try {
             Delegation delegation = delegations.requireUsable(delegationId, principal.realCcgid());
-            RstPrincipal effective = effectivePrincipal(principal, delegation);
-            var authorities = effective.roles().stream()
-                    .map(role -> new SimpleGrantedAuthority("ROLE_" + role.toUpperCase(Locale.ROOT)))
-                    .toList();
-            SecurityContextHolder.getContext().setAuthentication(
-                    new RstAuthenticationToken(effective, token.getCredentials(), authorities));
+            applyForThisRequest(signedIn, effectivePrincipal(principal, delegation));
         } catch (ApiException exception) {
             writeProblem(request, response, exception);
             return;
         }
         filterChain.doFilter(request, response);
+    }
+
+    /**
+     * The session context is the signed-in user. A previous delegation must not stay there:
+     * {@code setAuthentication} on that object would keep the delegate signed in after the header is gone.
+     *
+     * @param request current request
+     * @return signed-in authentication, or null when this request has no RST user to delegate
+     */
+    private RstAuthenticationToken signedInToken(HttpServletRequest request) {
+        var authentication = SecurityContextHolder.getContext().getAuthentication();
+        if (!(authentication instanceof RstAuthenticationToken token)
+                || !(token.getPrincipal() instanceof RstPrincipal principal)) {
+            return null;
+        }
+        if (!principal.isDelegated()) {
+            return token;
+        }
+        RstPrincipal signedIn = SsoSessions.current(request);
+        if (signedIn == null) {
+            return null;
+        }
+        SsoSessions.apply(signedIn);
+        var restored = SecurityContextHolder.getContext().getAuthentication();
+        return restored instanceof RstAuthenticationToken restoredToken ? restoredToken : null;
+    }
+
+    /**
+     * Installs the delegate on a new context so the session keeps the signed-in user.
+     *
+     * @param signedIn signed-in authentication
+     * @param effective delegate for this request
+     */
+    private static void applyForThisRequest(RstAuthenticationToken signedIn, RstPrincipal effective) {
+        var authorities = effective.roles().stream()
+                .map(role -> new SimpleGrantedAuthority("ROLE_" + role.toUpperCase(Locale.ROOT)))
+                .toList();
+        SecurityContext context = SecurityContextHolder.createEmptyContext();
+        context.setAuthentication(
+                new RstAuthenticationToken(effective, signedIn.getCredentials(), authorities));
+        SecurityContextHolder.setContext(context);
     }
 
     /**
