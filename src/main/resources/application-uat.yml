@@ -63,4 +63,3 @@ mail:
 
 forecast:
   base-url: http://rst-forecast-svc.rightsizingtool-uat.svc.cluster.local:8000
-  expose-upstream-errors: true

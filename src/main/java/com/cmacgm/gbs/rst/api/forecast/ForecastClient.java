@@ -11,6 +11,7 @@ import com.cmacgm.gbs.rst.api.forecast.ForecastApiModels.DailyForecastRequest;
 import com.cmacgm.gbs.rst.api.forecast.ForecastApiModels.DailyForecastResponse;
 import com.cmacgm.gbs.rst.api.forecast.ForecastApiModels.MonthlyForecastRequest;
 import com.cmacgm.gbs.rst.api.forecast.ForecastApiModels.MonthlyForecastResponse;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.client.JdkClientHttpRequestFactory;
@@ -26,18 +27,23 @@ import org.springframework.web.client.RestClientResponseException;
 @Component
 public class ForecastClient {
 
+    static final String EXPOSE_ERRORS_HEADER = "X-Rst-Expose-Errors";
     private static final int EXPOSED_ERROR_LIMIT = 8_000;
 
     private final RestClient restClient;
-    private final boolean exposeUpstreamErrors;
+    private final boolean exposeStacktrace;
 
     /**
      * Creates the forecast client.
      *
      * @param properties forecast configuration
      * @param jsonMapper Spring Boot Jackson 3 {@link JsonMapper} bean
+     * @param exposeStacktrace {@code app.errors.expose-stacktrace}; also asks rst-forecast for its traceback
      */
-    public ForecastClient(ForecastProperties properties, JsonMapper jsonMapper) {
+    public ForecastClient(
+            ForecastProperties properties,
+            JsonMapper jsonMapper,
+            @Value("${app.errors.expose-stacktrace:false}") boolean exposeStacktrace) {
         // HTTP/1.1 is required for uvicorn; JDK HttpClient otherwise prefers HTTP/2.
         HttpClient httpClient = HttpClient.newBuilder()
                 .version(HttpClient.Version.HTTP_1_1)
@@ -55,8 +61,11 @@ public class ForecastClient {
         if (apiKey != null && !apiKey.isBlank()) {
             builder.defaultHeader("X-API-Key", apiKey.trim());
         }
+        if (exposeStacktrace) {
+            builder.defaultHeader(EXPOSE_ERRORS_HEADER, "true");
+        }
         this.restClient = builder.build();
-        this.exposeUpstreamErrors = properties.exposeUpstreamErrors();
+        this.exposeStacktrace = exposeStacktrace;
     }
 
     /**
@@ -110,7 +119,7 @@ public class ForecastClient {
             }
             return response;
         } catch (RestClientResponseException ex) {
-            throw translate(ex, exposeUpstreamErrors);
+            throw translate(ex, exposeStacktrace);
         } catch (RestClientException ex) {
             throw new ApiException(
                     HttpStatus.BAD_GATEWAY,
@@ -121,19 +130,20 @@ public class ForecastClient {
 
     /**
      * A 422 from rst-forecast is an input error. Its detail is shown as-is.
-     * Other responses stay a gateway error. Dev and UAT keep the upstream traceback.
+     * Other responses stay a gateway error. When {@code app.errors.expose-stacktrace}
+     * is on, the upstream traceback is kept.
      */
     static ApiException translate(RestClientResponseException ex) {
         return translate(ex, false);
     }
 
-    static ApiException translate(RestClientResponseException ex, boolean exposeUpstreamErrors) {
+    static ApiException translate(RestClientResponseException ex, boolean exposeStacktrace) {
         String body = ex.getResponseBodyAsString();
         String detail = unprocessableDetail(ex.getStatusCode().value(), body);
         if (detail != null) {
             return new ApiException(HttpStatus.UNPROCESSABLE_CONTENT, "forecast-input-error", detail);
         }
-        String shown = exposeUpstreamErrors ? exposedError(body) : publicError(body);
+        String shown = exposeStacktrace ? exposedError(body) : publicError(body);
         return new ApiException(
                 HttpStatus.BAD_GATEWAY,
                 "forecast-service-error",

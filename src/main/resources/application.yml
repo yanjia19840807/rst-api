@@ -122,7 +122,6 @@ forecast:
   enabled: ${FORECAST_ENABLED:true}
   confidence-level: 0.95
   api-key: ${FORECAST_API_KEY:}
-  expose-upstream-errors: false
 
 microsoft:
   graph:
