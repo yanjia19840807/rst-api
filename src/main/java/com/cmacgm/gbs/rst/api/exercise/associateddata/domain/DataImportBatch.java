@@ -53,7 +53,7 @@ public class DataImportBatch {
      * Creates an import batch record after validation.
      *
      * @param exerciseId owning Exercise
-     * @param importType MONTHLY_VOLUME / DAILY_VOLUME / SLOT_VOLUME / HOLIDAY
+     * @param importType MONTHLY_VOLUME / DAILY_VOLUME / SLOT_VOLUME / HOLIDAY / SUPPORT
      * @param fileArtifactId stored file stub
      * @param status VALIDATED / IMPORTED / REJECTED
      * @param rowCount total rows parsed
