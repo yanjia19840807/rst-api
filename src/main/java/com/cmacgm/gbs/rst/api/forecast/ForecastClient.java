@@ -2,6 +2,7 @@ package com.cmacgm.gbs.rst.api.forecast;
 
 import java.net.http.HttpClient;
 import java.time.Duration;
+import java.util.Map;
 
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
@@ -131,7 +132,7 @@ public class ForecastClient {
     /**
      * A 422 from rst-forecast is an input error. Its detail is shown as-is.
      * Other responses stay a gateway error. When {@code app.errors.expose-stacktrace}
-     * is on, the upstream traceback is kept.
+     * is on, the upstream traceback is a separate {@code trace} property.
      */
     static ApiException translate(RestClientResponseException ex) {
         return translate(ex, false);
@@ -143,14 +144,16 @@ public class ForecastClient {
         if (detail != null) {
             return new ApiException(HttpStatus.UNPROCESSABLE_CONTENT, "forecast-input-error", detail);
         }
-        String shown = exposeStacktrace ? exposedError(body) : publicError(body);
+        UpstreamFailure failure = exposeStacktrace ? exposedFailure(body) : new UpstreamFailure(publicError(body), null);
+        Map<String, Object> properties = failure.trace() == null ? Map.of() : Map.of("trace", failure.trace());
         return new ApiException(
                 HttpStatus.BAD_GATEWAY,
                 "forecast-service-error",
                 "Forecast service rejected the request: HTTP "
                         + ex.getStatusCode().value()
                         + " "
-                        + shown);
+                        + failure.summary(),
+                properties);
     }
 
     /**
@@ -173,27 +176,30 @@ public class ForecastClient {
     }
 
     /**
-     * Detail plus traceback from a test-environment forecast failure.
-     * Plain-text bodies are kept as-is. Both are capped.
+     * Short failure text for the response detail. A traceback, when present, stays separate.
      */
-    private static String exposedError(String body) {
+    private static UpstreamFailure exposedFailure(String body) {
         if (body == null || body.isBlank()) {
-            return "";
+            return new UpstreamFailure("", null);
         }
         try {
             JsonNode root = JsonMapper.builder().build().readTree(body);
             String detail = text(root.get("detail"));
             String trace = text(root.get("trace"));
             if (trace != null) {
-                return cap(detail == null ? trace : detail + "\n" + trace);
+                String summary = detail == null ? "Internal Server Error" : detail;
+                return new UpstreamFailure(truncate(summary), cap(trace));
             }
             if (detail != null) {
-                return cap(detail);
+                return new UpstreamFailure(cap(detail), null);
             }
         } catch (RuntimeException ignored) {
             // Not JSON. Show the raw body.
         }
-        return cap(body.trim());
+        return new UpstreamFailure(cap(body.trim()), null);
+    }
+
+    private record UpstreamFailure(String summary, String trace) {
     }
 
     private static String text(JsonNode node) {

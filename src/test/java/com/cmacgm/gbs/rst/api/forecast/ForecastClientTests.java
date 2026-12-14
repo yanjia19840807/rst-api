@@ -46,8 +46,11 @@ class ForecastClientTests {
 
         assertThat(hidden.getMessage()).contains("RuntimeError: secret-bug");
         assertThat(hidden.getMessage()).doesNotContain("forecast_service.py");
+        assertThat(hidden.properties()).doesNotContainKey("trace");
         assertThat(shown.getMessage()).contains("RuntimeError: secret-bug");
-        assertThat(shown.getMessage()).contains("forecast_service.py");
+        assertThat(shown.getMessage()).doesNotContain("forecast_service.py");
+        assertThat(shown.getMessage()).doesNotContain("Traceback");
+        assertThat(String.valueOf(shown.properties().get("trace"))).contains("forecast_service.py");
         assertThat(shown.status()).isEqualTo(HttpStatus.BAD_GATEWAY);
     }
 
