@@ -1,6 +1,7 @@
 package com.cmacgm.gbs.rst.api.exercise.scenario.domain;
 
 import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.time.LocalDate;
 import java.util.UUID;
 
@@ -71,11 +72,20 @@ public class ForecastPoint {
         point.forecastRun = run;
         point.periodStart = start;
         point.periodEnd = end;
-        point.forecastMean = mean;
+        // SARIMAX can return a tiny negative mean when recent actuals are zero.
+        // forecast_mean is stored with CHECK (>= 0); a negative value fails the save.
+        point.forecastMean = nonNegative(mean);
         point.lowerBound = lower;
         point.upperBound = upper;
-        point.acceptedValue = mean;
+        point.acceptedValue = point.forecastMean;
         return point;
+    }
+
+    private static BigDecimal nonNegative(BigDecimal value) {
+        if (value == null || value.signum() < 0) {
+            return BigDecimal.ZERO.setScale(6, RoundingMode.HALF_UP);
+        }
+        return value;
     }
 
     public UUID getId() { return id; }
