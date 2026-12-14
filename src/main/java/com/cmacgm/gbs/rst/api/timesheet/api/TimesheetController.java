@@ -2,6 +2,7 @@ package com.cmacgm.gbs.rst.api.timesheet.api;
 
 import java.math.BigDecimal;
 import java.time.LocalDate;
+import java.util.ArrayList;
 import java.util.List;
 
 import jakarta.servlet.http.HttpServletRequest;
@@ -9,6 +10,7 @@ import jakarta.servlet.http.HttpServletRequest;
 import com.cmacgm.gbs.rst.api.common.error.ApiException;
 import com.cmacgm.gbs.rst.api.common.web.RawQueryParameters;
 import com.cmacgm.gbs.rst.api.common.paging.PageResponse;
+import com.cmacgm.gbs.rst.api.delegation.application.PositionCoverage;
 import com.cmacgm.gbs.rst.api.security.RstPrincipal;
 import com.cmacgm.gbs.rst.api.security.SourceDataAccess;
 import com.cmacgm.gbs.rst.api.timesheet.application.TimesheetReadService;
@@ -31,10 +33,13 @@ public class TimesheetController {
 
     private final TimesheetReadService service;
     private final WorkforceRead workforce;
+    private final PositionCoverage coverage;
 
-    public TimesheetController(TimesheetReadService service, WorkforceRead workforce) {
+    public TimesheetController(
+            TimesheetReadService service, WorkforceRead workforce, PositionCoverage coverage) {
         this.service = service;
         this.workforce = workforce;
+        this.coverage = coverage;
     }
 
     @GetMapping("/active")
@@ -77,7 +82,7 @@ public class TimesheetController {
     @PreAuthorize("hasRole('SUPERVISOR')")
     public List<HierarchyCandidate> toolkitHierarchy(
             @AuthenticationPrincipal RstPrincipal principal) {
-        return workforce.supervisorHierarchy(principal.ccgid());
+        return supervisorHierarchy(principal);
     }
 
     @GetMapping("/shared-kpi-candidates")
@@ -87,7 +92,8 @@ public class TimesheetController {
             @RequestParam String pl3Code,
             @RequestParam(required = false) String supervisorPositionId,
             HttpServletRequest request) {
-        var positions = workforce.supervisorHierarchy(principal.ccgid()).stream()
+        List<HierarchyCandidate> hierarchy = supervisorHierarchy(principal);
+        var positions = hierarchy.stream()
                 .filter(item -> item.pl3Code().equals(pl3Code))
                 .map(HierarchyCandidate::supervisorPositionId)
                 .distinct()
@@ -110,7 +116,7 @@ public class TimesheetController {
                     "timesheet-out-of-scope",
                     "The requested Timesheet scope is not owned by the current Supervisor.");
         }
-        String center = workforce.supervisorHierarchy(principal.ccgid()).stream()
+        String center = hierarchy.stream()
                 .filter(item -> item.supervisorPositionId().equals(resolvedPosition)
                         && item.pl3Code().equals(pl3Code))
                 .map(HierarchyCandidate::center)
@@ -144,6 +150,27 @@ public class TimesheetController {
      * @param email Timesheet emp_email
      */
     public record OrgPersonView(String positionId, String ccgid, String name, String email) {
+    }
+
+    /**
+     * Hierarchy the caller may map a Toolkit onto. Position coverage uses the
+     * occupant's scopes and still includes the covered position when it is vacant.
+     *
+     * @param principal caller
+     * @return scopes
+     */
+    private List<HierarchyCandidate> supervisorHierarchy(RstPrincipal principal) {
+        String subject = coverage.subjectCcgid(principal.ccgid(), "SUPERVISOR");
+        var hierarchy = new ArrayList<>(workforce.supervisorHierarchy(subject));
+        String covered = coverage.positionId("SUPERVISOR");
+        if (covered != null) {
+            for (HierarchyCandidate candidate : workforce.hierarchyForPosition(covered)) {
+                if (!hierarchy.contains(candidate)) {
+                    hierarchy.add(candidate);
+                }
+            }
+        }
+        return hierarchy;
     }
 
     private static String resolveCenter(RstPrincipal principal, String requested) {

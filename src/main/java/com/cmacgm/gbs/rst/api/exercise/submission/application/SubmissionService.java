@@ -178,14 +178,33 @@ public class SubmissionService {
     /**
      * Submits as the current principal (records a delegate when acting).
      *
-     * @param principal owner
+     * <p>Position coverage leaves the signed-in user on {@code principal.ccgid()}.
+     * The Exercise owner is the covered occupant, which is the handler subject.
+     *
+     * @param principal caller
      * @param exerciseId Exercise id
      * @param request payload
      * @return submitted details
      */
     @Transactional
     public SubmittedDetailsView submit(RstPrincipal principal, UUID exerciseId, SubmitRequest request) {
-        return submit(principal.ccgid(), exerciseId, request, actors.handlerFor(principal));
+        Handler handler = actors.handlerFor(principal);
+        return submit(submitOwner(principal, handler), exerciseId, request, handler);
+    }
+
+    /**
+     * Person whose Exercise this submit must load. A covered position's occupant
+     * owns the Exercise; otherwise the caller does.
+     *
+     * @param principal caller
+     * @param handler subject and optional delegate
+     * @return owner CCGID
+     */
+    static String submitOwner(RstPrincipal principal, Handler handler) {
+        if (handler != null && handler.subjectCcgid() != null && !handler.subjectCcgid().isBlank()) {
+            return handler.subjectCcgid();
+        }
+        return principal.ccgid();
     }
 
     /**
