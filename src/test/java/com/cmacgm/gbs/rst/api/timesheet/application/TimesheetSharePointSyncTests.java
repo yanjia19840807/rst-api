@@ -4,6 +4,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import java.time.Clock;
@@ -46,7 +48,8 @@ class TimesheetSharePointSyncTests {
 
     @Test
     void rejectsLocalTransformationHead() {
-        assertThatThrownBy(() -> admin.startSharePointSync(principal(RstRoles.LOCAL_TRANSFORMATION_HEAD)))
+        assertThatThrownBy(() -> admin.startSharePointSync(
+                principal(RstRoles.LOCAL_TRANSFORMATION_HEAD), List.of("DAILY", "MONTHLY")))
                 .isInstanceOf(ApiException.class)
                 .hasMessageContaining("limited to ADMIN");
         assertThat(admin.sharePointSyncStatus(principal(RstRoles.ADMIN)).running()).isFalse();
@@ -66,7 +69,7 @@ class TimesheetSharePointSyncTests {
         SecurityContextHolder.getContext().setAuthentication(
                 new UsernamePasswordAuthenticationToken(adminUser, null, List.of()));
 
-        assertThat(admin.startSharePointSync(adminUser).running()).isTrue();
+        assertThat(admin.startSharePointSync(adminUser, List.of("MONTHLY", "DAILY")).running()).isTrue();
 
         assertThat(both.await(5, TimeUnit.SECONDS)).isTrue();
         waitUntilStopped(adminUser);
@@ -83,15 +86,39 @@ class TimesheetSharePointSyncTests {
             return List.of();
         });
         RstPrincipal adminUser = principal(RstRoles.ADMIN);
-        admin.startSharePointSync(adminUser);
+        admin.startSharePointSync(adminUser, List.of("DAILY"));
         assertThat(entered.await(5, TimeUnit.SECONDS)).isTrue();
 
-        assertThatThrownBy(() -> admin.startSharePointSync(adminUser))
+        assertThatThrownBy(() -> admin.startSharePointSync(adminUser, List.of("MONTHLY")))
                 .isInstanceOf(ApiException.class)
                 .hasMessageContaining("already running");
 
         release.countDown();
         waitUntilStopped(adminUser);
+    }
+
+    @Test
+    void runsOnlyTheSelectedKind() throws Exception {
+        CountDownLatch monthly = new CountDownLatch(1);
+        when(syncService.syncFromSharePoint(eq("MONTHLY"), eq(true))).thenAnswer(invocation -> {
+            monthly.countDown();
+            return List.of();
+        });
+        RstPrincipal adminUser = principal(RstRoles.ADMIN);
+
+        admin.startSharePointSync(adminUser, List.of("monthly"));
+
+        assertThat(monthly.await(5, TimeUnit.SECONDS)).isTrue();
+        waitUntilStopped(adminUser);
+        verify(syncService).syncFromSharePoint("MONTHLY", true);
+        verify(syncService, never()).syncFromSharePoint("DAILY", true);
+    }
+
+    @Test
+    void rejectsAnEmptySelection() {
+        assertThatThrownBy(() -> admin.startSharePointSync(principal(RstRoles.ADMIN), List.of()))
+                .isInstanceOf(ApiException.class)
+                .hasMessageContaining("Select Daily, Monthly, or both.");
     }
 
     private void waitUntilStopped(RstPrincipal principal) throws InterruptedException {

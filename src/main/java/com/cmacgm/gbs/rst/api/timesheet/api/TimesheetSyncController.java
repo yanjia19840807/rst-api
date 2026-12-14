@@ -17,6 +17,7 @@ import com.cmacgm.gbs.rst.api.timesheet.application.TimesheetSnapshotBrowseServi
 import com.cmacgm.gbs.rst.api.timesheet.application.TimesheetSnapshotBrowseService.SnapshotFilters;
 import com.cmacgm.gbs.rst.api.timesheet.application.TimesheetSyncAdminService;
 import com.cmacgm.gbs.rst.api.timesheet.application.TimesheetSyncAdminService.AlertConfig;
+import com.cmacgm.gbs.rst.api.timesheet.application.TimesheetSyncAdminService.SharePointSyncRequest;
 import com.cmacgm.gbs.rst.api.timesheet.application.TimesheetSyncAdminService.SharePointSyncStatus;
 import com.cmacgm.gbs.rst.api.timesheet.application.TimesheetSyncAdminService.Overview;
 import com.cmacgm.gbs.rst.api.timesheet.application.TimesheetSyncAdminService.RunDetail;
@@ -170,10 +171,15 @@ public class TimesheetSyncController {
      * Pulls the latest Daily and Monthly files from the configured SharePoint folder.
      * Admin only. The call returns while each center is still syncing.
      */
+    /**
+     * @param request selected kinds, {@code DAILY} and {@code MONTHLY}
+     * @return running status
+     */
     @PostMapping("/sharepoint")
     @ResponseStatus(HttpStatus.ACCEPTED)
-    public SharePointSyncStatus startSharePoint(@AuthenticationPrincipal RstPrincipal principal) {
-        return admin.startSharePointSync(principal);
+    public SharePointSyncStatus startSharePoint(
+            @AuthenticationPrincipal RstPrincipal principal, @RequestBody SharePointSyncRequest request) {
+        return admin.startSharePointSync(principal, request == null ? null : request.kinds());
     }
 
     /**

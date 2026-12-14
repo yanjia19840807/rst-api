@@ -138,6 +138,30 @@ public class SourceDataController {
     }
 
     /**
+     * Recomputes the selected ACTIVE MyHR and SKPI files. Returns while the work continues.
+     *
+     * @param request MYHR, SHARED_KPI, or both
+     * @return running status
+     */
+    @PostMapping("/sharepoint")
+    @ResponseStatus(HttpStatus.ACCEPTED)
+    public SourceDataImportService.SharePointSyncStatus startSharePoint(
+            @AuthenticationPrincipal RstPrincipal principal, @RequestBody SharePointSyncRequest request) {
+        SourceDataAccess.requireGlobal(principal);
+        return imports.startSharePointSync(request == null ? null : request.kinds());
+    }
+
+    /**
+     * @return whether a manual MyHR or SKPI recompute is still in progress
+     */
+    @GetMapping("/sharepoint")
+    public SourceDataImportService.SharePointSyncStatus sharePoint(
+            @AuthenticationPrincipal RstPrincipal principal) {
+        SourceDataAccess.requireGlobal(principal);
+        return imports.sharePointSyncStatus();
+    }
+
+    /**
      * @param id snapshot
      * @return original workbook
      */
@@ -379,6 +403,12 @@ public class SourceDataController {
      * @param mode TIMESHEET or MYHR_SKPI
      */
     public record ModeRequest(String mode) {
+    }
+
+    /**
+     * @param kinds MYHR, SHARED_KPI, or both
+     */
+    public record SharePointSyncRequest(List<String> kinds) {
     }
 
     /**

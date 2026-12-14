@@ -249,16 +249,18 @@ public class TimesheetSyncAdminService {
     }
 
     /**
-     * Starts a SharePoint Daily then Monthly sync for every center. Returns while the
-     * work continues. The signed-in user stays on the worker thread so each run is
-     * audited as that person, not {@code SYSTEM}. Each newest file is recomputed
-     * even when its etag and content hash match the ACTIVE snapshot.
+     * Starts a SharePoint sync for the selected kinds. Returns while the work
+     * continues. The signed-in user stays on the worker thread so each run is
+     * audited as that person, not {@code SYSTEM}. Each newest file is recomputed,
+     * and that run reads the GBS Process list and, for Monthly, the country standards.
      *
      * @param principal global admin
+     * @param kinds DAILY, MONTHLY, or both
      * @return running status
      */
-    public SharePointSyncStatus startSharePointSync(RstPrincipal principal) {
+    public SharePointSyncStatus startSharePointSync(RstPrincipal principal, List<String> kinds) {
         SourceDataAccess.requireGlobal(principal);
+        List<String> selected = timesheetKinds(kinds);
         if (!sharePointSyncRunning.compareAndSet(false, true)) {
             throw new ApiException(
                     HttpStatus.CONFLICT,
@@ -268,12 +270,56 @@ public class TimesheetSyncAdminService {
         Authentication authentication = SecurityContextHolder.getContext().getAuthentication();
         String actor = principal == null ? "SYSTEM" : principal.ccgid();
         try {
-            Thread.ofVirtual().name("timesheet-sharepoint-sync").start(() -> runSharePointSync(authentication, actor));
+            Thread.ofVirtual().name("timesheet-sharepoint-sync").start(
+                    () -> runSharePointSync(authentication, actor, selected));
         } catch (RuntimeException ex) {
             sharePointSyncRunning.set(false);
             throw ex;
         }
         return new SharePointSyncStatus(true);
+    }
+
+    /**
+     * Keeps Daily before Monthly. Blank and unknown kinds are rejected.
+     *
+     * @param kinds requested kinds
+     * @return selected kinds
+     */
+    static List<String> timesheetKinds(List<String> kinds) {
+        if (kinds == null || kinds.isEmpty()) {
+            throw new ApiException(
+                    HttpStatus.BAD_REQUEST,
+                    TimesheetSyncErrorCode.INVALID_HEADER.code(),
+                    "Select Daily, Monthly, or both.");
+        }
+        Set<String> selected = new LinkedHashSet<>();
+        for (String kind : kinds) {
+            if (kind == null || kind.isBlank()) {
+                continue;
+            }
+            String normalized = kind.trim().toUpperCase(Locale.ROOT);
+            if (!"DAILY".equals(normalized) && !"MONTHLY".equals(normalized)) {
+                throw new ApiException(
+                        HttpStatus.BAD_REQUEST,
+                        TimesheetSyncErrorCode.INVALID_HEADER.code(),
+                        "Unsupported Timesheet kind: " + kind.trim());
+            }
+            selected.add(normalized);
+        }
+        if (selected.isEmpty()) {
+            throw new ApiException(
+                    HttpStatus.BAD_REQUEST,
+                    TimesheetSyncErrorCode.INVALID_HEADER.code(),
+                    "Select Daily, Monthly, or both.");
+        }
+        List<String> ordered = new ArrayList<>();
+        if (selected.contains("DAILY")) {
+            ordered.add("DAILY");
+        }
+        if (selected.contains("MONTHLY")) {
+            ordered.add("MONTHLY");
+        }
+        return List.copyOf(ordered);
     }
 
     /**
@@ -285,15 +331,16 @@ public class TimesheetSyncAdminService {
         return new SharePointSyncStatus(sharePointSyncRunning.get());
     }
 
-    private void runSharePointSync(Authentication authentication, String actor) {
+    private void runSharePointSync(Authentication authentication, String actor, List<String> kinds) {
         SecurityContext context = SecurityContextHolder.createEmptyContext();
         context.setAuthentication(authentication);
         SecurityContextHolder.setContext(context);
-        log.info("Manual SharePoint Timesheet sync starting: actor={}", actor);
+        log.info("Manual SharePoint Timesheet sync starting: actor={} kinds={}", actor, kinds);
         try {
-            runSharePointKind("DAILY", actor);
-            runSharePointKind("MONTHLY", actor);
-            log.info("Manual SharePoint Timesheet sync finished: actor={}", actor);
+            for (String kind : kinds) {
+                runSharePointKind(kind, actor);
+            }
+            log.info("Manual SharePoint Timesheet sync finished: actor={} kinds={}", actor, kinds);
         } finally {
             SecurityContextHolder.clearContext();
             sharePointSyncRunning.set(false);
@@ -613,6 +660,12 @@ public class TimesheetSyncAdminService {
      * @param running true while a manual SharePoint sync is in progress
      */
     public record SharePointSyncStatus(boolean running) {
+    }
+
+    /**
+     * @param kinds DAILY, MONTHLY, or both
+     */
+    public record SharePointSyncRequest(List<String> kinds) {
     }
 
     public record AlertConfig(boolean enabled, List<String> recipients) {

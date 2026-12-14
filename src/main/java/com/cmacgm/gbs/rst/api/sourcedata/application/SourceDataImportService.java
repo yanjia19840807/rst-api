@@ -9,20 +9,27 @@ import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.HexFormat;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Set;
 import java.util.Locale;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpStatus;
+import org.springframework.security.core.Authentication;
+import org.springframework.security.core.context.SecurityContext;
+import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import com.cmacgm.gbs.rst.api.audit.application.AuditRecorder;
 import com.cmacgm.gbs.rst.api.common.error.ApiException;
+import com.cmacgm.gbs.rst.api.graph.MicrosoftGraphService;
 import com.cmacgm.gbs.rst.api.domainhead.application.DomainHeadSeatSync;
 import com.cmacgm.gbs.rst.api.country.CountryMap;
 import com.cmacgm.gbs.rst.api.country.CountryStandards;
@@ -79,6 +86,8 @@ public class SourceDataImportService {
     private final TimesheetSourceResolver sources;
     private final CountryStandards countries;
     private final DomainHeadSeatSync domainHeadSeats;
+    private final MicrosoftGraphService graph;
+    private final AtomicBoolean sharePointSyncRunning = new AtomicBoolean(false);
 
     /**
      * @param myHrParser MyHR workbook
@@ -102,6 +111,7 @@ public class SourceDataImportService {
      * @param sources original file storage
      * @param countries REF Customer Country and Country Mapping
      * @param domainHeadSeats Center Role Domain Head seats written onto the new MyHR snapshot
+     * @param graph SharePoint file download
      */
     public SourceDataImportService(
             MyHrWorkbookParser myHrParser,
@@ -124,7 +134,8 @@ public class SourceDataImportService {
             AuditRecorder audits,
             TimesheetSourceResolver sources,
             CountryStandards countries,
-            DomainHeadSeatSync domainHeadSeats) {
+            DomainHeadSeatSync domainHeadSeats,
+            MicrosoftGraphService graph) {
         this.myHrParser = myHrParser;
         this.skpiParser = skpiParser;
         this.myHrCalculator = myHrCalculator;
@@ -146,6 +157,13 @@ public class SourceDataImportService {
         this.sources = sources;
         this.countries = countries;
         this.domainHeadSeats = domainHeadSeats;
+        this.graph = graph;
+    }
+
+    /**
+     * @param running true while a manual MyHR or SKPI recompute is in progress
+     */
+    public record SharePointSyncStatus(boolean running) {
     }
 
     private record StoredFile(String fileName, String driveItemId, String etag) {
@@ -180,10 +198,13 @@ public class SourceDataImportService {
      * @return active snapshot
      */
     public ImportResult importMyHr(String fileName, byte[] content) {
+        byte[] bytes = content == null ? new byte[0] : content;
+        return importMyHr(store("MyHR", fileName, bytes), bytes);
+    }
+
+    private ImportResult importMyHr(StoredFile stored, byte[] bytes) {
         String kind = "MYHR";
         guard(kind);
-        byte[] bytes = content == null ? new byte[0] : content;
-        StoredFile stored = store("MyHR", fileName, bytes);
         MyHrWorkbookParser.Parsed parsed = parse(kind, stored, () -> myHrParser.parse(new ByteArrayInputStream(bytes)));
         LocalDate syncDate = MyHrOrgCalculator.syncDate(parsed.people(), LocalDate.now(clock));
         SourceSnapshot run = start(kind, syncDate, null, stored);
@@ -218,10 +239,13 @@ public class SourceDataImportService {
      * @return active snapshot
      */
     public ImportResult importSharedKpi(String fileName, byte[] content) {
+        byte[] bytes = content == null ? new byte[0] : content;
+        return importSharedKpi(store("SharedKpi", fileName, bytes), bytes);
+    }
+
+    private ImportResult importSharedKpi(StoredFile stored, byte[] bytes) {
         String kind = "SHARED_KPI";
         guard(kind);
-        byte[] bytes = content == null ? new byte[0] : content;
-        StoredFile stored = store("SharedKpi", fileName, bytes);
         List<SharedKpiWorkbookParser.KpiRow> rows = parse(
                 kind, stored, () -> skpiParser.parse(new ByteArrayInputStream(bytes)));
         String periodError = SharedKpiCalculator.periodError(rows);
@@ -262,6 +286,143 @@ public class SourceDataImportService {
         } catch (RuntimeException ex) {
             return failUnexpected(kind, run, ex);
         }
+    }
+
+    /**
+     * Recomputes the current ACTIVE MyHR or SKPI file. The workbook already
+     * stored on that snapshot is downloaded again. GBS Process, country
+     * standards, site codes, and center source are read inside the import.
+     *
+     * @param kind MYHR or SHARED_KPI
+     * @return the new snapshot
+     */
+    public ImportResult recomputeActive(String kind) {
+        String normalized = sourceKind(kind);
+        SourceSnapshot active = snapshots.findByKindAndStatusAndCenter(normalized, "ACTIVE", GLOBAL)
+                .orElseThrow(() -> new ApiException(
+                        HttpStatus.CONFLICT,
+                        TimesheetSyncErrorCode.SOURCE_UNAVAILABLE.code(),
+                        "No ACTIVE " + sourceLabel(normalized) + " snapshot."));
+        String driveId = active.getSourceDriveItemId();
+        if (driveId == null || driveId.isBlank()) {
+            throw new ApiException(
+                    HttpStatus.CONFLICT,
+                    TimesheetSyncErrorCode.SOURCE_UNAVAILABLE.code(),
+                    "ACTIVE " + sourceLabel(normalized) + " snapshot has no source file.");
+        }
+        byte[] bytes = graph.getDriveItemBytesById(driveId);
+        String name = active.getSourceFileName() == null || active.getSourceFileName().isBlank()
+                ? "active.xlsx"
+                : active.getSourceFileName();
+        StoredFile stored = new StoredFile(name, driveId, active.getSourceEtag());
+        if ("MYHR".equals(normalized)) {
+            return importMyHr(stored, bytes);
+        }
+        return importSharedKpi(stored, bytes);
+    }
+
+    /**
+     * Starts a recompute of the selected ACTIVE files. Returns while the work
+     * continues. One missing file does not stop the other kind.
+     *
+     * @param kinds MYHR, SHARED_KPI, or both
+     * @return running status
+     */
+    public SharePointSyncStatus startSharePointSync(List<String> kinds) {
+        List<String> selected = sourceKinds(kinds);
+        if (!sharePointSyncRunning.compareAndSet(false, true)) {
+            throw new ApiException(
+                    HttpStatus.CONFLICT,
+                    TimesheetSyncErrorCode.SYNC_IN_PROGRESS.code(),
+                    "A SharePoint MyHR and SKPI sync is already running.");
+        }
+        Authentication authentication = SecurityContextHolder.getContext().getAuthentication();
+        try {
+            Thread.ofVirtual().name("source-sharepoint-sync").start(
+                    () -> runSharePointSync(authentication, selected));
+        } catch (RuntimeException ex) {
+            sharePointSyncRunning.set(false);
+            throw ex;
+        }
+        return new SharePointSyncStatus(true);
+    }
+
+    /**
+     * @return whether a manual MyHR or SKPI recompute is still in progress
+     */
+    public SharePointSyncStatus sharePointSyncStatus() {
+        return new SharePointSyncStatus(sharePointSyncRunning.get());
+    }
+
+    private void runSharePointSync(Authentication authentication, List<String> kinds) {
+        SecurityContext context = SecurityContextHolder.createEmptyContext();
+        context.setAuthentication(authentication);
+        SecurityContextHolder.setContext(context);
+        log.info("Manual SharePoint MyHR and SKPI sync starting: kinds={}", kinds);
+        try {
+            for (String kind : kinds) {
+                try {
+                    recomputeActive(kind);
+                } catch (RuntimeException ex) {
+                    log.error("Manual SharePoint MyHR and SKPI sync failed: kind={} {}", kind, ex.getMessage(), ex);
+                }
+            }
+            log.info("Manual SharePoint MyHR and SKPI sync finished: kinds={}", kinds);
+        } finally {
+            SecurityContextHolder.clearContext();
+            sharePointSyncRunning.set(false);
+        }
+    }
+
+    private static List<String> sourceKinds(List<String> kinds) {
+        if (kinds == null || kinds.isEmpty()) {
+            throw new ApiException(
+                    HttpStatus.BAD_REQUEST,
+                    TimesheetSyncErrorCode.INVALID_HEADER.code(),
+                    "Select MyHR, SKPI, or both.");
+        }
+        Set<String> selected = new LinkedHashSet<>();
+        for (String kind : kinds) {
+            if (kind == null || kind.isBlank()) {
+                continue;
+            }
+            selected.add(sourceKind(kind));
+        }
+        if (selected.isEmpty()) {
+            throw new ApiException(
+                    HttpStatus.BAD_REQUEST,
+                    TimesheetSyncErrorCode.INVALID_HEADER.code(),
+                    "Select MyHR, SKPI, or both.");
+        }
+        List<String> ordered = new ArrayList<>();
+        if (selected.contains("MYHR")) {
+            ordered.add("MYHR");
+        }
+        if (selected.contains("SHARED_KPI")) {
+            ordered.add("SHARED_KPI");
+        }
+        return List.copyOf(ordered);
+    }
+
+    private static String sourceKind(String kind) {
+        if (kind == null || kind.isBlank()) {
+            throw new ApiException(
+                    HttpStatus.BAD_REQUEST,
+                    TimesheetSyncErrorCode.INVALID_HEADER.code(),
+                    "Select MyHR, SKPI, or both.");
+        }
+        String normalized = kind.trim().toUpperCase(Locale.ROOT);
+        if (!"MYHR".equals(normalized) && !"SHARED_KPI".equals(normalized)) {
+            throw new ApiException(
+                    HttpStatus.BAD_REQUEST,
+                    TimesheetSyncErrorCode.INVALID_HEADER.code(),
+                    "Unsupported source kind: " + kind.trim());
+        }
+        return normalized;
+    }
+
+    private static String sourceLabel(String kind) {
+        return "MYHR".equals(kind) ? "MyHR" : "SKPI";
     }
 
     private List<KpiRow> mapCountries(
