@@ -150,8 +150,8 @@ public class DomainHeadConfigService {
         if (ids.isEmpty()) {
             return List.of();
         }
-        Map<String, List<String>> roles = workforce.roleTypesByPosition(ids);
-        Map<String, Occupant> occupants = workforce.occupants(ids);
+        Map<String, List<String>> roles = workforce.roleTypesByPosition(center, ids);
+        Map<String, Occupant> occupants = workforce.occupants(center, ids);
         List<CenterPositionView> rows = new ArrayList<>();
         for (String id : ids) {
             Occupant occupant = occupants.get(id);

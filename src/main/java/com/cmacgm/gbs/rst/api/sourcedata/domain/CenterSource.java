@@ -22,6 +22,15 @@ public class CenterSource {
     @Column(name = "source_mode", nullable = false, length = 16)
     private String sourceMode;
 
+    @Column(name = "pending_source_mode", length = 16)
+    private String pendingSourceMode;
+
+    @Column(name = "pending_org_ready", nullable = false)
+    private boolean pendingOrgReady;
+
+    @Column(name = "pending_kpi_ready", nullable = false)
+    private boolean pendingKpiReady;
+
     protected CenterSource() {
     }
 
@@ -44,11 +53,55 @@ public class CenterSource {
         this.sourceMode = sourceMode;
     }
 
+    /**
+     * Records a switch that stays unread until both kinds of that source sync.
+     * Saving the same pending mode again keeps the kinds already synced.
+     *
+     * @param mode TIMESHEET or MYHR_SKPI
+     */
+    public void markPending(String mode) {
+        if (mode != null && mode.equals(pendingSourceMode)) {
+            return;
+        }
+        pendingSourceMode = mode;
+        pendingOrgReady = false;
+        pendingKpiReady = false;
+    }
+
+    /**
+     * Drops a pending switch and the kinds already synced for it.
+     */
+    public void clearPending() {
+        pendingSourceMode = null;
+        pendingOrgReady = false;
+        pendingKpiReady = false;
+    }
+
+    public void setPendingOrgReady(boolean pendingOrgReady) {
+        this.pendingOrgReady = pendingOrgReady;
+    }
+
+    public void setPendingKpiReady(boolean pendingKpiReady) {
+        this.pendingKpiReady = pendingKpiReady;
+    }
+
     public String getCenter() {
         return center;
     }
 
     public String getSourceMode() {
         return sourceMode;
+    }
+
+    public String getPendingSourceMode() {
+        return pendingSourceMode;
+    }
+
+    public boolean isPendingOrgReady() {
+        return pendingOrgReady;
+    }
+
+    public boolean isPendingKpiReady() {
+        return pendingKpiReady;
     }
 }

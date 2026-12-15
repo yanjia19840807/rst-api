@@ -1,12 +1,18 @@
 package com.cmacgm.gbs.rst.api.workforce;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.lenient;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import java.math.BigDecimal;
+import java.util.Arrays;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
@@ -17,7 +23,9 @@ import com.cmacgm.gbs.rst.api.sourcedata.domain.CenterSource;
 import com.cmacgm.gbs.rst.api.sourcedata.persistence.CenterDeliveryHcRepository;
 import com.cmacgm.gbs.rst.api.timesheet.application.TimesheetReadService;
 import com.cmacgm.gbs.rst.api.timesheet.application.TimesheetReadService.ProductSeat;
+import com.cmacgm.gbs.rst.api.timesheet.application.TimesheetReadService.Occupant;
 import com.cmacgm.gbs.rst.api.timesheet.domain.OrgPerson;
+import com.cmacgm.gbs.rst.api.timesheet.domain.OrgPosition;
 import com.cmacgm.gbs.rst.api.timesheet.domain.OrgPositionParent;
 import com.cmacgm.gbs.rst.api.timesheet.domain.OrgSeat;
 import com.cmacgm.gbs.rst.api.timesheet.domain.ProcessScope;
@@ -119,6 +127,82 @@ class WorkforceReadRoutingTests {
         when(centerSources.sourceMode("GBS INDIA")).thenReturn(CenterSource.MYHR_SKPI);
 
         assertThat(workforce.findActiveProductSeat("IND001")).isEmpty();
+    }
+
+    @Test
+    void timesheetPositionKeepsItsDailyOccupantWhenMyHrHasTheSameId() {
+        when(centerSources.list()).thenReturn(List.of(
+                CenterSource.create("GBS COSTA RICA", CenterSource.TIMESHEET),
+                CenterSource.create("GBS INDIA", CenterSource.MYHR_SKPI)));
+        when(centerSources.sourceMode("GBS COSTA RICA")).thenReturn(CenterSource.TIMESHEET);
+        when(centerSources.sourceMode("GBS INDIA")).thenReturn(CenterSource.MYHR_SKPI);
+        when(timesheet.positionIdsInCenters(List.of("GBS COSTA RICA"), List.of("293181")))
+                .thenReturn(Set.of("293181"));
+        when(timesheet.occupants(List.of("293181"))).thenReturn(Map.of(
+                "293181", new Occupant("293181", "S10054233", "VASQUEZ Chardy")));
+        when(timesheet.roleTypesByPosition(List.of("293181")))
+                .thenReturn(Map.of("293181", List.of("AGENT")));
+
+        assertThat(workforce.occupants(List.of("293181")).get("293181").name()).isEqualTo("VASQUEZ Chardy");
+        assertThat(workforce.roleTypesByPosition(List.of("293181")).get("293181")).containsExactly("AGENT");
+        verify(seats, never()).findActiveMyHrByPositionIdIn(any());
+    }
+
+    @Test
+    void myHrPositionIsNotReadFromDaily() {
+        when(centerSources.list()).thenReturn(List.of(
+                CenterSource.create("GBS INDIA", CenterSource.MYHR_SKPI)));
+        when(centerSources.sourceMode("GBS INDIA")).thenReturn(CenterSource.MYHR_SKPI);
+        when(positions.findActiveMyHrByPositionId("POS-IND"))
+                .thenReturn(List.of(OrgPosition.create(SNAPSHOT, "POS-IND", "SUPERVISOR")));
+        when(people.findActiveMyHrByPositionId("POS-IND")).thenReturn(List.of(person("IND001")));
+        when(seats.findActiveMyHrByPositionIdIn(List.of("POS-IND")))
+                .thenReturn(List.of(OrgSeat.create(SNAPSHOT, "IND001", "POS-IND", "SUPERVISOR")));
+        when(people.findMyHrByCcgidIn(List.of("IND001"))).thenReturn(List.of(person("IND001")));
+
+        assertThat(workforce.occupants(List.of("POS-IND")).get("POS-IND").name()).isEqualTo("IND001");
+        assertThat(workforce.occupant("POS-IND").name()).isEqualTo("IND001");
+        verify(timesheet, never()).occupants(any());
+        verify(timesheet, never()).occupant(anyString());
+    }
+
+    @Test
+    void centerScopedReadsStayOnTheConfiguredSource() {
+        when(centerSources.sourceMode("GBS COSTA RICA")).thenReturn(CenterSource.TIMESHEET);
+        when(centerSources.sourceMode("GBS INDIA")).thenReturn(CenterSource.MYHR_SKPI);
+        when(timesheet.occupants(List.of("293181"))).thenReturn(Map.of(
+                "293181", new Occupant("293181", "S10054233", "VASQUEZ Chardy")));
+        when(timesheet.roleTypesByPosition(List.of("293181")))
+                .thenReturn(Map.of("293181", List.of("AGENT")));
+        when(positions.findActiveMyHrByPositionIdIn(List.of("POS-IND")))
+                .thenReturn(List.of(OrgPosition.create(SNAPSHOT, "POS-IND", "SUPERVISOR")));
+        when(seats.findActiveMyHrByPositionIdIn(List.of("POS-IND")))
+                .thenReturn(List.of(OrgSeat.create(SNAPSHOT, "IND001", "POS-IND", "SUPERVISOR")));
+        when(people.findMyHrByCcgidIn(List.of("IND001"))).thenReturn(List.of(person("IND001")));
+
+        assertThat(workforce.occupants("GBS COSTA RICA", List.of("293181")).get("293181").name())
+                .isEqualTo("VASQUEZ Chardy");
+        assertThat(workforce.roleTypesByPosition("GBS COSTA RICA", List.of("293181")).get("293181"))
+                .containsExactly("AGENT");
+        assertThat(workforce.occupants("GBS INDIA", List.of("POS-IND")).get("POS-IND").name())
+                .isEqualTo("IND001");
+        assertThat(workforce.roleTypesByPosition("GBS INDIA", List.of("POS-IND")).get("POS-IND"))
+                .containsExactly("SUPERVISOR");
+        verify(timesheet, never()).occupants(eq(List.of("POS-IND")));
+        verify(seats, never()).findActiveMyHrByPositionIdIn(eq(List.of("293181")));
+    }
+
+    @Test
+    void blankAndEmptyPositionLookupsDoNotCrossSources() {
+        assertThat(workforce.occupants(List.of())).isEmpty();
+        assertThat(workforce.occupants("GBS COSTA RICA", Arrays.asList(" ", null))).isEmpty();
+        assertThat(workforce.roleTypesByPosition(List.of())).isEmpty();
+        assertThat(workforce.occupant("  ")).isNull();
+        assertThat(workforce.occupant(null)).isNull();
+        assertThat(workforce.parentPositionId(" ")).isNull();
+        assertThat(workforce.roleTypesOfPosition(null)).isEmpty();
+        verify(timesheet, never()).occupants(any());
+        verify(timesheet, never()).positionIdsInCenters(any(), any());
     }
 
     @Test

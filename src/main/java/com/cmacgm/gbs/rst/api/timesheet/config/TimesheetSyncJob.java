@@ -8,6 +8,8 @@ import org.slf4j.LoggerFactory;
 import org.springframework.context.ApplicationContext;
 import org.springframework.scheduling.quartz.QuartzJobBean;
 
+import com.cmacgm.gbs.rst.api.sourcedata.application.CenterSourceService;
+import com.cmacgm.gbs.rst.api.sourcedata.domain.CenterSource;
 import com.cmacgm.gbs.rst.api.timesheet.application.TimesheetSyncService;
 
 /**
@@ -24,8 +26,16 @@ public class TimesheetSyncJob extends QuartzJobBean {
         try {
             ApplicationContext app = (ApplicationContext) context.getScheduler().getContext().get("applicationContext");
             TimesheetSyncService syncService = app.getBean(TimesheetSyncService.class);
+            CenterSourceService centerSources = app.getBean(CenterSourceService.class);
             log.info("Timesheet Quartz sync starting: kind={}", kind);
-            syncService.syncFromSharePoint(kind);
+            var results = syncService.syncFromSharePoint(
+                    kind, false, centerSources.centersWith(CenterSource.TIMESHEET));
+            for (var result : results) {
+                if ("ACTIVE".equals(result.status())) {
+                    centerSources.noteKindSynced(
+                            result.center(), CenterSource.TIMESHEET, "DAILY".equals(result.kind()));
+                }
+            }
         } catch (Exception ex) {
             log.error("Timesheet Quartz sync failed: kind={} {}", kind, ex.getMessage(), ex);
             throw new JobExecutionException(ex);

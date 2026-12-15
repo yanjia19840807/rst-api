@@ -550,4 +550,11 @@ public interface OrgPersonRepository extends JpaRepository<OrgPerson, OrgPerson.
             """)
     int deleteStaleForCenter(
             @Param("kind") String kind, @Param("center") String center, @Param("keepRunId") UUID keepRunId);
+
+    /**
+     * @param snapshotId snapshot
+     * @return every person on that snapshot
+     */
+    @Query("select p from OrgPerson p where p.id.syncRunId = :snapshotId")
+    List<OrgPerson> findBySnapshotId(@Param("snapshotId") UUID snapshotId);
 }

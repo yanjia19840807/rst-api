@@ -79,7 +79,21 @@ public class DomainHeadSeatSync {
      */
     @Transactional
     public void syncMyHrCenters() {
+        syncMyHrCenters(null);
+    }
+
+    /**
+     * Rewrites Domain Head seats for the selected MyHR centers. A null set
+     * rewrites every center currently on MyHR + SKPI.
+     *
+     * @param only centers to rewrite, or null for every MyHR center
+     */
+    @Transactional
+    public void syncMyHrCenters(Set<String> only) {
         for (String center : centerSources.centersWith(CenterSource.MYHR_SKPI)) {
+            if (only != null && !only.contains(center)) {
+                continue;
+            }
             syncCenter(center);
         }
     }
@@ -101,9 +115,28 @@ public class DomainHeadSeatSync {
             }
             return;
         }
-        reported.deleteStaleForCenter("DAILY", target.center(), target.snapshotId());
-        replaceReported(target.snapshotId(), seats.findDomainHeadBySnapshot(target.snapshotId()));
-        writeMerged(target);
+        mergeDaily(target.center(), target.snapshotId());
+    }
+
+    /**
+     * Merges Center Role onto a Daily snapshot that was just activated, including
+     * a center whose source mode is still the previous one.
+     *
+     * @param center GBS center
+     * @param snapshotId ACTIVE Daily snapshot
+     */
+    @Transactional
+    public void syncFromDaily(String center, UUID snapshotId) {
+        if (center == null || center.isBlank() || snapshotId == null) {
+            return;
+        }
+        mergeDaily(center.trim(), snapshotId);
+    }
+
+    private void mergeDaily(String center, UUID snapshotId) {
+        reported.deleteStaleForCenter("DAILY", center, snapshotId);
+        replaceReported(snapshotId, seats.findDomainHeadBySnapshot(snapshotId));
+        writeMerged(new SnapshotTarget(center, snapshotId, false));
     }
 
     /**

@@ -258,9 +258,11 @@ public class TimesheetSyncAdminService {
      * @param kinds DAILY, MONTHLY, or both
      * @return running status
      */
-    public SharePointSyncStatus startSharePointSync(RstPrincipal principal, List<String> kinds) {
+    public SharePointSyncStatus startSharePointSync(
+            RstPrincipal principal, List<String> kinds, List<String> requestedCenters) {
         SourceDataAccess.requireGlobal(principal);
         List<String> selected = timesheetKinds(kinds);
+        Set<String> centers = centerSources.requireSyncCenters(CenterSource.TIMESHEET, requestedCenters);
         if (!sharePointSyncRunning.compareAndSet(false, true)) {
             throw new ApiException(
                     HttpStatus.CONFLICT,
@@ -271,7 +273,7 @@ public class TimesheetSyncAdminService {
         String actor = principal == null ? "SYSTEM" : principal.ccgid();
         try {
             Thread.ofVirtual().name("timesheet-sharepoint-sync").start(
-                    () -> runSharePointSync(authentication, actor, selected));
+                    () -> runSharePointSync(authentication, actor, selected, centers));
         } catch (RuntimeException ex) {
             sharePointSyncRunning.set(false);
             throw ex;
@@ -331,14 +333,15 @@ public class TimesheetSyncAdminService {
         return new SharePointSyncStatus(sharePointSyncRunning.get());
     }
 
-    private void runSharePointSync(Authentication authentication, String actor, List<String> kinds) {
+    private void runSharePointSync(
+            Authentication authentication, String actor, List<String> kinds, Set<String> centers) {
         SecurityContext context = SecurityContextHolder.createEmptyContext();
         context.setAuthentication(authentication);
         SecurityContextHolder.setContext(context);
-        log.info("Manual SharePoint Timesheet sync starting: actor={} kinds={}", actor, kinds);
+        log.info("Manual SharePoint Timesheet sync starting: actor={} kinds={} centers={}", actor, kinds, centers);
         try {
             for (String kind : kinds) {
-                runSharePointKind(kind, actor);
+                runSharePointKind(kind, actor, centers);
             }
             log.info("Manual SharePoint Timesheet sync finished: actor={} kinds={}", actor, kinds);
         } finally {
@@ -347,9 +350,15 @@ public class TimesheetSyncAdminService {
         }
     }
 
-    private void runSharePointKind(String kind, String actor) {
+    private void runSharePointKind(String kind, String actor, Set<String> centers) {
         try {
-            syncService.syncFromSharePoint(kind, true);
+            List<TimesheetSyncService.SyncResult> results = syncService.syncFromSharePoint(kind, true, centers);
+            boolean orgKind = "DAILY".equals(kind);
+            for (TimesheetSyncService.SyncResult result : results) {
+                if ("ACTIVE".equals(result.status())) {
+                    centerSources.noteKindSynced(result.center(), CenterSource.TIMESHEET, orgKind);
+                }
+            }
         } catch (RuntimeException ex) {
             log.error(
                     "Manual SharePoint Timesheet sync failed: kind={} actor={} {}",
@@ -665,7 +674,7 @@ public class TimesheetSyncAdminService {
     /**
      * @param kinds DAILY, MONTHLY, or both
      */
-    public record SharePointSyncRequest(List<String> kinds) {
+    public record SharePointSyncRequest(List<String> kinds, List<String> centers) {
     }
 
     public record AlertConfig(boolean enabled, List<String> recipients) {

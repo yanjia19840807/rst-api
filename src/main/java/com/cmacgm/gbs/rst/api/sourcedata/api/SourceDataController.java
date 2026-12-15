@@ -148,7 +148,9 @@ public class SourceDataController {
     public SourceDataImportService.SharePointSyncStatus startSharePoint(
             @AuthenticationPrincipal RstPrincipal principal, @RequestBody SharePointSyncRequest request) {
         SourceDataAccess.requireGlobal(principal);
-        return imports.startSharePointSync(request == null ? null : request.kinds());
+        return imports.startSharePointSync(
+                request == null ? null : request.kinds(),
+                request == null ? null : request.centers());
     }
 
     /**
@@ -393,9 +395,9 @@ public class SourceDataController {
      * @param center canonical center
      * @param mode TIMESHEET or MYHR_SKPI
      */
-    public record CenterView(String center, String mode) {
+    public record CenterView(String center, String mode, String pendingMode) {
         static CenterView from(CenterSource row) {
-            return new CenterView(row.getCenter(), row.getSourceMode());
+            return new CenterView(row.getCenter(), row.getSourceMode(), row.getPendingSourceMode());
         }
     }
 
@@ -408,7 +410,7 @@ public class SourceDataController {
     /**
      * @param kinds MYHR, SHARED_KPI, or both
      */
-    public record SharePointSyncRequest(List<String> kinds) {
+    public record SharePointSyncRequest(List<String> kinds, List<String> centers) {
     }
 
     /**

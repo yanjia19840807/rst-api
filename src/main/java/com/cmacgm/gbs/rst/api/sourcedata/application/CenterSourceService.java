@@ -79,7 +79,85 @@ public class CenterSourceService {
     }
 
     /**
-     * Sets the source mode. Switching does not delete the other source's snapshots.
+     * @param mode TIMESHEET or MYHR_SKPI
+     * @return centers whose pending switch targets that mode
+     */
+    public Set<String> pendingCenters(String mode) {
+        return sources.findAll().stream()
+                .filter(row -> mode.equals(row.getPendingSourceMode()))
+                .map(CenterSource::getCenter)
+                .collect(Collectors.toCollection(LinkedHashSet::new));
+    }
+
+    /**
+     * Centers a manual sync of this source may update: the centers already on it,
+     * plus centers pending a switch onto it.
+     *
+     * @param mode TIMESHEET or MYHR_SKPI
+     * @param requested centers chosen in the sync dialog
+     * @return canonical centers
+     */
+    public Set<String> requireSyncCenters(String mode, List<String> requested) {
+        if (requested == null || requested.isEmpty()) {
+            throw new ApiException(
+                    HttpStatus.BAD_REQUEST,
+                    TimesheetSyncErrorCode.INVALID_HEADER.code(),
+                    "Select at least one center.");
+        }
+        Set<String> allowed = new LinkedHashSet<>();
+        allowed.addAll(centersWith(mode));
+        allowed.addAll(pendingCenters(mode));
+        Set<String> chosen = new LinkedHashSet<>();
+        for (String raw : requested) {
+            String canonical = RstCenters.canonicalize(raw);
+            if (canonical == null || !allowed.contains(canonical)) {
+                throw new ApiException(
+                        HttpStatus.BAD_REQUEST,
+                        TimesheetSyncErrorCode.UNKNOWN_CENTER.code(),
+                        "Select a center that uses this source or is pending a switch to it.");
+            }
+            chosen.add(canonical);
+        }
+        return Set.copyOf(chosen);
+    }
+
+    /**
+     * Records one synced kind of a pending switch. Both kinds flip {@code source_mode}.
+     * A center that is not pending this mode is left unchanged.
+     *
+     * @param center GBS center
+     * @param mode TIMESHEET or MYHR_SKPI
+     * @param orgKind Daily or MyHR when true; Monthly or SKPI when false
+     * @return true when this call flipped the center onto {@code mode}
+     */
+    @Transactional
+    public boolean noteKindSynced(String center, String mode, boolean orgKind) {
+        String canonical = RstCenters.canonicalize(center);
+        if (canonical == null) {
+            return false;
+        }
+        CenterSource row = sources.findById(canonical).orElse(null);
+        if (row == null || !mode.equals(row.getPendingSourceMode())) {
+            return false;
+        }
+        if (orgKind) {
+            row.setPendingOrgReady(true);
+        } else {
+            row.setPendingKpiReady(true);
+        }
+        boolean flipped = false;
+        if (row.isPendingOrgReady() && row.isPendingKpiReady()) {
+            row.setSourceMode(row.getPendingSourceMode());
+            row.clearPending();
+            flipped = true;
+        }
+        sources.save(row);
+        return flipped;
+    }
+
+    /**
+     * Records a pending switch. The current mode keeps being read until both kinds
+     * of the new source sync. Choosing the current mode cancels a pending switch.
      *
      * @param center GBS center
      * @param mode TIMESHEET or MYHR_SKPI
@@ -92,6 +170,20 @@ public class CenterSourceService {
             throw new ApiException(
                     HttpStatus.BAD_REQUEST, TimesheetSyncErrorCode.UNKNOWN_CENTER.code(), "Unknown center.");
         }
+        String normalized = normalize(mode);
+        CenterSource row = sources.findById(canonical).orElse(null);
+        if (row == null) {
+            return sources.save(CenterSource.create(canonical, normalized));
+        }
+        if (normalized.equals(row.getSourceMode())) {
+            row.clearPending();
+        } else {
+            row.markPending(normalized);
+        }
+        return sources.save(row);
+    }
+
+    private static String normalize(String mode) {
         String normalized = mode == null ? "" : mode.trim().toUpperCase(Locale.ROOT);
         if (!CenterSource.TIMESHEET.equals(normalized) && !CenterSource.MYHR_SKPI.equals(normalized)) {
             throw new ApiException(
@@ -99,9 +191,6 @@ public class CenterSourceService {
                     TimesheetSyncErrorCode.INVALID_HEADER.code(),
                     "Source mode must be TIMESHEET or MYHR_SKPI.");
         }
-        CenterSource row = sources.findById(canonical)
-                .orElseGet(() -> CenterSource.create(canonical, normalized));
-        row.setSourceMode(normalized);
-        return sources.save(row);
+        return normalized;
     }
 }

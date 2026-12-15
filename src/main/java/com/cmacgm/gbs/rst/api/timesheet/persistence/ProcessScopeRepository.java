@@ -144,4 +144,11 @@ public interface ProcessScopeRepository extends JpaRepository<ProcessScope, Proc
             """)
     int deleteStaleForCenter(
             @Param("kind") String kind, @Param("center") String center, @Param("keepRunId") UUID keepRunId);
+
+    /**
+     * @param snapshotId snapshot
+     * @return every process on that snapshot
+     */
+    @Query("select p from ProcessScope p where p.id.syncRunId = :snapshotId")
+    List<ProcessScope> findBySnapshotId(@Param("snapshotId") UUID snapshotId);
 }

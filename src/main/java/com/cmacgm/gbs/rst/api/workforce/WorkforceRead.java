@@ -1,5 +1,6 @@
 package com.cmacgm.gbs.rst.api.workforce;
 
+import java.util.ArrayList;
 import java.util.Collection;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -27,7 +28,9 @@ import org.springframework.transaction.annotation.Transactional;
 /**
  * Routes org and Delivery HC reads by the Center's data source.
  * Timesheet centers stay on Daily and Monthly. MyHR centers use MyHR seats and SKPI.
- * A person who still has an old Daily row follows the Center's current source.
+ * A position on a Timesheet center's Daily is never read from MyHR, even when the
+ * same position id also exists on the MyHR snapshot. A person who still has an old
+ * Daily row follows the Center's current source.
  */
 @Service
 @Transactional(readOnly = true)
@@ -155,13 +158,37 @@ public class WorkforceRead {
 
     /**
      * @param positionId position or CCGID
-     * @return occupant from the current source
+     * @return occupant from the source that owns the position
      */
     public Occupant occupant(String positionId) {
-        if (myHr.servesPosition(positionId)) {
-            return myHr.occupant(positionId);
+        if (positionId == null || positionId.isBlank()) {
+            return null;
         }
-        return timesheet.occupant(positionId);
+        String id = positionId.trim();
+        if (timesheetOwned(List.of(id)).contains(id)) {
+            return timesheet.occupant(id);
+        }
+        if (myHr.servesPosition(id)) {
+            return myHr.occupant(id);
+        }
+        return timesheet.occupant(id);
+    }
+
+    /**
+     * Occupants for positions already known to belong to one Center. A Timesheet
+     * center reads Daily only. A MyHR center reads MyHR only.
+     *
+     * @param center GBS center
+     * @param positionIds positions
+     * @return position id to occupant; vacant ids are absent
+     */
+    public Map<String, Occupant> occupants(String center, Collection<String> positionIds) {
+        List<String> ids = normalizeIds(positionIds);
+        boolean mine = myHrCenter(center);
+        if (ids.isEmpty()) {
+            return Map.of();
+        }
+        return mine ? myHr.occupants(ids) : timesheet.occupants(ids);
     }
 
     /**
@@ -169,17 +196,17 @@ public class WorkforceRead {
      * @return position id to occupant; vacant ids are absent
      */
     public Map<String, Occupant> occupants(Collection<String> positionIds) {
-        List<String> ids = normalizeIds(positionIds);
-        if (ids.isEmpty()) {
+        SourceSplit split = split(positionIds);
+        if (split.isEmpty()) {
             return Map.of();
         }
-        Set<String> served = myHr.positionIdsServed(ids);
         Map<String, Occupant> found = new LinkedHashMap<>();
-        if (!served.isEmpty()) {
-            found.putAll(myHr.occupants(served));
+        if (!split.myHrIds().isEmpty()) {
+            found.putAll(myHr.occupants(split.myHrIds()));
         }
-        List<String> daily = ids.stream().filter(id -> !served.contains(id)).toList();
-        found.putAll(timesheet.occupants(daily));
+        if (!split.timesheetIds().isEmpty()) {
+            found.putAll(timesheet.occupants(split.timesheetIds()));
+        }
         return found;
     }
 
@@ -188,10 +215,17 @@ public class WorkforceRead {
      * @return parent position from the current source
      */
     public String parentPositionId(String positionId) {
-        if (myHr.servesPosition(positionId)) {
-            return myHr.parentPositionId(positionId);
+        if (positionId == null || positionId.isBlank()) {
+            return null;
         }
-        return timesheet.parentPositionId(positionId);
+        String id = positionId.trim();
+        if (timesheetOwned(List.of(id)).contains(id)) {
+            return timesheet.parentPositionId(id);
+        }
+        if (myHr.servesPosition(id)) {
+            return myHr.parentPositionId(id);
+        }
+        return timesheet.parentPositionId(id);
     }
 
     /**
@@ -211,10 +245,35 @@ public class WorkforceRead {
      * @return roles
      */
     public List<String> roleTypesOfPosition(String positionId) {
-        if (myHr.servesPosition(positionId)) {
-            return myHr.roleTypesOfPosition(positionId);
+        if (positionId == null || positionId.isBlank()) {
+            return List.of();
         }
-        return timesheet.roleTypesOfPosition(positionId);
+        String id = positionId.trim();
+        if (timesheetOwned(List.of(id)).contains(id)) {
+            return timesheet.roleTypesOfPosition(id);
+        }
+        if (myHr.servesPosition(id)) {
+            return myHr.roleTypesOfPosition(id);
+        }
+        return timesheet.roleTypesOfPosition(id);
+    }
+
+    /**
+     * Roles for positions already known to belong to one Center.
+     *
+     * @param center GBS center
+     * @param positionIds positions
+     * @return position id to roles; positions with no node are absent
+     */
+    public Map<String, List<String>> roleTypesByPosition(String center, Collection<String> positionIds) {
+        List<String> ids = normalizeIds(positionIds);
+        if (ids.isEmpty()) {
+            return Map.of();
+        }
+        if (myHrCenter(center)) {
+            return myHr.roleTypesByPosition(ids);
+        }
+        return timesheet.roleTypesByPosition(ids);
     }
 
     /**
@@ -222,17 +281,17 @@ public class WorkforceRead {
      * @return position id to roles; positions with no node are absent
      */
     public Map<String, List<String>> roleTypesByPosition(Collection<String> positionIds) {
-        List<String> ids = normalizeIds(positionIds);
-        if (ids.isEmpty()) {
+        SourceSplit split = split(positionIds);
+        if (split.isEmpty()) {
             return Map.of();
         }
-        Set<String> served = myHr.positionIdsServed(ids);
         Map<String, List<String>> roles = new LinkedHashMap<>();
-        if (!served.isEmpty()) {
-            roles.putAll(myHr.roleTypesByPosition(served));
+        if (!split.myHrIds().isEmpty()) {
+            roles.putAll(myHr.roleTypesByPosition(split.myHrIds()));
         }
-        List<String> daily = ids.stream().filter(id -> !served.contains(id)).toList();
-        roles.putAll(timesheet.roleTypesByPosition(daily));
+        if (!split.timesheetIds().isEmpty()) {
+            roles.putAll(timesheet.roleTypesByPosition(split.timesheetIds()));
+        }
         return roles;
     }
 
@@ -291,12 +350,14 @@ public class WorkforceRead {
         if (normalized.isEmpty()) {
             return List.of();
         }
-        Set<String> served = myHr.positionIdsServed(normalized);
-        List<String> myHrPositions = normalized.stream().filter(served::contains).toList();
-        List<String> dailyPositions = normalized.stream().filter(id -> !served.contains(id)).toList();
+        SourceSplit split = split(normalized);
         LinkedHashSet<String> ccgids = new LinkedHashSet<>();
-        ccgids.addAll(myHr.occupantCcgids(myHrPositions));
-        ccgids.addAll(timesheet.occupantCcgids(dailyPositions));
+        if (!split.myHrIds().isEmpty()) {
+            ccgids.addAll(myHr.occupantCcgids(split.myHrIds()));
+        }
+        if (!split.timesheetIds().isEmpty()) {
+            ccgids.addAll(timesheet.occupantCcgids(split.timesheetIds()));
+        }
         return List.copyOf(ccgids);
     }
 
@@ -433,10 +494,19 @@ public class WorkforceRead {
      * @return processes that position can select
      */
     public List<HierarchyCandidate> hierarchyForPosition(String supervisorPositionId) {
-        if (myHr.servesPosition(supervisorPositionId)) {
-            return myHr.hierarchyForPosition(supervisorPositionId);
+        if (supervisorPositionId == null || supervisorPositionId.isBlank()) {
+            return List.of();
         }
-        return timesheet.hierarchyForPosition(supervisorPositionId).stream()
+        String id = supervisorPositionId.trim();
+        if (timesheetOwned(List.of(id)).contains(id)) {
+            return timesheet.hierarchyForPosition(id).stream()
+                    .filter(item -> !myHrCenter(item.center()))
+                    .toList();
+        }
+        if (myHr.servesPosition(id)) {
+            return myHr.hierarchyForPosition(id);
+        }
+        return timesheet.hierarchyForPosition(id).stream()
                 .filter(item -> !myHrCenter(item.center()))
                 .toList();
     }
@@ -562,5 +632,50 @@ public class WorkforceRead {
             return myHr.requireKpi();
         }
         return timesheet.activeMonthly(center);
+    }
+
+    /**
+     * Positions on a Timesheet center's current Daily stay on Daily. Other
+     * positions that MyHR serves stay on MyHR and are not read from Daily.
+     */
+    private SourceSplit split(Collection<String> positionIds) {
+        List<String> ids = normalizeIds(positionIds);
+        if (ids.isEmpty()) {
+            return SourceSplit.EMPTY;
+        }
+        Set<String> onDaily = timesheetOwned(ids);
+        List<String> timesheetIds = new ArrayList<>();
+        List<String> myHrIds = new ArrayList<>();
+        for (String id : ids) {
+            if (onDaily.contains(id)) {
+                timesheetIds.add(id);
+            } else if (myHr.servesPosition(id)) {
+                myHrIds.add(id);
+            } else {
+                timesheetIds.add(id);
+            }
+        }
+        return new SourceSplit(List.copyOf(timesheetIds), List.copyOf(myHrIds));
+    }
+
+    private Set<String> timesheetOwned(List<String> positionIds) {
+        List<String> centers = centerSources.list().stream()
+                .map(CenterSource::getCenter)
+                .filter(center -> center != null && !center.isBlank() && !myHrCenter(center))
+                .distinct()
+                .toList();
+        if (centers.isEmpty() || positionIds.isEmpty()) {
+            return Set.of();
+        }
+        Set<String> owned = timesheet.positionIdsInCenters(centers, positionIds);
+        return owned == null ? Set.of() : owned;
+    }
+
+    private record SourceSplit(List<String> timesheetIds, List<String> myHrIds) {
+        private static final SourceSplit EMPTY = new SourceSplit(List.of(), List.of());
+
+        private boolean isEmpty() {
+            return timesheetIds.isEmpty() && myHrIds.isEmpty();
+        }
     }
 }

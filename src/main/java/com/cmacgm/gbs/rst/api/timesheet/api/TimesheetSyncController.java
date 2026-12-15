@@ -179,7 +179,10 @@ public class TimesheetSyncController {
     @ResponseStatus(HttpStatus.ACCEPTED)
     public SharePointSyncStatus startSharePoint(
             @AuthenticationPrincipal RstPrincipal principal, @RequestBody SharePointSyncRequest request) {
-        return admin.startSharePointSync(principal, request == null ? null : request.kinds());
+        return admin.startSharePointSync(
+                principal,
+                request == null ? null : request.kinds(),
+                request == null ? null : request.centers());
     }
 
     /**

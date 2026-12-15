@@ -110,6 +110,26 @@ public interface OrgPositionRepository
     List<String> findActivePositionIdsInCenter(@Param("center") String center);
 
     /**
+     * Positions on the ACTIVE Daily snapshot of one of these Centers.
+     *
+     * @param centers Timesheet centers
+     * @param positionIds positions
+     * @return position ids that belong to those Centers
+     */
+    @Query("""
+            select distinct p.id.positionId
+            from OrgPosition p, SourceSnapshot r
+            where p.id.syncRunId = r.id
+              and r.kind = 'DAILY'
+              and r.status = 'ACTIVE'
+              and r.center in :centers
+              and p.id.positionId in :positionIds
+            """)
+    List<String> findActivePositionIdsInCenters(
+            @Param("centers") Collection<String> centers,
+            @Param("positionIds") Collection<String> positionIds);
+
+    /**
      * Roles stored for one position on the ACTIVE MyHR snapshot, including a
      * vacant Supervisor or Senior Manager position.
      *
@@ -745,4 +765,11 @@ public interface OrgPositionRepository
             """)
     int deleteStaleForCenter(
             @Param("kind") String kind, @Param("center") String center, @Param("keepRunId") UUID keepRunId);
+
+    /**
+     * @param snapshotId snapshot
+     * @return every position node on that snapshot
+     */
+    @Query("select p from OrgPosition p where p.id.syncRunId = :snapshotId")
+    List<OrgPosition> findBySnapshotId(@Param("snapshotId") UUID snapshotId);
 }

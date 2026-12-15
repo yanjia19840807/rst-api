@@ -12,6 +12,7 @@ import java.util.ArrayList;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.Locale;
+import java.util.Set;
 import java.util.UUID;
 
 import org.slf4j.Logger;
@@ -197,6 +198,22 @@ public class TimesheetSyncService {
      * @return one result per Center
      */
     public List<SyncResult> syncFromSharePoint(String kind, boolean recompute) {
+        return syncFromSharePoint(kind, recompute, null);
+    }
+
+    /**
+     * Syncs one kind from SharePoint. A non-null center set opens only those
+     * Center files. One Center's failure does not roll back the others.
+     *
+     * @param kind DAILY or MONTHLY
+     * @param recompute whether an admin asked to rebuild the current files
+     * @param centers centers to sync, or null for every file in the folder
+     * @return one result per synced Center
+     */
+    public List<SyncResult> syncFromSharePoint(String kind, boolean recompute, Set<String> centers) {
+        if (centers != null && centers.isEmpty()) {
+            return List.of();
+        }
         String normalized = normalizeKind(kind);
         boolean alert = !recompute;
         List<Source> files;
@@ -227,7 +244,18 @@ public class TimesheetSyncService {
         }
         List<SyncResult> results = new ArrayList<>();
         for (Source source : files) {
-            results.add(syncFromSource(normalized, source, recompute, alert, countryMap));
+            String center = resolveCenter(source);
+            if (centers != null && !centers.contains(center)) {
+                continue;
+            }
+            try {
+                results.add(syncFromSource(normalized, source, recompute, alert, countryMap));
+            } catch (RuntimeException ex) {
+                if (centers == null) {
+                    throw ex;
+                }
+                log.error("Timesheet {} {} failed: {}", normalized, center, ex.getMessage(), ex);
+            }
         }
         return results;
     }
@@ -452,7 +480,8 @@ public class TimesheetSyncService {
                 active.getAttemptNo(),
                 active.getStatus(),
                 active.getRowCount(),
-                active.getDataHash());
+                active.getDataHash(),
+                active.getCenter());
     }
 
     private void activate(UUID runId, String kind, String center, int rowCount, String dataHash) {
@@ -468,7 +497,7 @@ public class TimesheetSyncService {
             syncRuns.saveAndFlush(run);
             dropStaleComputed(kind, center, run.getId());
             if (domainHeadSeats != null && "DAILY".equals(kind)) {
-                domainHeadSeats.syncFromDaily(center);
+                domainHeadSeats.syncFromDaily(center, run.getId());
             }
         });
     }
@@ -568,7 +597,8 @@ public class TimesheetSyncService {
                 run.getAttemptNo(),
                 run.getStatus(),
                 run.getRowCount(),
-                run.getDataHash());
+                run.getDataHash(),
+                run.getCenter());
     }
 
     private void notifyFailed(UUID runId) {
@@ -704,6 +734,7 @@ public class TimesheetSyncService {
             short attemptNo,
             String status,
             Integer rowCount,
-            String dataHash) {
+            String dataHash,
+            String center) {
     }
 }

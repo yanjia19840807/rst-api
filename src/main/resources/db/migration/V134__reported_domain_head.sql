@@ -2,7 +2,7 @@
 -- Center Role seats are merged with these rows; the rows themselves are
 -- replaced only when a new Daily snapshot is activated.
 
-CREATE TABLE org_reported_domain_head (
+CREATE TABLE IF NOT EXISTS org_reported_domain_head (
     source_snapshot_id UUID NOT NULL REFERENCES source_snapshot(id) ON DELETE CASCADE,
     ccgid VARCHAR(32) NOT NULL,
     position_id VARCHAR(80) NOT NULL,

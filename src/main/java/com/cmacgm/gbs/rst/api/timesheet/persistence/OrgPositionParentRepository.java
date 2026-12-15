@@ -137,4 +137,11 @@ public interface OrgPositionParentRepository
             """)
     int deleteStaleForCenter(
             @Param("kind") String kind, @Param("center") String center, @Param("keepRunId") UUID keepRunId);
+
+    /**
+     * @param snapshotId snapshot
+     * @return every parent edge on that snapshot
+     */
+    @Query("select e from OrgPositionParent e where e.id.syncRunId = :snapshotId")
+    List<OrgPositionParent> findBySnapshotId(@Param("snapshotId") UUID snapshotId);
 }

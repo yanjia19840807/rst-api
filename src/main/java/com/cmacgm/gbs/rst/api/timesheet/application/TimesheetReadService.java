@@ -395,6 +395,26 @@ public class TimesheetReadService {
     }
 
     /**
+     * Positions that sit on the ACTIVE Daily snapshot of a Timesheet center.
+     * A MyHR center's Daily rows are not included.
+     *
+     * @param centers Timesheet centers
+     * @param positionIds positions to test
+     * @return matching position ids
+     */
+    @Transactional(readOnly = true)
+    public Set<String> positionIdsInCenters(Collection<String> centers, Collection<String> positionIds) {
+        List<String> ids = normalizeIds(positionIds);
+        List<String> owned = centers == null
+                ? List.of()
+                : centers.stream().filter(center -> center != null && !center.isBlank()).distinct().toList();
+        if (ids.isEmpty() || owned.isEmpty()) {
+            return Set.of();
+        }
+        return new LinkedHashSet<>(positions.findActivePositionIdsInCenters(owned, ids));
+    }
+
+    /**
      * Role types present on an ACTIVE Daily position.
      *
      * @param positionId position
