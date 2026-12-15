@@ -7,14 +7,20 @@ import java.util.Optional;
 import java.util.Set;
 
 /**
- * Parses {@code CMACGM_APP_RST_{NAME}_{ENV}} without renaming NAME.
+ * Parses RST App Role values without renaming NAME.
+ *
+ * <p>DEV and UAT are {@code CMACGM_APP_RST_{NAME}_{ENV}}. PRE uses the same
+ * {@code _UAT} suffix. PROD has no suffix: {@code CMACGM_APP_RST_{NAME}}.
  */
 public final class SsoRoleParser {
 
     public static final String PREFIX = "CMACGM_APP_RST_";
     public static final Set<String> NAMES = Set.of(
             "USER", "LTH", "GOVERNANCE", "ADMIN");
+    /** Deployment values for {@code SSO_ENV}. */
     public static final Set<String> ENVS = Set.of("DEV", "UAT", "PRE", "PROD");
+    /** Suffixes written on the token. PROD roles omit the suffix. */
+    private static final Set<String> TOKEN_SUFFIXES = Set.of("DEV", "UAT");
 
     private SsoRoleParser() {
     }
@@ -23,7 +29,8 @@ public final class SsoRoleParser {
      * Parsed SSO role.
      *
      * @param name USER / LTH / GOVERNANCE / ADMIN
-     * @param env DEV / UAT / PRE / PROD
+     * @param env token marker DEV / UAT / PROD. PROD means the value had no suffix.
+     *            A PRE deployment carries the UAT marker.
      */
     public record Parsed(String name, String env) {
     }
@@ -42,7 +49,7 @@ public final class SsoRoleParser {
                 raw == null || raw.isBlank()
                         ? "SSO role is missing."
                         : "SSO role is not a RST application role."));
-        if (!expected.equals(parsed.env())) {
+        if (!accepts(expected, parsed.env())) {
             throw new SsoException("sso-env-mismatch", "SSO role does not match this environment.");
         }
         return parsed;
@@ -70,7 +77,7 @@ public final class SsoRoleParser {
             if (parsed.isEmpty()) {
                 continue;
             }
-            if (expected.equals(parsed.get().env())) {
+            if (accepts(expected, parsed.get().env())) {
                 matched.add(parsed.get().name());
             } else {
                 sawWrongEnv = true;
@@ -100,16 +107,30 @@ public final class SsoRoleParser {
             return Optional.empty();
         }
         String rest = value.substring(PREFIX.length());
+        if (NAMES.contains(rest)) {
+            return Optional.of(new Parsed(rest, "PROD"));
+        }
         int split = rest.lastIndexOf('_');
         if (split <= 0 || split == rest.length() - 1) {
             return Optional.empty();
         }
         String name = rest.substring(0, split);
-        String env = rest.substring(split + 1);
-        if (!NAMES.contains(name) || !ENVS.contains(env)) {
+        String suffix = rest.substring(split + 1);
+        if (!NAMES.contains(name) || !TOKEN_SUFFIXES.contains(suffix)) {
             return Optional.empty();
         }
-        return Optional.of(new Parsed(name, env));
+        return Optional.of(new Parsed(name, suffix));
+    }
+
+    /**
+     * PRE reads the {@code _UAT} suffix. PROD reads an unsuffixed role, whose
+     * marker is {@code PROD}. DEV and UAT match their own suffix.
+     */
+    private static boolean accepts(String deployment, String tokenMarker) {
+        if ("PRE".equals(deployment)) {
+            return "UAT".equals(tokenMarker);
+        }
+        return deployment.equals(tokenMarker);
     }
 
     private static String requireExpectedEnv(String expectedEnv) {

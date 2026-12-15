@@ -129,7 +129,7 @@ class SsoUserResolverTests {
 
         assertThat(resolver.resolve(token(
                         "S002",
-                        List.of("CMACGM_APP_RST_GOVERNANCE_PROD"),
+                        List.of("CMACGM_APP_RST_GOVERNANCE"),
                         "Gov",
                         "gov@cma-cgm.com",
                         null))
@@ -137,7 +137,7 @@ class SsoUserResolverTests {
                 .containsExactly(RstRoles.GOVERNANCE);
         assertThat(resolver.resolve(token(
                         "S003",
-                        List.of("CMACGM_APP_RST_ADMIN_PROD"),
+                        List.of("CMACGM_APP_RST_ADMIN"),
                         "Admin",
                         "admin@cma-cgm.com",
                         "GBS INDIA"))

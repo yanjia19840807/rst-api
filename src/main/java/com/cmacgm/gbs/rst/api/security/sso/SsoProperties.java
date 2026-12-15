@@ -9,7 +9,8 @@ import org.springframework.boot.context.properties.ConfigurationProperties;
  * @param clientId app registration
  * @param clientSecret app secret
  * @param redirectUri registered {@code /api/sso/callback}
- * @param env DEV / UAT / PRE / PROD; must match the token role suffix
+ * @param env DEV / UAT / PRE / PROD. Token suffix is {@code _DEV}, {@code _UAT},
+ *            {@code _UAT} again for PRE, and none for PROD.
  */
 @ConfigurationProperties("app.security.sso")
 public record SsoProperties(
