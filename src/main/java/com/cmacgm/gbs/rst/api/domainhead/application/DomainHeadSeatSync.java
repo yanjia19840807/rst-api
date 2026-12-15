@@ -2,6 +2,8 @@ package com.cmacgm.gbs.rst.api.domainhead.application;
 
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
@@ -12,9 +14,11 @@ import com.cmacgm.gbs.rst.api.domainhead.persistence.CenterDomainHeadAssigneeRep
 import com.cmacgm.gbs.rst.api.sourcedata.application.CenterSourceService;
 import com.cmacgm.gbs.rst.api.sourcedata.domain.CenterSource;
 import com.cmacgm.gbs.rst.api.timesheet.domain.OrgPosition;
+import com.cmacgm.gbs.rst.api.timesheet.domain.OrgReportedDomainHead;
 import com.cmacgm.gbs.rst.api.timesheet.domain.OrgSeat;
 import com.cmacgm.gbs.rst.api.timesheet.domain.SourceSnapshot;
 import com.cmacgm.gbs.rst.api.timesheet.persistence.OrgPositionRepository;
+import com.cmacgm.gbs.rst.api.timesheet.persistence.OrgReportedDomainHeadRepository;
 import com.cmacgm.gbs.rst.api.timesheet.persistence.OrgSeatRepository;
 import com.cmacgm.gbs.rst.api.timesheet.persistence.SourceSnapshotRepository;
 import com.cmacgm.gbs.rst.api.workforce.WorkforceRead;
@@ -22,9 +26,14 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 /**
- * Writes Domain Head occupancies from Center Role onto the Center's active snapshot.
- * The Daily file does not create these seats. One seat is one person on one configured
- * position, even when several domains share that position.
+ * Rewrites Domain Head seats on the Center's active snapshot as the union of
+ * the Daily file and Center Role.
+ *
+ * <p>A person keeps the seat while the current Daily snapshot still names that
+ * person and position, or while Center Role still selects a position that
+ * person occupies. The same person on the same position is one seat. MyHR has
+ * no file side. Login reads this seat. Which Domain the person approves still
+ * comes only from Center Role.
  */
 @Service
 public class DomainHeadSeatSync {
@@ -37,6 +46,7 @@ public class DomainHeadSeatSync {
     private final SourceSnapshotRepository snapshots;
     private final OrgSeatRepository seats;
     private final OrgPositionRepository positions;
+    private final OrgReportedDomainHeadRepository reported;
 
     /**
      * @param assignees Center Role candidates
@@ -45,6 +55,7 @@ public class DomainHeadSeatSync {
      * @param snapshots active snapshot
      * @param seats occupancies
      * @param positions position nodes the seats attach to
+     * @param reported Domain Head rows named by the Daily file
      */
     public DomainHeadSeatSync(
             CenterDomainHeadAssigneeRepository assignees,
@@ -52,13 +63,15 @@ public class DomainHeadSeatSync {
             CenterSourceService centerSources,
             SourceSnapshotRepository snapshots,
             OrgSeatRepository seats,
-            OrgPositionRepository positions) {
+            OrgPositionRepository positions,
+            OrgReportedDomainHeadRepository reported) {
         this.assignees = assignees;
         this.workforce = workforce;
         this.centerSources = centerSources;
         this.snapshots = snapshots;
         this.seats = seats;
         this.positions = positions;
+        this.reported = reported;
     }
 
     /**
@@ -72,44 +85,92 @@ public class DomainHeadSeatSync {
     }
 
     /**
-     * Replaces this Center's Domain Head seats on its active snapshot with the live
-     * Center Role configuration. Does nothing when that snapshot does not exist yet.
+     * Records the Daily file's Domain Head seats, then merges Center Role.
+     * Call this only when the snapshot's Domain Head seats are still the file
+     * rows and have not yet been merged. Does nothing when that snapshot does
+     * not exist yet.
+     *
+     * @param center GBS center
+     */
+    @Transactional
+    public void syncFromDaily(String center) {
+        SnapshotTarget target = target(center);
+        if (target == null || target.myHr()) {
+            if (target != null) {
+                writeMerged(target);
+            }
+            return;
+        }
+        reported.deleteStaleForCenter("DAILY", target.center(), target.snapshotId());
+        replaceReported(target.snapshotId(), seats.findDomainHeadBySnapshot(target.snapshotId()));
+        writeMerged(target);
+    }
+
+    /**
+     * Merges the already recorded Daily file with the current Center Role
+     * configuration. Does not reread merged seats as if they were the file.
+     * Does nothing when the snapshot does not exist yet.
      *
      * @param center GBS center
      */
     @Transactional
     public void syncCenter(String center) {
-        if (center == null || center.isBlank()) {
+        SnapshotTarget target = target(center);
+        if (target == null) {
             return;
         }
-        String trimmed = center.trim();
-        Optional<SourceSnapshot> snapshot = activeSnapshot(trimmed);
-        if (snapshot.isEmpty()) {
-            return;
+        writeMerged(target);
+    }
+
+    private void replaceReported(UUID snapshotId, List<OrgSeat> fileSeats) {
+        Map<String, Set<String>> file = new LinkedHashMap<>();
+        for (OrgSeat seat : fileSeats) {
+            add(file, seat.getPositionId(), seat.getCcgid());
         }
-        UUID snapshotId = snapshot.get().getId();
-        seats.deleteDomainHeadSeatsForCenter(snapshotId, trimmed);
-        Map<String, Set<String>> desired = desiredSeats(trimmed);
-        for (Map.Entry<String, Set<String>> entry : desired.entrySet()) {
-            ensurePosition(snapshotId, entry.getKey());
+        reported.deleteBySnapshotId(snapshotId);
+        for (Map.Entry<String, Set<String>> entry : file.entrySet()) {
             for (String ccgid : entry.getValue()) {
-                seats.save(OrgSeat.create(snapshotId, ccgid, entry.getKey(), ROLE));
+                reported.save(OrgReportedDomainHead.create(snapshotId, ccgid, entry.getKey()));
             }
         }
     }
 
-    private Map<String, Set<String>> desiredSeats(String center) {
+    private void writeMerged(SnapshotTarget target) {
         Map<String, Set<String>> desired = new LinkedHashMap<>();
-        for (CenterDomainHeadAssignee row : assignees.findByKeyCenterOrderBySortOrderAsc(center)) {
+        if (!target.myHr()) {
+            for (OrgReportedDomainHead row : reported.findBySnapshotId(target.snapshotId())) {
+                add(desired, row.getPositionId(), row.getCcgid());
+            }
+        }
+        for (CenterDomainHeadAssignee row : assignees.findByKeyCenterOrderBySortOrderAsc(target.center())) {
             String positionId = row.getPositionId() == null ? "" : row.getPositionId().trim();
             if (positionId.isEmpty()) {
                 continue;
             }
-            for (String ccgid : workforce.boundCcgids(center, positionId)) {
-                desired.computeIfAbsent(positionId, ignored -> new LinkedHashSet<>()).add(ccgid);
+            for (String ccgid : workforce.boundCcgids(target.center(), positionId)) {
+                add(desired, positionId, ccgid);
             }
         }
-        return desired;
+        if (target.myHr()) {
+            seats.deleteDomainHeadSeatsForCenter(target.snapshotId(), target.center());
+        } else {
+            seats.deleteDomainHeadSeats(target.snapshotId());
+        }
+        for (Map.Entry<String, Set<String>> entry : desired.entrySet()) {
+            ensurePosition(target.snapshotId(), entry.getKey());
+            for (String ccgid : entry.getValue()) {
+                seats.save(OrgSeat.create(target.snapshotId(), ccgid, entry.getKey(), ROLE));
+            }
+        }
+    }
+
+    private void add(Map<String, Set<String>> desired, String positionId, String ccgid) {
+        String position = positionId == null ? "" : positionId.trim();
+        String id = ccgid == null ? "" : ccgid.trim().toUpperCase(Locale.ROOT);
+        if (position.isEmpty() || id.isEmpty()) {
+            return;
+        }
+        desired.computeIfAbsent(position, ignored -> new LinkedHashSet<>()).add(id);
     }
 
     private void ensurePosition(UUID snapshotId, String positionId) {
@@ -119,10 +180,21 @@ public class DomainHeadSeatSync {
         }
     }
 
-    private Optional<SourceSnapshot> activeSnapshot(String center) {
-        if (CenterSource.MYHR_SKPI.equals(centerSources.sourceMode(center))) {
-            return snapshots.findByKindAndStatusAndCenter("MYHR", "ACTIVE", "");
+    private SnapshotTarget target(String center) {
+        if (center == null || center.isBlank()) {
+            return null;
         }
-        return snapshots.findByKindAndStatusAndCenter("DAILY", "ACTIVE", center);
+        String trimmed = center.trim();
+        boolean myHr = CenterSource.MYHR_SKPI.equals(centerSources.sourceMode(trimmed));
+        Optional<SourceSnapshot> snapshot = myHr
+                ? snapshots.findByKindAndStatusAndCenter("MYHR", "ACTIVE", "")
+                : snapshots.findByKindAndStatusAndCenter("DAILY", "ACTIVE", trimmed);
+        if (snapshot.isEmpty()) {
+            return null;
+        }
+        return new SnapshotTarget(trimmed, snapshot.get().getId(), myHr);
+    }
+
+    private record SnapshotTarget(String center, UUID snapshotId, boolean myHr) {
     }
 }

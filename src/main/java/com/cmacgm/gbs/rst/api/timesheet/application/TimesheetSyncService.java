@@ -468,7 +468,7 @@ public class TimesheetSyncService {
             syncRuns.saveAndFlush(run);
             dropStaleComputed(kind, center, run.getId());
             if (domainHeadSeats != null && "DAILY".equals(kind)) {
-                domainHeadSeats.syncCenter(center);
+                domainHeadSeats.syncFromDaily(center);
             }
         });
     }

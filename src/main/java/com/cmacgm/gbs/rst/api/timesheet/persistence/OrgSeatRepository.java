@@ -433,6 +433,38 @@ public interface OrgSeatRepository
             @Param("snapshotId") UUID snapshotId, @Param("center") String center);
 
     /**
+     * Domain Head occupancies on one Daily snapshot, before they are merged
+     * with Center Role.
+     *
+     * @param snapshotId Daily snapshot
+     * @return seats
+     */
+    @Query("""
+            select o
+            from OrgSeat o
+            where o.id.syncRunId = :snapshotId
+              and o.id.roleType = 'DOMAIN_HEAD'
+            order by o.id.positionId, o.id.ccgid
+            """)
+    List<OrgSeat> findDomainHeadBySnapshot(@Param("snapshotId") UUID snapshotId);
+
+    /**
+     * Removes every Domain Head occupancy on one Daily snapshot. The snapshot
+     * belongs to one Center, including a Domain Head person whose center
+     * column is empty.
+     *
+     * @param snapshotId Daily snapshot
+     * @return deleted rows
+     */
+    @Modifying(clearAutomatically = true, flushAutomatically = true)
+    @Query("""
+            delete from OrgSeat o
+            where o.id.syncRunId = :snapshotId
+              and o.id.roleType = 'DOMAIN_HEAD'
+            """)
+    int deleteDomainHeadSeats(@Param("snapshotId") UUID snapshotId);
+
+    /**
      * Local Transformation Head seats for this Center on one snapshot.
      * A Center has one configured position, so this is the single LTH row plus any
      * stale row still held by someone in the Center.

@@ -55,8 +55,8 @@ class TimesheetDailyCalculatorTests {
                 .contains(
                         org.assertj.core.groups.Tuple.tuple("S00000001", "EMP-POS-1", "AGENT"),
                         org.assertj.core.groups.Tuple.tuple("S00000002", "POS-SUP-1", "SUPERVISOR"),
-                        org.assertj.core.groups.Tuple.tuple("S00000003", "POS-SRM-1", "SR_MANAGER"))
-                .doesNotContain(org.assertj.core.groups.Tuple.tuple("S00000004", "POS-DH-1", "DOMAIN_HEAD"));
+                        org.assertj.core.groups.Tuple.tuple("S00000003", "POS-SRM-1", "SR_MANAGER"),
+                        org.assertj.core.groups.Tuple.tuple("S00000004", "POS-DH-1", "DOMAIN_HEAD"));
         assertThat(parentIds(result, "POS-SRM-1", "SR_MANAGER")).containsExactly("POS-DH-1");
     }
 
@@ -862,6 +862,263 @@ class TimesheetDailyCalculatorTests {
                 .extracting(OrgSeat::getRoleType)
                 .doesNotContain("AGENT");
         assertThat(parentIds(result, "172776", "SUPERVISOR")).contains("POS-SRM-1");
+    }
+
+    @Test
+    void writesOneDomainHeadSeatWhenTheFileRepeatsThatPerson() {
+        UUID runId = UUID.randomUUID();
+        ReportRow first = row("S00000001", "EMP-1", "Agent One", "EMP-POS-1", "production", "productive");
+        ReportRow second = row("S00000009", "EMP-9", "Agent Nine", "EMP-POS-9", "production", "productive");
+
+        TimesheetDailyCalculator.Result result = calculator.compute(
+                runId, List.of(first, second), Instant.parse("2026-08-23T00:00:00Z"), null, RST_YES);
+
+        assertThat(result.seats())
+                .filteredOn(seat -> "DOMAIN_HEAD".equals(seat.getRoleType()))
+                .extracting(OrgSeat::getCcgid, OrgSeat::getPositionId)
+                .containsExactly(org.assertj.core.groups.Tuple.tuple("S00000004", "POS-DH-1"));
+    }
+
+    @Test
+    void uppercasesTheDomainHeadCcgid() {
+        UUID runId = UUID.randomUUID();
+        ReportRow source = withDomainHead(
+                row("S00000001", "EMP-1", "Agent One", "EMP-POS-1", "production", "productive"),
+                "dh-1",
+                "s00000004",
+                "Head One",
+                "POS-DH-1");
+
+        TimesheetDailyCalculator.Result result = calculator.compute(
+                runId, List.of(source), Instant.parse("2026-08-23T00:00:00Z"), null, RST_YES);
+
+        assertThat(result.seats())
+                .filteredOn(seat -> "DOMAIN_HEAD".equals(seat.getRoleType()))
+                .extracting(OrgSeat::getCcgid)
+                .containsExactly("S00000004");
+    }
+
+    @Test
+    void keepsTheDomainHeadSeatWhenTheRowIsNotProduction() {
+        UUID runId = UUID.randomUUID();
+        TimesheetDailyCalculator.Result result = calculator.compute(
+                runId,
+                List.of(managementRow("S00000001", "EMP-1", "Agent One", "EMP-POS-1", "POS-SUP-1")),
+                Instant.parse("2026-08-23T00:00:00Z"),
+                null,
+                RST_YES);
+
+        assertThat(result.seats())
+                .extracting(OrgSeat::getCcgid, OrgSeat::getPositionId, OrgSeat::getRoleType)
+                .contains(org.assertj.core.groups.Tuple.tuple("S00000004", "POS-DH-1", "DOMAIN_HEAD"));
+    }
+
+    @Test
+    void dropsTheAgentSeatWhenThatPositionIsAlsoTheDomainHead() {
+        UUID runId = UUID.randomUUID();
+        ReportRow source = withDomainHead(
+                row("S00659762", "1076312", "GONZALEZ Maria Fernanda", "787932", "production", "productive"),
+                "1076312",
+                "S00659762",
+                "GONZALEZ Maria Fernanda",
+                "787932");
+
+        TimesheetDailyCalculator.Result result = calculator.compute(
+                runId, List.of(source), Instant.parse("2026-08-23T00:00:00Z"), null, RST_YES);
+
+        assertThat(result.positions())
+                .extracting(OrgPosition::getPositionId, OrgPosition::getRoleType)
+                .contains(org.assertj.core.groups.Tuple.tuple("787932", "DOMAIN_HEAD"))
+                .doesNotContain(org.assertj.core.groups.Tuple.tuple("787932", "AGENT"));
+        assertThat(result.seats())
+                .filteredOn(seat -> "787932".equals(seat.getPositionId()))
+                .extracting(OrgSeat::getCcgid, OrgSeat::getRoleType)
+                .containsExactly(org.assertj.core.groups.Tuple.tuple("S00659762", "DOMAIN_HEAD"));
+    }
+
+    @Test
+    void keepsTheSupervisorSeatWhenThatPositionIsAlsoTheDomainHead() {
+        UUID runId = UUID.randomUUID();
+        ReportRow source = new ReportRow(
+                2,
+                LocalDate.of(2026, 7, 27),
+                null,
+                "EMP-1",
+                "S00000001",
+                "Agent One",
+                "s00000001@dev.local",
+                "EMP-POS-1",
+                "SUP-1",
+                "S00659762",
+                "GONZALEZ Maria Fernanda",
+                "787932",
+                "SRM-1",
+                "S00000003",
+                "Manager One",
+                "POS-SRM-1",
+                "DH-1",
+                "S00659762",
+                "GONZALEZ Maria Fernanda",
+                "787932",
+                "GBS COSTA RICA",
+                "Site",
+                "CUSTOMER CARE",
+                "PL1",
+                "PL2",
+                "PL3",
+                "PL3 Name",
+                "CMA",
+                "CR",
+                new HcValue(BigDecimal.ONE, false),
+                "production",
+                "productive",
+                null);
+
+        TimesheetDailyCalculator.Result result = calculator.compute(
+                runId, List.of(source), Instant.parse("2026-08-23T00:00:00Z"), null, RST_YES);
+
+        assertThat(result.seats())
+                .filteredOn(seat -> "787932".equals(seat.getPositionId()))
+                .extracting(OrgSeat::getCcgid, OrgSeat::getRoleType)
+                .containsExactlyInAnyOrder(
+                        org.assertj.core.groups.Tuple.tuple("S00659762", "SUPERVISOR"),
+                        org.assertj.core.groups.Tuple.tuple("S00659762", "DOMAIN_HEAD"));
+        assertThat(result.seats())
+                .extracting(OrgSeat::getCcgid, OrgSeat::getPositionId, OrgSeat::getRoleType)
+                .contains(org.assertj.core.groups.Tuple.tuple("S00000001", "EMP-POS-1", "AGENT"));
+    }
+
+    @Test
+    void skipsADomainHeadSeatWhenNameCcgidOrPositionIsMissing() {
+        UUID runId = UUID.randomUUID();
+        ReportRow noName = withDomainHead(
+                row("S00000001", "EMP-1", "Agent One", "EMP-POS-1", "production", "productive"),
+                "DH-1",
+                "S00000004",
+                "",
+                "POS-NO-NAME");
+        ReportRow noCcgid = withDomainHead(
+                row("S00000009", "EMP-9", "Agent Nine", "EMP-POS-9", "production", "productive"),
+                "DH-2",
+                "",
+                "Head Two",
+                "POS-NO-CCGID");
+        ReportRow noPosition = withDomainHead(
+                row("S00000008", "EMP-8", "Agent Eight", "EMP-POS-8", "production", "productive"),
+                "DH-3",
+                "S00000006",
+                "Head Three",
+                "");
+
+        TimesheetDailyCalculator.Result result = calculator.compute(
+                runId,
+                List.of(noName, noCcgid, noPosition),
+                Instant.parse("2026-08-23T00:00:00Z"),
+                null,
+                RST_YES);
+
+        assertThat(result.seats())
+                .extracting(OrgSeat::getRoleType)
+                .doesNotContain("DOMAIN_HEAD");
+        assertThat(result.people()).extracting(OrgPerson::getCcgid).doesNotContain("S00000004", "S00000006");
+        assertThat(result.positions())
+                .extracting(OrgPosition::getPositionId, OrgPosition::getRoleType)
+                .contains(
+                        org.assertj.core.groups.Tuple.tuple("POS-NO-NAME", "DOMAIN_HEAD"),
+                        org.assertj.core.groups.Tuple.tuple("POS-NO-CCGID", "DOMAIN_HEAD"));
+    }
+
+    @Test
+    void dropsADomainHeadThatArrivesOnlyOnAnIncompleteEmployeeRow() {
+        UUID runId = UUID.randomUUID();
+        ReportRow dropped = withDomainHead(
+                row("S00000999", "EMP-9", "Dropped Agent", "EMP-POS-9", "production", "productive"),
+                "DH-DROPPED",
+                "S00000888",
+                "Dropped Head",
+                "POS-DROPPED-DH");
+        dropped = new ReportRow(
+                dropped.sourceRow(),
+                dropped.date(),
+                dropped.month(),
+                dropped.empId(),
+                "",
+                dropped.empName(),
+                dropped.empEmail(),
+                dropped.empPositionId(),
+                dropped.supervisorId(),
+                dropped.supervisorCcgid(),
+                dropped.supervisorName(),
+                dropped.supervisorPositionId(),
+                dropped.srManagerId(),
+                dropped.srManagerCcgid(),
+                dropped.srManagerName(),
+                dropped.srManagerPositionId(),
+                dropped.domainHeadId(),
+                dropped.domainHeadCcgid(),
+                dropped.domainHeadName(),
+                dropped.domainHeadPositionId(),
+                dropped.center(),
+                dropped.site(),
+                dropped.domain(),
+                dropped.pl1(),
+                dropped.pl2(),
+                dropped.pl3Code(),
+                dropped.pl3Name(),
+                dropped.carrier(),
+                dropped.customerCountry(),
+                dropped.hc(),
+                dropped.managementOrProduction(),
+                dropped.costType(),
+                dropped.empJobRole());
+        ReportRow kept = row("S00000001", "EMP-1", "Agent One", "EMP-POS-1", "production", "productive");
+
+        TimesheetDailyCalculator.Result result = calculator.compute(
+                runId, List.of(dropped, kept), Instant.parse("2026-08-23T00:00:00Z"), null, RST_YES);
+
+        assertThat(result.seats())
+                .extracting(OrgSeat::getCcgid, OrgSeat::getPositionId, OrgSeat::getRoleType)
+                .contains(org.assertj.core.groups.Tuple.tuple("S00000004", "POS-DH-1", "DOMAIN_HEAD"))
+                .doesNotContain(org.assertj.core.groups.Tuple.tuple("S00000888", "POS-DROPPED-DH", "DOMAIN_HEAD"));
+        assertThat(result.people()).extracting(OrgPerson::getCcgid).doesNotContain("S00000888");
+    }
+
+    private static ReportRow withDomainHead(
+            ReportRow row, String id, String ccgid, String name, String positionId) {
+        return new ReportRow(
+                row.sourceRow(),
+                row.date(),
+                row.month(),
+                row.empId(),
+                row.empCcgid(),
+                row.empName(),
+                row.empEmail(),
+                row.empPositionId(),
+                row.supervisorId(),
+                row.supervisorCcgid(),
+                row.supervisorName(),
+                row.supervisorPositionId(),
+                row.srManagerId(),
+                row.srManagerCcgid(),
+                row.srManagerName(),
+                row.srManagerPositionId(),
+                id,
+                ccgid,
+                name,
+                positionId,
+                row.center(),
+                row.site(),
+                row.domain(),
+                row.pl1(),
+                row.pl2(),
+                row.pl3Code(),
+                row.pl3Name(),
+                row.carrier(),
+                row.customerCountry(),
+                row.hc(),
+                row.managementOrProduction(),
+                row.costType(),
+                row.empJobRole());
     }
 
     private static List<String> parentIds(
