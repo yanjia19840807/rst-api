@@ -191,6 +191,10 @@ public class DomainHeadSeatSync {
         }
         for (Map.Entry<String, Set<String>> entry : desired.entrySet()) {
             ensurePosition(target.snapshotId(), entry.getKey());
+        }
+        // Seat rows reference the position node. Flush the new node before the seat insert.
+        positions.flush();
+        for (Map.Entry<String, Set<String>> entry : desired.entrySet()) {
             for (String ccgid : entry.getValue()) {
                 seats.save(OrgSeat.create(target.snapshotId(), ccgid, entry.getKey(), ROLE));
             }
