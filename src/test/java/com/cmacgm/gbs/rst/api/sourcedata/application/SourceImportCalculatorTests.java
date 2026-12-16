@@ -124,6 +124,54 @@ class SourceImportCalculatorTests {
     }
 
     @Test
+    void myHrStoresOtherPositionsWithAnEmptyRole() {
+        MyHrOrgCalculator.Result result = myHr.compute(RUN, List.of(
+                person(2, "P1", "S1", "Active", "PHL-Philippines", "A1", "0", LocalDate.of(2026, 3, 1)),
+                person(3, "P2", "S2", "Active", "PHL-Philippines", "SUP", "2", LocalDate.of(2026, 3, 1)),
+                person(4, "P3", "S3", "Active", "PHL-Philippines", "SR", "4", LocalDate.of(2026, 3, 1)),
+                person(5, "P4", "S4", "Active", "PHL-Philippines", "DH", "2", LocalDate.of(2026, 3, 1)),
+                person(6, "P5", "S5", "Active", "PHL-Philippines", "LOOSE", "6", LocalDate.of(2026, 3, 1)),
+                person(7, "PC", "SC", "Active", "CHN-China", "CHN", "0", LocalDate.of(2026, 3, 1))),
+                List.of(
+                        new PositionRow(2, "A1", "A", "SUP", "Philippines"),
+                        new PositionRow(3, "SUP", "A", "SR", "Philippines"),
+                        new PositionRow(4, "SR", "A", "DH", "Philippines"),
+                        new PositionRow(5, "DH", "A", "TOP", "Philippines"),
+                        new PositionRow(6, "TOP", "A", null, "Philippines"),
+                        new PositionRow(7, "LOOSE", "A", "MISSING", "Philippines"),
+                        new PositionRow(8, "VACANT", "A", "DH", "Philippines"),
+                        new PositionRow(9, "CHN", "A", null, "China"),
+                        new PositionRow(10, "OLD", "I", null, "Philippines")),
+                MYHR,
+                NOW);
+
+        assertThat(result.seats()).extracting(OrgSeat::getCcgid, OrgSeat::getPositionId, OrgSeat::getRoleType)
+                .containsExactlyInAnyOrder(
+                        org.assertj.core.groups.Tuple.tuple("S1", "A1", "AGENT"),
+                        org.assertj.core.groups.Tuple.tuple("S2", "SUP", "SUPERVISOR"),
+                        org.assertj.core.groups.Tuple.tuple("S3", "SR", "SR_MANAGER"),
+                        org.assertj.core.groups.Tuple.tuple("S4", "DH", ""),
+                        org.assertj.core.groups.Tuple.tuple("S5", "LOOSE", ""));
+        assertThat(result.positions()).extracting(OrgPosition::getPositionId, OrgPosition::getRoleType)
+                .containsExactlyInAnyOrder(
+                        org.assertj.core.groups.Tuple.tuple("A1", "AGENT"),
+                        org.assertj.core.groups.Tuple.tuple("SUP", "SUPERVISOR"),
+                        org.assertj.core.groups.Tuple.tuple("SR", "SR_MANAGER"),
+                        org.assertj.core.groups.Tuple.tuple("DH", ""),
+                        org.assertj.core.groups.Tuple.tuple("TOP", ""),
+                        org.assertj.core.groups.Tuple.tuple("LOOSE", ""),
+                        org.assertj.core.groups.Tuple.tuple("VACANT", ""));
+        assertThat(result.parents()).extracting(
+                        edge -> edge.getPositionId() + ":" + edge.getRoleType() + ">"
+                                + edge.getParentPositionId() + ":" + edge.getParentRoleType())
+                .containsExactlyInAnyOrder(
+                        "A1:AGENT>SUP:SUPERVISOR",
+                        "SUP:SUPERVISOR>SR:SR_MANAGER",
+                        "DH:>TOP:",
+                        "VACANT:>DH:");
+    }
+
+    @Test
     void skpiMapsSiteSumsHcAndSkipsTimesheetCenters() {
         GbsProcessCatalog catalog = GbsProcessCatalog.parse(new java.io.ByteArrayInputStream(
                 """

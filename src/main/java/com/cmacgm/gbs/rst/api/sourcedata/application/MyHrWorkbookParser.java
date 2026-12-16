@@ -38,6 +38,7 @@ public class MyHrWorkbookParser {
     static final String REPORT_CODE = "Position Code";
     static final String REPORT_STATUS = "effectiveStatus";
     static final String REPORT_PARENT = "Parent Position code";
+    static final String REPORT_COUNTRY = "Country (Label)";
 
     private final DataFormatter formatter = new DataFormatter(Locale.ROOT);
 
@@ -79,8 +80,20 @@ public class MyHrWorkbookParser {
      * @param positionCode position code
      * @param status effective status
      * @param parentCode parent position code
+     * @param country country label, when the report has one
      */
-    public record PositionRow(int sourceRow, String positionCode, String status, String parentCode) {
+    public record PositionRow(
+            int sourceRow, String positionCode, String status, String parentCode, String country) {
+
+        /**
+         * @param sourceRow Excel row number
+         * @param positionCode position code
+         * @param status effective status
+         * @param parentCode parent position code
+         */
+        public PositionRow(int sourceRow, String positionCode, String status, String parentCode) {
+            this(sourceRow, positionCode, status, parentCode, null);
+        }
     }
 
     /**
@@ -166,7 +179,8 @@ public class MyHrWorkbookParser {
                     index + 1,
                     ExcelGrid.text(row, headers, REPORT_CODE, formatter),
                     ExcelGrid.text(row, headers, REPORT_STATUS, formatter),
-                    ExcelGrid.text(row, headers, REPORT_PARENT, formatter)));
+                    ExcelGrid.text(row, headers, REPORT_PARENT, formatter),
+                    ExcelGrid.text(row, headers, REPORT_COUNTRY, formatter)));
         }
         return rows;
     }

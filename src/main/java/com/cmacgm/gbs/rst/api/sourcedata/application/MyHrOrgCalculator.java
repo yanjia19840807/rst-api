@@ -30,9 +30,17 @@ import com.cmacgm.gbs.rst.api.timesheet.domain.TimesheetSyncErrorCode;
  * parent edge, so a Domain Head or Local Transformation Head can assign a delegate.
  * The missing-occupant issue stays. A parent occupied only outside a MyHR center,
  * an inactive parent, or a parent with more than one occupant does not get that edge.
+ *
+ * <p>Agent, Supervisor, and Sr Manager stay on the same two-level walk. Every other
+ * active position in a MyHR center is stored with an empty role, and its occupant
+ * gets an empty-role seat, so Center Roles can select the position. The edge from
+ * that position uses a role the parent node already has. A missing parent is left
+ * unlinked.
  */
 @Component
 public class MyHrOrgCalculator {
+
+    private static final String UNASSIGNED = "";
 
     private static final Map<String, String> COUNTRY_CENTER = Map.of(
             "IND", RstCenters.GBS_INDIA,
@@ -42,6 +50,15 @@ public class MyHrOrgCalculator {
             "EST", RstCenters.GBS_ESTONIA,
             "PHL", RstCenters.GBS_PHILIPPINES,
             "PRT", RstCenters.GBS_PORTUGAL);
+
+    private static final Map<String, String> POSITION_COUNTRY = Map.of(
+            "india", RstCenters.GBS_INDIA,
+            "china", RstCenters.GBS_CHINA,
+            "costa rica", RstCenters.GBS_COSTA_RICA,
+            "lebanon", RstCenters.GBS_LEBANON,
+            "estonia", RstCenters.GBS_ESTONIA,
+            "philippines", RstCenters.GBS_PHILIPPINES,
+            "portugal", RstCenters.GBS_PORTUGAL);
 
     /**
      * @param people kept people
@@ -136,10 +153,13 @@ public class MyHrOrgCalculator {
         for (Kept person : seated) {
             addRoles(runId, now, issues, seats, person, supervisors, managers);
         }
-        List<OrgPositionParent> edges = edges(
-                runId, now, issues, seats, byPosition, activePositions, supervisors, managers);
+        addUnassignedSeats(seats, seated);
+        List<OrgPositionParent> edges = new ArrayList<>(edges(
+                runId, now, issues, seats, byPosition, activePositions, supervisors, managers));
         List<OrgPerson> storedPeople = peopleOf(runId, qualified);
-        List<OrgPosition> storedPositions = positionsOf(runId, seats.values(), supervisors, managers, byPosition);
+        List<OrgPosition> storedPositions = positionsOf(
+                runId, seats.values(), supervisors, managers, byPosition, activePositions, myhrCenters);
+        edges.addAll(unassignedEdges(runId, storedPositions, activePositions));
         List<OrgSeat> storedSeats = seats.values().stream()
                 .map(seat -> OrgSeat.create(runId, seat.ccgid, seat.positionId, seat.roleType))
                 .toList();
@@ -312,6 +332,26 @@ public class MyHrOrgCalculator {
         }
     }
 
+    /**
+     * People who already have Agent, Supervisor, or Sr Manager keep that seat.
+     * Everyone else on an active position gets an empty-role seat.
+     */
+    private static void addUnassignedSeats(Map<String, SeatDraft> seats, List<Kept> seated) {
+        Set<String> assigned = new LinkedHashSet<>();
+        for (SeatDraft seat : seats.values()) {
+            assigned.add(seat.ccgid + "|" + seat.positionId);
+        }
+        for (Kept person : seated) {
+            if (person.positionCode == null || person.ccgid == null) {
+                continue;
+            }
+            if (assigned.contains(person.ccgid + "|" + person.positionCode)) {
+                continue;
+            }
+            addSeat(seats, person, UNASSIGNED);
+        }
+    }
+
     private static List<OrgPositionParent> edges(
             UUID runId,
             Instant now,
@@ -480,7 +520,9 @@ public class MyHrOrgCalculator {
             Iterable<SeatDraft> seats,
             Set<String> supervisors,
             Set<String> managers,
-            Map<String, List<Kept>> byPosition) {
+            Map<String, List<Kept>> byPosition,
+            Map<String, PositionRow> activePositions,
+            Set<String> myhrCenters) {
         Map<String, OrgPosition> positions = new LinkedHashMap<>();
         for (SeatDraft seat : seats) {
             positions.putIfAbsent(
@@ -489,7 +531,84 @@ public class MyHrOrgCalculator {
         }
         addVacant(runId, positions, supervisors, "SUPERVISOR", byPosition);
         addVacant(runId, positions, managers, "SR_MANAGER", byPosition);
+        Set<String> centers = myhrCenters == null ? Set.of() : myhrCenters;
+        Set<String> storedIds = new LinkedHashSet<>();
+        for (OrgPosition position : positions.values()) {
+            storedIds.add(position.getPositionId());
+        }
+        for (Map.Entry<String, PositionRow> entry : activePositions.entrySet()) {
+            if (storedIds.contains(entry.getKey())) {
+                continue;
+            }
+            String center = centerOfPositionCountry(entry.getValue().country());
+            if (center == null || !centers.contains(center)) {
+                continue;
+            }
+            positions.put(entry.getKey() + "|" + UNASSIGNED, OrgPosition.create(runId, entry.getKey(), UNASSIGNED));
+        }
         return List.copyOf(positions.values());
+    }
+
+    /**
+     * Links an empty-role position to its parent when that parent node exists.
+     * Sr Manager is preferred so the edge is not a child of the Supervisor node.
+     * A parent that is missing or inactive is left unlinked.
+     */
+    private static List<OrgPositionParent> unassignedEdges(
+            UUID runId, List<OrgPosition> storedPositions, Map<String, PositionRow> activePositions) {
+        Map<String, Set<String>> roles = new LinkedHashMap<>();
+        for (OrgPosition position : storedPositions) {
+            roles.computeIfAbsent(position.getPositionId(), key -> new LinkedHashSet<>()).add(position.getRoleType());
+        }
+        List<OrgPositionParent> edges = new ArrayList<>();
+        Set<String> seen = new LinkedHashSet<>();
+        for (OrgPosition position : storedPositions) {
+            if (!UNASSIGNED.equals(position.getRoleType())) {
+                continue;
+            }
+            String parent = parentCode(activePositions, position.getPositionId());
+            String parentRole = parentRole(roles.get(parent));
+            if (parent == null || parentRole == null) {
+                continue;
+            }
+            String key = position.getPositionId() + "|" + UNASSIGNED + "|" + parent + "|" + parentRole;
+            if (seen.add(key)) {
+                edges.add(OrgPositionParent.create(
+                        runId, position.getPositionId(), UNASSIGNED, parent, parentRole));
+            }
+        }
+        return edges;
+    }
+
+    private static String parentRole(Set<String> roles) {
+        if (roles == null || roles.isEmpty()) {
+            return null;
+        }
+        if (roles.contains("SR_MANAGER")) {
+            return "SR_MANAGER";
+        }
+        if (roles.contains("SUPERVISOR")) {
+            return "SUPERVISOR";
+        }
+        if (roles.contains("AGENT")) {
+            return "AGENT";
+        }
+        if (roles.contains(UNASSIGNED)) {
+            return UNASSIGNED;
+        }
+        return null;
+    }
+
+    private static String centerOfPositionCountry(String country) {
+        String fitted = SourceValues.fit(country, 80);
+        if (fitted == null) {
+            return null;
+        }
+        String fromPrefix = centerOf(fitted);
+        if (fromPrefix != null) {
+            return fromPrefix;
+        }
+        return POSITION_COUNTRY.get(fitted.toLowerCase(Locale.ROOT));
     }
 
     private static void addVacant(
