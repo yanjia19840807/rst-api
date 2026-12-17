@@ -6,12 +6,10 @@ import java.util.Locale;
 import java.util.Set;
 
 import com.cmacgm.gbs.rst.api.domainhead.application.DomainHeadConfigService;
-import com.cmacgm.gbs.rst.api.domainhead.application.LthSeatSync;
 import com.cmacgm.gbs.rst.api.security.LoginIdentity;
 import com.cmacgm.gbs.rst.api.security.LoginRoles;
 import com.cmacgm.gbs.rst.api.security.RstCenters;
 import com.cmacgm.gbs.rst.api.security.RstPrincipal;
-import com.cmacgm.gbs.rst.api.security.RstRoles;
 import com.cmacgm.gbs.rst.api.workforce.WorkforceRead;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Profile;
@@ -32,23 +30,19 @@ public class SsoUserResolver {
     private final WorkforceRead workforce;
     private final SsoProperties properties;
     private final DomainHeadConfigService domainHeads;
-    private final LthSeatSync lthSeats;
 
     /**
      * @param workforce ACTIVE organization seats and people
      * @param properties current SSO env
      * @param domainHeads Center Roles CDH / LTH assignments
-     * @param lthSeats writes the Center's one LTH seat after a successful login
      */
     public SsoUserResolver(
             WorkforceRead workforce,
             SsoProperties properties,
-            DomainHeadConfigService domainHeads,
-            LthSeatSync lthSeats) {
+            DomainHeadConfigService domainHeads) {
         this.workforce = workforce;
         this.properties = properties;
         this.domainHeads = domainHeads;
-        this.lthSeats = lthSeats;
     }
 
     /**
@@ -78,10 +72,6 @@ public class SsoUserResolver {
                         "sso-center-invalid",
                         "Center is missing or is not a known GBS Center.");
             }
-        }
-        boolean ssoLth = ssoNames.contains("LTH");
-        if (ssoLth || identity.roles().contains(RstRoles.LOCAL_TRANSFORMATION_HEAD)) {
-            lthSeats.syncOnLogin(ccgid, ssoLth);
         }
         return new RstPrincipal(
                 ccgid,

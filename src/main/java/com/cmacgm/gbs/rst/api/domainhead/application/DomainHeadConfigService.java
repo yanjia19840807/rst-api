@@ -4,10 +4,8 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
-import java.util.Optional;
 import java.util.Set;
 
 import com.cmacgm.gbs.rst.api.audit.application.AuditRecorder;
@@ -348,59 +346,6 @@ public class DomainHeadConfigService {
     @Transactional(readOnly = true)
     public boolean isAssignedLth(String ccgid) {
         return !assignedLthKeysFor(ccgid).isEmpty();
-    }
-
-    /**
-     * The Center and position claimed when someone signs in with the SSO LTH role.
-     *
-     * @param center canonical GBS center
-     * @param positionId that person's position, or their CCGID when they hold none
-     */
-    public record ClaimedLth(String center, String positionId) {
-    }
-
-    /**
-     * Points this person's Center at their own position. One Center keeps one LTH row.
-     * A later sign-in with the SSO LTH role replaces it. Does nothing when the person
-     * has no known Center or the position is not in that Center.
-     *
-     * @param ccgid signing-in person
-     * @return the row now configured, empty when nothing was claimed
-     */
-    @Transactional
-    public Optional<ClaimedLth> claimLthForLogin(String ccgid) {
-        if (!hasText(ccgid)) {
-            return Optional.empty();
-        }
-        String id = ccgid.trim().toUpperCase(Locale.ROOT);
-        String center = RstCenters.canonicalize(workforce.findActiveCenter(id).orElse(null));
-        if (center == null) {
-            return Optional.empty();
-        }
-        String positionId = loginPosition(center, id);
-        if (!positionInCenter(center, positionId) && !personInCenter(center, positionId)) {
-            return Optional.empty();
-        }
-        saveLth(center, positionId);
-        return Optional.of(new ClaimedLth(center, positionId));
-    }
-
-    private String loginPosition(String center, String ccgid) {
-        List<String> positions = workforce.heldPositionIds(ccgid).stream()
-                .filter(DomainHeadConfigService::hasText)
-                .map(String::trim)
-                .distinct()
-                .sorted()
-                .toList();
-        if (positions.isEmpty()) {
-            return ccgid;
-        }
-        CenterLth existing = lthMappings.findById(center).orElse(null);
-        String current = existing == null ? null : blankToNull(existing.getPositionId());
-        if (current != null && positions.contains(current)) {
-            return current;
-        }
-        return positions.getFirst();
     }
 
     /**

@@ -57,6 +57,8 @@ class DomainHeadSeatSyncTests {
     private OrgReportedDomainHeadRepository reported;
     @Mock
     private SourceSnapshot snapshot;
+    @Mock
+    private LthSeatSync lthSeats;
 
     private final List<OrgSeat> dhSeats = new ArrayList<>();
     private final List<OrgReportedDomainHead> reportedRows = new ArrayList<>();
@@ -66,7 +68,7 @@ class DomainHeadSeatSyncTests {
     @BeforeEach
     void setUp() {
         sync = new DomainHeadSeatSync(
-                assignees, workforce, centerSources, snapshots, seats, positions, reported);
+                assignees, workforce, centerSources, snapshots, seats, positions, reported, lthSeats);
         lenient().when(snapshot.getId()).thenReturn(SNAPSHOT);
         lenient().when(seats.findDomainHeadBySnapshot(SNAPSHOT)).thenAnswer(invocation -> List.copyOf(dhSeats));
         lenient().when(seats.deleteDomainHeadSeats(SNAPSHOT)).thenAnswer(invocation -> {

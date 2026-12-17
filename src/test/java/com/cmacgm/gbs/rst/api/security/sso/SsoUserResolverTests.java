@@ -11,7 +11,6 @@ import java.util.Set;
 import java.util.UUID;
 
 import com.cmacgm.gbs.rst.api.domainhead.application.DomainHeadConfigService;
-import com.cmacgm.gbs.rst.api.domainhead.application.LthSeatSync;
 import com.cmacgm.gbs.rst.api.security.RstRoles;
 import com.cmacgm.gbs.rst.api.timesheet.application.TimesheetReadService;
 import com.cmacgm.gbs.rst.api.timesheet.domain.OrgPerson;
@@ -30,9 +29,6 @@ class SsoUserResolverTests {
 
     @Mock
     private DomainHeadConfigService domainHeads;
-
-    @Mock
-    private LthSeatSync lthSeats;
 
     @Test
     void emptyRolesDefaultToTheTimesheetUser() {
@@ -477,7 +473,7 @@ class SsoUserResolverTests {
     }
 
     private SsoUserResolver resolver(String env) {
-        return new SsoUserResolver(workforce, properties(env), domainHeads, lthSeats);
+        return new SsoUserResolver(workforce, properties(env), domainHeads);
     }
 
     private static OrgPerson person(String ccgid, String center, String name, String email) {

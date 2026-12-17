@@ -47,6 +47,7 @@ public class DomainHeadSeatSync {
     private final OrgSeatRepository seats;
     private final OrgPositionRepository positions;
     private final OrgReportedDomainHeadRepository reported;
+    private final LthSeatSync lthSeats;
 
     /**
      * @param assignees Center Role candidates
@@ -56,6 +57,7 @@ public class DomainHeadSeatSync {
      * @param seats occupancies
      * @param positions position nodes the seats attach to
      * @param reported Domain Head rows named by the Daily file
+     * @param lthSeats Local Transformation Head seat for the same snapshot
      */
     public DomainHeadSeatSync(
             CenterDomainHeadAssigneeRepository assignees,
@@ -64,7 +66,8 @@ public class DomainHeadSeatSync {
             SourceSnapshotRepository snapshots,
             OrgSeatRepository seats,
             OrgPositionRepository positions,
-            OrgReportedDomainHeadRepository reported) {
+            OrgReportedDomainHeadRepository reported,
+            LthSeatSync lthSeats) {
         this.assignees = assignees;
         this.workforce = workforce;
         this.centerSources = centerSources;
@@ -72,6 +75,7 @@ public class DomainHeadSeatSync {
         this.seats = seats;
         this.positions = positions;
         this.reported = reported;
+        this.lthSeats = lthSeats;
     }
 
     /**
@@ -199,6 +203,7 @@ public class DomainHeadSeatSync {
                 seats.save(OrgSeat.create(target.snapshotId(), ccgid, entry.getKey(), ROLE));
             }
         }
+        lthSeats.syncCenter(target.center());
     }
 
     private void add(Map<String, Set<String>> desired, String positionId, String ccgid) {

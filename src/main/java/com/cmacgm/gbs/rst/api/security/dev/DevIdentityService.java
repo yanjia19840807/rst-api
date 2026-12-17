@@ -14,11 +14,9 @@ import org.springframework.stereotype.Service;
 
 import com.cmacgm.gbs.rst.api.common.error.ApiException;
 import com.cmacgm.gbs.rst.api.domainhead.application.DomainHeadConfigService;
-import com.cmacgm.gbs.rst.api.domainhead.application.LthSeatSync;
 import com.cmacgm.gbs.rst.api.security.LoginIdentity;
 import com.cmacgm.gbs.rst.api.security.LoginRoles;
 import com.cmacgm.gbs.rst.api.security.RstPrincipal;
-import com.cmacgm.gbs.rst.api.security.RstRoles;
 import com.cmacgm.gbs.rst.api.workforce.WorkforceRead;
 
 /**
@@ -34,14 +32,11 @@ public class DevIdentityService {
 
     private final WorkforceRead workforce;
     private final DomainHeadConfigService domainHeads;
-    private final LthSeatSync lthSeats;
     private final ConcurrentHashMap<String, RstPrincipal> cache = new ConcurrentHashMap<>();
 
-    public DevIdentityService(
-            WorkforceRead workforce, DomainHeadConfigService domainHeads, LthSeatSync lthSeats) {
+    public DevIdentityService(WorkforceRead workforce, DomainHeadConfigService domainHeads) {
         this.workforce = workforce;
         this.domainHeads = domainHeads;
-        this.lthSeats = lthSeats;
     }
 
     /**
@@ -67,10 +62,6 @@ public class DevIdentityService {
                     "dev-identity-roles-missing",
                     "CCGID has no active organization role or Center Roles CDH/LTH assignment.");
         }
-        boolean ssoLth = ssoNames != null && ssoNames.stream().anyMatch(name -> "LTH".equalsIgnoreCase(name));
-        if (ssoLth || roles.contains(RstRoles.LOCAL_TRANSFORMATION_HEAD)) {
-            lthSeats.syncOnLogin(ccgid, ssoLth);
-        }
         return roles;
     }
 
@@ -90,9 +81,6 @@ public class DevIdentityService {
                     "app.security.dev-identity.ccgid is not configured.");
         }
         String key = ccgid.trim().toUpperCase(Locale.ROOT);
-        if (roles != null && roles.contains(RstRoles.LOCAL_TRANSFORMATION_HEAD)) {
-            lthSeats.syncOnLogin(key);
-        }
         String resolvedCenter = center == null || center.isBlank() ? null : center.trim();
         String cacheKey = key + "|" + roles.stream().sorted().collect(Collectors.joining(","))
                 + "|" + (ssoCenter ? "sso" : (resolvedCenter == null ? "" : resolvedCenter));
