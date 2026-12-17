@@ -220,24 +220,31 @@ class SupervisorApiIntegrationTests {
         org.junit.jupiter.api.Assertions.assertEquals(
                 1, countActiveKpi(UUID.fromString(secondId), "Carrier B", "Singapore", "Germany"));
 
-        mockMvc.perform(post("/api/v1/toolkits")
+        String duplicate = mockMvc.perform(post("/api/v1/toolkits")
                         .header("X-Dev-Role", "SUPERVISOR")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(createToolkitRequest(
                                 "Duplicate Australia", "Carrier A", "GBS INDIA", "Australia")))
-                .andExpect(status().isConflict())
-                .andExpect(jsonPath("$.type")
-                        .value("https://rst.cmacgm.com/problems/shared-kpi-already-assigned"))
-                .andExpect(jsonPath("$.detail", containsString("Bank Reconciliation Toolkit")))
-                .andExpect(jsonPath("$.detail", containsString("Carrier A / GBS INDIA / Australia")));
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.sharedKpiSelections[0].customerCountry").value("Australia"))
+                .andReturn()
+                .getResponse()
+                .getContentAsString();
 
-        org.junit.jupiter.api.Assertions.assertEquals(2, countActiveToolkits());
+        org.junit.jupiter.api.Assertions.assertEquals(3, countActiveToolkits());
         org.junit.jupiter.api.Assertions.assertEquals(
                 1, countActiveKpi(UUID.fromString(toolkitId), "Carrier A", "GBS INDIA", "Australia"));
+        org.junit.jupiter.api.Assertions.assertEquals(
+                1,
+                countActiveKpi(
+                        UUID.fromString(JsonPath.read(duplicate, "$.id")),
+                        "Carrier A",
+                        "GBS INDIA",
+                        "Australia"));
     }
 
     @Test
-    void sharedKpiClaimKeepsRowsOnOverlapAndReleasesThemWhenTheLineIsGone() throws Exception {
+    void sharedKpiMayOverlapAcrossToolkitsWhileSameToolkitStillRejectsDuplicates() throws Exception {
         String first = createToolkit("Australia and Germany");
         String firstId = JsonPath.read(first, "$.id");
         mockMvc.perform(put("/api/v1/toolkits/{id}", firstId)
@@ -251,15 +258,16 @@ class SupervisorApiIntegrationTests {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.sharedKpiSelections.length()").value(2));
 
-        mockMvc.perform(post("/api/v1/toolkits")
+        String germanyOnly = mockMvc.perform(post("/api/v1/toolkits")
                         .header("X-Dev-Role", "SUPERVISOR")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(createToolkitRequest(
                                 "Germany only", "Carrier B", "Singapore", "Germany")))
-                .andExpect(status().isConflict())
-                .andExpect(jsonPath("$.type")
-                        .value("https://rst.cmacgm.com/problems/shared-kpi-already-assigned"));
-        org.junit.jupiter.api.Assertions.assertEquals(1, countActiveToolkits());
+                .andExpect(status().isCreated())
+                .andReturn()
+                .getResponse()
+                .getContentAsString();
+        org.junit.jupiter.api.Assertions.assertEquals(2, countActiveToolkits());
         org.junit.jupiter.api.Assertions.assertEquals(
                 2,
                 jdbcTemplate.queryForObject(
@@ -269,6 +277,15 @@ class SupervisorApiIntegrationTests {
                         """,
                         Integer.class,
                         UUID.fromString(firstId)));
+        org.junit.jupiter.api.Assertions.assertEquals(
+                1,
+                countActiveKpi(
+                        UUID.fromString(JsonPath.read(germanyOnly, "$.id")),
+                        "Carrier B",
+                        "Singapore",
+                        "Germany"));
+        org.junit.jupiter.api.Assertions.assertEquals(
+                1, countActiveKpi(UUID.fromString(firstId), "Carrier B", "Singapore", "Germany"));
 
         insertKpi(MONTHLY_RUN_ID, "Carrier A", "Shanghai", "Australia", "1.000000");
         String otherSite = mockMvc.perform(post("/api/v1/toolkits")
@@ -320,20 +337,28 @@ class SupervisorApiIntegrationTests {
                 .andExpect(status().is(422))
                 .andExpect(jsonPath("$.type")
                         .value("https://rst.cmacgm.com/problems/invalid-shared-kpi"));
-        org.junit.jupiter.api.Assertions.assertEquals(2, countActiveToolkits());
+        org.junit.jupiter.api.Assertions.assertEquals(3, countActiveToolkits());
 
         mockMvc.perform(post("/api/v1/toolkits/{id}/disable", firstId)
                         .header("X-Dev-Role", "SUPERVISOR"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.enabled").value(false));
-        mockMvc.perform(post("/api/v1/toolkits")
+        String whileDisabled = mockMvc.perform(post("/api/v1/toolkits")
                         .header("X-Dev-Role", "SUPERVISOR")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(createToolkitRequest(
                                 "Australia while disabled", "Carrier A", "GBS INDIA", "Australia")))
-                .andExpect(status().isConflict())
-                .andExpect(jsonPath("$.type")
-                        .value("https://rst.cmacgm.com/problems/shared-kpi-already-assigned"));
+                .andExpect(status().isCreated())
+                .andReturn()
+                .getResponse()
+                .getContentAsString();
+        org.junit.jupiter.api.Assertions.assertEquals(
+                1,
+                countActiveKpi(
+                        UUID.fromString(JsonPath.read(whileDisabled, "$.id")),
+                        "Carrier A",
+                        "GBS INDIA",
+                        "Australia"));
 
         String held = mockMvc.perform(get("/api/v1/toolkits/{id}", otherSiteId)
                         .header("X-Dev-Role", "SUPERVISOR"))
@@ -341,45 +366,40 @@ class SupervisorApiIntegrationTests {
                 .andReturn()
                 .getResponse()
                 .getContentAsString();
-        mockMvc.perform(put("/api/v1/toolkits/{id}", otherSiteId)
+        String overlapped = mockMvc.perform(put("/api/v1/toolkits/{id}", otherSiteId)
                         .header("X-Dev-Role", "SUPERVISOR")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(updateKpis(
                                 "Australia Shanghai",
                                 JsonPath.read(held, "$.version"),
                                 kpiSelection("Carrier B", "Singapore", "Germany"))))
-                .andExpect(status().isConflict())
-                .andExpect(jsonPath("$.type")
-                        .value("https://rst.cmacgm.com/problems/shared-kpi-already-assigned"));
-        String unchanged = mockMvc.perform(get("/api/v1/toolkits/{id}", otherSiteId)
-                        .header("X-Dev-Role", "SUPERVISOR"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.name").value("Australia Shanghai"))
-                .andExpect(jsonPath("$.sharedKpiSelections[0].site").value("Shanghai"))
+                .andExpect(jsonPath("$.sharedKpiSelections[0].customerCountry").value("Germany"))
                 .andReturn()
                 .getResponse()
                 .getContentAsString();
-        Object heldVersion = JsonPath.read(held, "$.version");
-        Object unchangedVersion = JsonPath.read(unchanged, "$.version");
-        org.junit.jupiter.api.Assertions.assertEquals(heldVersion, unchangedVersion);
         org.junit.jupiter.api.Assertions.assertEquals(
-                1, countActiveKpi(UUID.fromString(otherSiteId), "Carrier A", "Shanghai", "Australia"));
+                0, countActiveKpi(UUID.fromString(otherSiteId), "Carrier A", "Shanghai", "Australia"));
         org.junit.jupiter.api.Assertions.assertEquals(
-                0, countActiveKpi(UUID.fromString(otherSiteId), "Carrier B", "Singapore", "Germany"));
+                1, countActiveKpi(UUID.fromString(otherSiteId), "Carrier B", "Singapore", "Germany"));
+        org.junit.jupiter.api.Assertions.assertEquals(
+                1, countActiveKpi(UUID.fromString(firstId), "Carrier B", "Singapore", "Germany"));
 
         mockMvc.perform(put("/api/v1/toolkits/{id}", otherSiteId)
                         .header("X-Dev-Role", "SUPERVISOR")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(updateKpis(
                                 "Australia and Germany",
-                                JsonPath.read(held, "$.version"),
+                                JsonPath.read(overlapped, "$.version"),
                                 kpiSelection("Carrier A", "Shanghai", "Australia"))))
                 .andExpect(status().isConflict())
                 .andExpect(jsonPath("$.type")
                         .value("https://rst.cmacgm.com/problems/toolkit-name-exists"));
         mockMvc.perform(get("/api/v1/toolkits/{id}", otherSiteId)
                         .header("X-Dev-Role", "SUPERVISOR"))
-                .andExpect(jsonPath("$.name").value("Australia Shanghai"));
+                .andExpect(jsonPath("$.name").value("Australia Shanghai"))
+                .andExpect(jsonPath("$.sharedKpiSelections[0].customerCountry").value("Germany"));
 
         String released = mockMvc.perform(get("/api/v1/toolkits/{id}", firstId)
                         .header("X-Dev-Role", "SUPERVISOR"))

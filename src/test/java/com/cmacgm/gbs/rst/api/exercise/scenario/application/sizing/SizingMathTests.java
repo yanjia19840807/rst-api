@@ -25,6 +25,22 @@ class SizingMathTests {
     }
 
     @Test
+    void productSplitCapacitiesAddToTheSummedInputs() {
+        BigDecimal manual = SizingMath.capacityCreation(
+                new BigDecimal("5.5"), new BigDecimal("4.8"), new BigDecimal("0.72400428560195029"));
+        BigDecimal edi = SizingMath.capacityCreation(
+                new BigDecimal("4.5"), new BigDecimal("3.9"), new BigDecimal("0.62259524660677634"));
+        assertThat(manual).isEqualByComparingTo("-0.024004");
+        assertThat(edi).isEqualByComparingTo("-0.022595");
+        assertThat(manual.add(edi)).isEqualByComparingTo("-0.046599");
+        assertThat(SizingMath.capacityCreation(
+                new BigDecimal("10"),
+                new BigDecimal("8.7"),
+                new BigDecimal("1.34659953220872663")))
+                .isEqualByComparingTo("-0.046600");
+    }
+
+    @Test
     void capacityCreationStaysEmptyWhenSupportFteUnknown() {
         assertThat(SizingMath.capacityCreation(
                 new BigDecimal("12.6"), new BigDecimal("12.50"), null)).isNull();
