@@ -12,6 +12,7 @@ import com.cmacgm.gbs.rst.api.tms.domain.TmsStateException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.core.NestedRuntimeException;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.dao.OptimisticLockingFailureException;
 import org.springframework.http.HttpStatus;
@@ -67,11 +68,15 @@ public class GlobalExceptionHandler {
                         error -> error.getField(),
                         error -> error.getDefaultMessage() == null ? "Invalid value" : error.getDefaultMessage(),
                         (first, ignored) -> first));
+        String summary = "One or more request fields are invalid.";
+        String fieldDetail = errors.entrySet().stream()
+                .map(entry -> entry.getKey() + ": " + entry.getValue())
+                .collect(Collectors.joining("; "));
         ProblemDetail problem = problem(
                 HttpStatus.UNPROCESSABLE_ENTITY,
                 "validation-error",
                 "Validation failed",
-                "One or more request fields are invalid.",
+                fieldDetail.isBlank() ? summary : summary + " " + fieldDetail,
                 request);
         problem.setProperty("errors", errors);
         return problem;
@@ -81,11 +86,12 @@ public class GlobalExceptionHandler {
     ProblemDetail handleDataIntegrity(
             DataIntegrityViolationException exception,
             HttpServletRequest request) {
+        log.error("Data integrity {} {}", request.getMethod(), request.getRequestURI(), exception);
         return problem(
                 HttpStatus.CONFLICT,
                 "data-conflict",
                 "Data conflict",
-                "The requested change conflicts with the current data.",
+                exposedDetail("The requested change conflicts with the current data.", exception),
                 request);
     }
 
@@ -120,12 +126,30 @@ public class GlobalExceptionHandler {
     ProblemDetail handleOptimisticLock(
             OptimisticLockingFailureException exception,
             HttpServletRequest request) {
+        log.error("Optimistic lock {} {}", request.getMethod(), request.getRequestURI(), exception);
         return problem(
                 HttpStatus.CONFLICT,
                 "optimistic-lock-conflict",
                 "Concurrent update",
-                "The resource changed concurrently; reload it and retry.",
+                exposedDetail("The resource changed concurrently; reload it and retry.", exception),
                 request);
+    }
+
+    /**
+     * Dev and UAT append the underlying message. Production keeps the summary.
+     */
+    private String exposedDetail(String summary, Throwable exception) {
+        if (!exposeStacktrace || exception == null) {
+            return summary;
+        }
+        Throwable root = exception instanceof NestedRuntimeException nested
+                ? nested.getMostSpecificCause()
+                : exception;
+        String message = root == null ? null : root.getMessage();
+        if (message == null || message.isBlank() || message.equals(summary)) {
+            return summary;
+        }
+        return summary + " " + message;
     }
 
     private static ProblemDetail problem(
