@@ -15,6 +15,8 @@ import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 
+import jakarta.persistence.EntityManager;
+
 import com.cmacgm.gbs.rst.api.audit.api.dto.AuditActorView;
 import com.cmacgm.gbs.rst.api.audit.application.AuditRecorder;
 import com.cmacgm.gbs.rst.api.audit.domain.AuditAction;
@@ -93,6 +95,7 @@ public class SubmissionService {
     private final AuditRecorder audits;
     private final ApprovalActorResolver actors;
     private final Clock clock;
+    private final EntityManager entityManager;
 
     /**
      * Creates the Submission service.
@@ -117,7 +120,8 @@ public class SubmissionService {
             MailNotificationService mail,
             AuditRecorder audits,
             ApprovalActorResolver actors,
-            Clock clock) {
+            Clock clock,
+            EntityManager entityManager) {
         this.exercises = exercises;
         this.exerciseRepository = exerciseRepository;
         this.scenarioService = scenarioService;
@@ -138,6 +142,7 @@ public class SubmissionService {
         this.audits = audits;
         this.actors = actors;
         this.clock = clock;
+        this.entityManager = entityManager;
     }
 
     /**
@@ -221,8 +226,15 @@ public class SubmissionService {
     private SubmittedDetailsView submit(
             String ownerCcgid, UUID exerciseId, SubmitRequest request, Handler handler) {
         RstExercise exercise = exercises.requireOwned(ownerCcgid, exerciseId);
-        if (!ExerciseLifecycle.canSubmit(
-                exercise.hasOfficialScenario(), workflows.findByExerciseId(exerciseId).orElse(null))) {
+        entityManager.createNativeQuery("select id from rst_exercise where id = :id for update")
+                .setParameter("id", exerciseId)
+                .getSingleResult();
+        entityManager.refresh(exercise);
+        ProcessInstance held = workflows.findByExerciseId(exerciseId).orElse(null);
+        if (held != null && !held.isResubmittable()) {
+            return submittedDetails(ownerCcgid, exerciseId);
+        }
+        if (!ExerciseLifecycle.canSubmit(exercise.hasOfficialScenario(), held)) {
             throw new ApiException(
                     HttpStatus.CONFLICT,
                     "exercise-not-submittable",
