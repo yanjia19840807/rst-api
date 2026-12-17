@@ -79,6 +79,24 @@ public final class ExcelSheets {
         }
     }
 
+    /**
+     * Adds a sheet the importers skip unless its header row has the required columns.
+     * Notes stay off the data sheet so they are not read as rows.
+     *
+     * @param workbook open workbook
+     * @param lines one paragraph per row
+     */
+    public static void writeInstructions(Workbook workbook, List<String> lines) {
+        if (lines == null || lines.isEmpty()) {
+            return;
+        }
+        Sheet sheet = workbook.createSheet("Instructions");
+        for (int i = 0; i < lines.size(); i++) {
+            sheet.createRow(i).createCell(0).setCellValue(lines.get(i));
+        }
+        sheet.setColumnWidth(0, 140 * 256);
+    }
+
     private static ApiException failed(IOException ex) {
         return new ApiException(
                 HttpStatus.UNPROCESSABLE_ENTITY,

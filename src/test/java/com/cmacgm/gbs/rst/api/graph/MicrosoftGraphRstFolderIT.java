@@ -3,6 +3,7 @@ package com.cmacgm.gbs.rst.api.graph;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
+import java.io.ByteArrayInputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -11,6 +12,8 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
+import org.apache.poi.ss.usermodel.Workbook;
+import org.apache.poi.xssf.usermodel.XSSFWorkbook;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.MediaType;
@@ -183,6 +186,51 @@ class MicrosoftGraphRstFolderIT {
                             ImportTemplateService.Kind.SUPPORT.fileName());
         }
     }
+
+    /**
+     * Replaces the Calendar and Volume templates that now carry an Instructions sheet.
+     * Support is left as-is. UAT downloads templates from {@code 4.RST/3.Production/Template}.
+     */
+    @Test
+    void uploadsRevisedImportTemplates() throws Exception {
+        MicrosoftGraphService graph = liveGraph();
+        assumeTrue(graph != null, "Microsoft Graph credentials are incomplete.");
+
+        HolidayExcelService holidays = new HolidayExcelService();
+        VolumeExcelService volumes = new VolumeExcelService();
+        Map<ImportTemplateService.Kind, byte[]> templates = Map.of(
+                ImportTemplateService.Kind.CALENDAR, holidays.exportBlank(),
+                ImportTemplateService.Kind.VOLUME_MONTHLY, volumes.exportMonthlyBlank(),
+                ImportTemplateService.Kind.VOLUME_DAILY, volumes.exportDailyBlank(),
+                ImportTemplateService.Kind.VOLUME_SLOT, volumes.exportSlotBlank());
+
+        for (String folderPath : TEMPLATE_FOLDERS) {
+            GraphDriveItem folder = graph.ensureFolder(folderPath);
+            assertThat(folder.isFolder()).as(folderPath + " must be a folder").isTrue();
+            for (Map.Entry<ImportTemplateService.Kind, byte[]> entry : templates.entrySet()) {
+                String fileName = entry.getKey().fileName();
+                byte[] body = entry.getValue();
+                GraphDriveItem uploaded = graph.putDriveItemContent(folderPath, fileName, body, XLSX);
+                byte[] roundTrip = graph.getFileBytes(folderPath, fileName);
+                boolean instructions;
+                String firstSheet;
+                String note;
+                try (Workbook workbook = new XSSFWorkbook(new ByteArrayInputStream(roundTrip))) {
+                    instructions = workbook.getSheet("Instructions") != null;
+                    firstSheet = workbook.getSheetAt(0).getSheetName();
+                    note = instructions
+                            ? workbook.getSheet("Instructions").getRow(0).getCell(0).getStringCellValue()
+                            : "";
+                }
+                assertThat(uploaded.name()).isEqualTo(fileName);
+                assertThat(uploaded.isFile()).isTrue();
+                assertThat(instructions).as(folderPath + "/" + fileName).isTrue();
+                assertThat(firstSheet).isNotEqualTo("Instructions");
+                assertThat(note).contains("ignored on import");
+            }
+        }
+    }
+
 
     private static MicrosoftGraphService liveGraph() {
         assumeTrue(hasText(env("AZURE_TENANT_ID")) || hasText(env("MS_GRAPH_TENANT_ID")),

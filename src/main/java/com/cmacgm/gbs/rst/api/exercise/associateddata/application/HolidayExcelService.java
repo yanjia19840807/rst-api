@@ -25,6 +25,9 @@ import org.apache.poi.xssf.usermodel.XSSFWorkbook;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Component;
 
+import com.cmacgm.gbs.rst.api.common.excel.ExcelDateCells;
+import com.cmacgm.gbs.rst.api.common.excel.ExcelDateCells.DateText;
+import com.cmacgm.gbs.rst.api.common.excel.ExcelSheets;
 import com.cmacgm.gbs.rst.api.exercise.associateddata.api.dto.HolidayRequest;
 import com.cmacgm.gbs.rst.api.common.error.ApiException;
 import com.cmacgm.gbs.rst.api.common.workingdays.HolidayDayKind;
@@ -37,6 +40,20 @@ public class HolidayExcelService {
 
     private static final List<String> HEADERS = List.of("date", "type", "description");
     private static final List<String> REQUIRED = List.of("date", "type");
+    private static final List<String> INSTRUCTIONS = List.of(
+            "This sheet is ignored on import. Keep rows on the calendar sheet, under the header. Do not paste these notes onto the data sheet.",
+            "",
+            "date",
+            "Each Center may display the same date differently, for example 17-12-2026, 12/17/2026, 17.12.2026, or 2026/12/17.",
+            "A real Excel date is accepted in any of those displays. Import reads the date Excel stored, not the display text.",
+            "You can also type the date as text in YYYY-MM-DD, for example 2026-12-17.",
+            "Text such as 03/04/2026 is ambiguous across Centers and is rejected. The error shows the text that was read.",
+            "",
+            "type",
+            "HOLIDAY, WEEKEND, or NORMAL.",
+            "",
+            "description",
+            "Optional name of the day.");
     private static final List<DateTimeFormatter> DATE_TEXT_FORMATS = List.of(
             DateTimeFormatter.ISO_LOCAL_DATE,
             DateTimeFormatter.ofPattern("yyyy/M/d"),
@@ -67,7 +84,7 @@ public class HolidayExcelService {
             if (workbook.getNumberOfSheets() == 0) {
                 throw conflict("invalid-excel", "Workbook has no sheets.");
             }
-            Sheet sheet = workbook.getSheetAt(0);
+            Sheet sheet = ExcelDateCells.findSheet(workbook, formatter, HolidayExcelService::normalizeHeader, REQUIRED);
             Map<String, Integer> headers = readHeaders(sheet.getRow(0));
             List<HolidayRequest> out = new ArrayList<>();
             Set<LocalDate> seen = new HashSet<>();
@@ -119,6 +136,9 @@ public class HolidayExcelService {
             for (int i = 0; i < headers.size(); i++) {
                 sheet.autoSizeColumn(i);
             }
+            ExcelSheets.writeInstructions(workbook, INSTRUCTIONS);
+            workbook.setActiveSheet(0);
+            workbook.setSelectedTab(0);
             workbook.write(out);
             return out.toByteArray();
         } catch (IOException ex) {
@@ -173,24 +193,40 @@ public class HolidayExcelService {
 
     private LocalDate readDate(Cell cell, int sheetRowIndex) {
         int displayRow = sheetRowIndex + 1;
-        if (cell == null || cell.getCellType() == CellType.BLANK) {
-            throw conflict("invalid-excel", "Row " + displayRow + ": date is required.");
+        LocalDate serial = ExcelDateCells.serialDate(cell);
+        if (serial != null) {
+            return serial;
         }
-        if (cell.getCellType() == CellType.NUMERIC
-                && (DateUtil.isCellDateFormatted(cell) || DateUtil.isValidExcelDate(cell.getNumericCellValue()))) {
+        if (cell != null
+                && cell.getCellType() == CellType.NUMERIC
+                && DateUtil.isValidExcelDate(cell.getNumericCellValue())) {
             return cell.getLocalDateTimeCellValue().toLocalDate();
         }
-        if (cell.getCellType() == CellType.FORMULA
-                && cell.getCachedFormulaResultType() == CellType.NUMERIC
-                && DateUtil.isCellDateFormatted(cell)) {
-            return cell.getLocalDateTimeCellValue().toLocalDate();
+        String raw = ExcelDateCells.text(cell);
+        DateText parsed = ExcelDateCells.parseDate(raw);
+        if (parsed.date() != null) {
+            return parsed.date();
         }
-        String raw = formatter.formatCellValue(cell).trim();
-        LocalDate parsed = parseDateText(raw);
-        if (parsed != null) {
-            return parsed;
+        if (parsed.blank()) {
+            throw conflict("invalid-excel", "Row " + displayRow + ": date is required (Excel date or YYYY-MM-DD).");
         }
-        throw conflict("invalid-excel", "Row " + displayRow + ": date must be a valid Excel date or YYYY-MM-DD.");
+        if (parsed.ambiguous()) {
+            throw conflict(
+                    "invalid-excel",
+                    "Row " + displayRow + ": date \"" + show(raw)
+                            + "\" is ambiguous across Centers. Use an Excel date or YYYY-MM-DD.");
+        }
+        LocalDate legacy = parseDateText(raw);
+        if (legacy != null) {
+            return legacy;
+        }
+        throw conflict(
+                "invalid-excel",
+                "Row " + displayRow + ": date must be an Excel date or YYYY-MM-DD (got \"" + show(raw) + "\").");
+    }
+
+    private static String show(String raw) {
+        return raw == null ? "" : raw.trim().replace("\"", "'");
     }
 
     private static LocalDate parseDateText(String raw) {
