@@ -1222,6 +1222,64 @@ class TmsSessionApiIntegrationTests {
     }
 
     @Test
+    void exportsMoreThan700TeamSessions() throws Exception {
+        Instant now = Instant.parse("2026-08-05T03:00:00Z");
+        String longRemarks = "R".repeat(400);
+        for (int i = 0; i < 750; i++) {
+            UUID sessionId = UUID.randomUUID();
+            UUID eventId = UUID.randomUUID();
+            jdbcTemplate.update(
+                    """
+                    insert into audit_event
+                        (id, entity_type, entity_id, action, subject_ccgid, subject_name,
+                         actor_ccgid, actor_name, subject_position_id, occurred_at)
+                    values (?, 'TMS_SESSION', ?, 'CREATE', 'AGENT001', 'Test Agent',
+                            'AGENT001', 'Test Agent', 'POS-AGENT-001', ?)
+                    """,
+                    eventId,
+                    sessionId,
+                    now);
+            jdbcTemplate.update(
+                    """
+                    insert into tms_session
+                        (id, session_no, agent_ccgid, position_id, latest_audit_event_id,
+                         toolkit_id, toolkit_subtask_id, processed_volume, reference, remarks,
+                         status, enabled, started_at, ended_at, net_duration_seconds,
+                         created_at, updated_at, version)
+                    values (?, ?, 'AGENT001', 'POS-AGENT-001', ?, ?, ?, 1, ?, ?,
+                            'COMPLETED', true, ?, ?, 90, ?, ?, 0)
+                    """,
+                    sessionId,
+                    "TMS-BULK-" + i,
+                    eventId,
+                    TOOLKIT_ID,
+                    SUBTASK_ID,
+                    "INV-" + i,
+                    i == 0 ? longRemarks : "",
+                    now,
+                    now,
+                    now,
+                    now);
+        }
+
+        var result = mockMvc.perform(get("/api/v1/tms/team/sessions/export")
+                        .header("X-Dev-Ccgid", "SUPERVISOR001")
+                        .header("X-Dev-Role", "SUPERVISOR")
+                        .queryParam("status", "completed"))
+                .andReturn();
+        int status = result.getResponse().getStatus();
+        byte[] body = result.getResponse().getContentAsByteArray();
+        String contentType = result.getResponse().getContentType();
+        if (status != 200) {
+            throw new AssertionError("export status " + status + " type " + contentType
+                    + " body " + result.getResponse().getContentAsString());
+        }
+        if (body.length < 1000 || contentType == null || !contentType.contains("spreadsheet")) {
+            throw new AssertionError("unexpected export payload bytes=" + body.length + " type=" + contentType);
+        }
+    }
+
+    @Test
     void rejectsAUserWithoutTheAgentRole() throws Exception {
         mockMvc.perform(get("/api/v1/toolkits")
                         .with(user("approver").roles("APPROVER")))
