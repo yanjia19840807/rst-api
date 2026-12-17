@@ -67,8 +67,9 @@ public class DevIdentityService {
                     "dev-identity-roles-missing",
                     "CCGID has no active organization role or Center Roles CDH/LTH assignment.");
         }
-        if (roles.contains(RstRoles.LOCAL_TRANSFORMATION_HEAD)) {
-            lthSeats.syncOnLogin(ccgid);
+        boolean ssoLth = ssoNames != null && ssoNames.stream().anyMatch(name -> "LTH".equalsIgnoreCase(name));
+        if (ssoLth || roles.contains(RstRoles.LOCAL_TRANSFORMATION_HEAD)) {
+            lthSeats.syncOnLogin(ccgid, ssoLth);
         }
         return roles;
     }

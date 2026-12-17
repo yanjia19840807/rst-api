@@ -79,8 +79,9 @@ public class SsoUserResolver {
                         "Center is missing or is not a known GBS Center.");
             }
         }
-        if (identity.roles().contains(RstRoles.LOCAL_TRANSFORMATION_HEAD)) {
-            lthSeats.syncOnLogin(ccgid);
+        boolean ssoLth = ssoNames.contains("LTH");
+        if (ssoLth || identity.roles().contains(RstRoles.LOCAL_TRANSFORMATION_HEAD)) {
+            lthSeats.syncOnLogin(ccgid, ssoLth);
         }
         return new RstPrincipal(
                 ccgid,

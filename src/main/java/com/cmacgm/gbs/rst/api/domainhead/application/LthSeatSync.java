@@ -21,8 +21,10 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 /**
- * Writes the one Local Transformation Head seat for a Center when that person logs in.
- * The position is the single Center Role position. A later login replaces the previous row.
+ * Keeps one Local Transformation Head for a Center.
+ * A sign-in whose SSO roles include LTH points that Center at the signing-in person
+ * and rewrites the single seat. Any other sign-in only refreshes the seat when this
+ * person is already the configured LTH.
  */
 @Service
 public class LthSeatSync {
@@ -60,18 +62,40 @@ public class LthSeatSync {
     }
 
     /**
-     * Replaces each Center's Local Transformation Head seat when this person is that
-     * Center's configured LTH. Does nothing for anyone else, or when the snapshot
-     * does not exist yet.
+     * Refreshes the seat when this person is already the configured LTH.
      *
      * @param ccgid signing-in person
      */
     @Transactional
     public void syncOnLogin(String ccgid) {
+        sync(ccgid, false);
+    }
+
+    /**
+     * When {@code ssoLth} is true, this person's Center LTH becomes their own position,
+     * then the single seat is rewritten. Otherwise this only refreshes an existing assignment.
+     *
+     * @param ccgid signing-in person
+     * @param ssoLth token or dev header carried the SSO name {@code LTH}
+     */
+    @Transactional
+    public void syncOnLogin(String ccgid, boolean ssoLth) {
+        sync(ccgid, ssoLth);
+    }
+
+    private void sync(String ccgid, boolean ssoLth) {
         if (ccgid == null || ccgid.isBlank()) {
             return;
         }
         String id = ccgid.trim().toUpperCase(Locale.ROOT);
+        if (ssoLth) {
+            Optional<DomainHeadConfigService.ClaimedLth> claimed = domainHeads.claimLthForLogin(id);
+            if (claimed.isEmpty()) {
+                return;
+            }
+            replace(claimed.get().center(), claimed.get().positionId(), id);
+            return;
+        }
         Set<String> keys = domainHeads.assignedLthKeysFor(id);
         if (keys.isEmpty()) {
             return;

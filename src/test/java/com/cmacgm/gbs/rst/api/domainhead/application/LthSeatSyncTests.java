@@ -107,5 +107,28 @@ class LthSeatSyncTests {
 
         verify(lthRows, never()).findAll();
         verify(seats, never()).save(any());
+        verify(domainHeads, never()).claimLthForLogin(any());
+    }
+
+    @Test
+    void ssoLoginClaimsThePersonsCenterThenWritesThatSeat() {
+        when(domainHeads.claimLthForLogin("S10049760"))
+                .thenReturn(Optional.of(new DomainHeadConfigService.ClaimedLth("GBS PHILIPPINES", "439995")));
+        when(centerSources.sourceMode("GBS PHILIPPINES")).thenReturn(CenterSource.MYHR_SKPI);
+        when(snapshot.getId()).thenReturn(SNAPSHOT);
+        when(snapshots.findByKindAndStatusAndCenter("MYHR", "ACTIVE", ""))
+                .thenReturn(Optional.of(snapshot));
+        when(seats.findLthSeatsForCenter(SNAPSHOT, "GBS PHILIPPINES", "439995")).thenReturn(List.of());
+        when(positions.findById(any())).thenReturn(Optional.empty());
+
+        sync.syncOnLogin("S10049760", true);
+
+        verify(seats).deleteLthSeatsForCenter(SNAPSHOT, "GBS PHILIPPINES", "439995");
+        ArgumentCaptor<OrgSeat> saved = ArgumentCaptor.forClass(OrgSeat.class);
+        verify(seats).save(saved.capture());
+        assertThat(saved.getValue().getCcgid()).isEqualTo("S10049760");
+        assertThat(saved.getValue().getPositionId()).isEqualTo("439995");
+        assertThat(saved.getValue().getRoleType()).isEqualTo(RstRoles.LOCAL_TRANSFORMATION_HEAD);
+        verify(domainHeads, never()).assignedLthKeysFor(any());
     }
 }
