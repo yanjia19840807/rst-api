@@ -5,8 +5,10 @@ import java.time.Instant;
 import java.util.Collection;
 import java.util.HashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.UUID;
 
 import com.cmacgm.gbs.rst.api.audit.api.dto.AuditActorView;
@@ -259,16 +261,18 @@ public class AuditRecorder {
         if (ids.isEmpty()) {
             return Map.of();
         }
+        List<AuditEvent> found = events.findByEntityTypeAndActionAndEntityIdIn(
+                entityType, AuditAction.CREATE, ids);
         Map<UUID, AuditEvent> earliest = new HashMap<>();
-        for (AuditEvent event : events.findByEntityTypeAndActionAndEntityIdIn(
-                entityType, AuditAction.CREATE, ids)) {
+        for (AuditEvent event : found) {
             AuditEvent current = earliest.get(event.getEntityId());
             if (current == null || event.getOccurredAt().isBefore(current.getOccurredAt())) {
                 earliest.put(event.getEntityId(), event);
             }
         }
         Map<UUID, AuditActorView> result = new HashMap<>();
-        earliest.forEach((id, event) -> result.put(id, named(AuditActorView.from(event))));
+        Map<String, Optional<String>> liveNames = new HashMap<>();
+        earliest.forEach((id, event) -> result.put(id, named(AuditActorView.from(event), liveNames)));
         return result;
     }
 
@@ -297,22 +301,28 @@ public class AuditRecorder {
         if (ids.isEmpty()) {
             return Map.of();
         }
+        List<AuditEvent> found = events.findByIdIn(ids);
         Map<UUID, AuditActorView> result = new HashMap<>();
-        for (AuditEvent event : events.findByIdIn(ids)) {
-            result.put(event.getId(), named(AuditActorView.from(event)));
+        Map<String, Optional<String>> liveNames = new HashMap<>();
+        for (AuditEvent event : found) {
+            result.put(event.getId(), named(AuditActorView.from(event), liveNames));
         }
         return result;
     }
 
     private AuditActorView named(AuditActorView view) {
+        return named(view, new HashMap<>());
+    }
+
+    private AuditActorView named(AuditActorView view, Map<String, Optional<String>> liveNames) {
         if (view == null) {
             return null;
         }
         return new AuditActorView(
                 view.actorCcgid(),
-                displayName(view.actorCcgid(), view.actorName()),
+                displayName(view.actorCcgid(), view.actorName(), liveNames),
                 view.subjectCcgid(),
-                displayName(view.subjectCcgid(), view.subjectName()),
+                displayName(view.subjectCcgid(), view.subjectName(), liveNames),
                 view.subjectPositionId(),
                 view.delegated());
     }
@@ -322,10 +332,19 @@ public class AuditRecorder {
     }
 
     private String displayName(String ccgid, String fallback) {
+        return displayName(ccgid, fallback, new HashMap<>());
+    }
+
+    /**
+     * Live names are cached for the current batch. Export resolves the same
+     * CCGID on every row, and each lookup hits the workforce snapshot.
+     */
+    private String displayName(String ccgid, String fallback, Map<String, Optional<String>> liveNames) {
         if (ccgid != null && !ccgid.isBlank()) {
-            String live = workforce.findDisplayName(ccgid).orElse(null);
-            if (live != null && !live.isBlank()) {
-                return live;
+            String key = ccgid.trim().toUpperCase(Locale.ROOT);
+            Optional<String> live = liveNames.computeIfAbsent(key, ignored -> workforce.findDisplayName(ccgid));
+            if (live.isPresent() && !live.get().isBlank()) {
+                return live.get();
             }
         }
         if (fallback != null && !fallback.isBlank() && (ccgid == null || !fallback.equalsIgnoreCase(ccgid))) {

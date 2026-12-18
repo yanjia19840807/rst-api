@@ -1277,6 +1277,13 @@ class TmsSessionApiIntegrationTests {
         if (body.length < 1000 || contentType == null || !contentType.contains("spreadsheet")) {
             throw new AssertionError("unexpected export payload bytes=" + body.length + " type=" + contentType);
         }
+        try (var workbook = new org.apache.poi.xssf.usermodel.XSSFWorkbook(
+                new java.io.ByteArrayInputStream(body))) {
+            int lastRow = workbook.getSheetAt(0).getLastRowNum();
+            if (lastRow != 750) {
+                throw new AssertionError("expected 750 data rows, lastRow=" + lastRow);
+            }
+        }
     }
 
     @Test

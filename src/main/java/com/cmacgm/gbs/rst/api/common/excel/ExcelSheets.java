@@ -59,9 +59,7 @@ public final class ExcelSheets {
                 row.createCell(i).setCellValue(values.get(i) == null ? "" : values.get(i));
             }
         }
-        for (int i = 0; i < headers.size(); i++) {
-            sheet.autoSizeColumn(i);
-        }
+        sizeColumns(sheet, headers.size(), rows.size());
     }
 
     /**
@@ -95,6 +93,37 @@ public final class ExcelSheets {
             sheet.createRow(i).createCell(0).setCellValue(lines.get(i));
         }
         sheet.setColumnWidth(0, 140 * 256);
+    }
+
+    /**
+     * Full auto-size walks every cell. Past this many data rows, sample the top
+     * of the sheet so a large TMS export does not grow with the row count.
+     */
+    private static final int AUTO_SIZE_ROW_LIMIT = 100;
+    private static final int SAMPLED_COLUMN_CHARS = 48;
+
+    private static void sizeColumns(Sheet sheet, int columns, int dataRows) {
+        if (dataRows <= AUTO_SIZE_ROW_LIMIT) {
+            for (int i = 0; i < columns; i++) {
+                sheet.autoSizeColumn(i);
+            }
+            return;
+        }
+        int last = Math.min(sheet.getLastRowNum(), 40);
+        for (int i = 0; i < columns; i++) {
+            int chars = 8;
+            for (int r = 0; r <= last; r++) {
+                Row row = sheet.getRow(r);
+                if (row == null || row.getCell(i) == null) {
+                    continue;
+                }
+                String text = row.getCell(i).getStringCellValue();
+                if (text != null) {
+                    chars = Math.max(chars, Math.min(text.length(), SAMPLED_COLUMN_CHARS));
+                }
+            }
+            sheet.setColumnWidth(i, (chars + 2) * 256);
+        }
     }
 
     private static ApiException failed(IOException ex) {
