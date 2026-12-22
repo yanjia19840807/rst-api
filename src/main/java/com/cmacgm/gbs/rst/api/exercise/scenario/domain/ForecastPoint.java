@@ -74,9 +74,10 @@ public class ForecastPoint {
         point.periodEnd = end;
         // SARIMAX can return a tiny negative mean when recent actuals are zero.
         // forecast_mean is stored with CHECK (>= 0); a negative value fails the save.
+        // Persist safety net only. Business clipping belongs to rst-forecast.
         point.forecastMean = nonNegative(mean);
-        point.lowerBound = lower;
-        point.upperBound = upper;
+        point.lowerBound = nonNegative(lower);
+        point.upperBound = upper == null ? point.forecastMean : upper.max(point.forecastMean);
         point.acceptedValue = point.forecastMean;
         return point;
     }

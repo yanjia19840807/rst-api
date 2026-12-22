@@ -21,7 +21,7 @@ class ForecastPointTests {
 
         assertThat(point.getForecastMean().signum()).isZero();
         assertThat(point.getAcceptedValue().signum()).isZero();
-        assertThat(point.getLowerBound()).isEqualByComparingTo("-0.008974");
+        assertThat(point.getLowerBound().signum()).isZero();
         assertThat(point.getUpperBound()).isEqualByComparingTo("0.008963");
     }
 

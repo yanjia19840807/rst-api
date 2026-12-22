@@ -216,9 +216,14 @@ public class ForecastOrchestrationService {
                         .withDayOfMonth(history.getLast().dateMonth().lengthOfMonth());
 
         String metadata = """
-                {"level":"MONTHLY","historyMonths":%d,"futureMonths":%d,"confidenceLevel":%s,"durationMs":%d}
+                {"level":"MONTHLY","historyMonths":%d,"futureMonths":%d,"confidenceLevel":%s,"durationMs":%d,"reason":"%s","message":"%s"}
                 """.formatted(
-                        history.size(), future.size(), properties.confidenceLevel(), response.durationMs())
+                        history.size(),
+                        future.size(),
+                        properties.confidenceLevel(),
+                        response.durationMs(),
+                        jsonEscape(response.reason()),
+                        jsonEscape(response.message()))
                 .trim();
 
         ForecastRun run = ForecastRun.accepted(
@@ -258,13 +263,15 @@ public class ForecastOrchestrationService {
                 ? response.model().trainingEnd() : history.getLast().date();
 
         String metadata = """
-                {"level":"DAILY","historyDays":%d,"futureDays":%d,"persistMonth":"%s","confidenceLevel":%s,"durationMs":%d}
+                {"level":"DAILY","historyDays":%d,"futureDays":%d,"persistMonth":"%s","confidenceLevel":%s,"durationMs":%d,"reason":"%s","message":"%s"}
                 """.formatted(
                         history.size(),
                         future.size(),
                         forecastMonth,
                         properties.confidenceLevel(),
-                        response.durationMs())
+                        response.durationMs(),
+                        jsonEscape(response.reason()),
+                        jsonEscape(response.message()))
                 .trim();
 
         ForecastRun run = ForecastRun.accepted(
@@ -373,7 +380,9 @@ public class ForecastOrchestrationService {
                 run.getInputHash(),
                 run.getStartedAt(),
                 run.getCompletedAt(),
-                points);
+                points,
+                metadataText(run.getFeatureMetadata(), "reason"),
+                metadataText(run.getFeatureMetadata(), "message"));
     }
 
     private List<MonthlyActual> buildMonthlyHistory(
@@ -572,6 +581,39 @@ public class ForecastOrchestrationService {
             return BigDecimal.ZERO.setScale(6, RoundingMode.HALF_UP);
         }
         return value.setScale(6, RoundingMode.HALF_UP);
+    }
+
+    private static String jsonEscape(String value) {
+        if (value == null) {
+            return "";
+        }
+        return value.replace("\\", "\\\\").replace("\"", "\\\"");
+    }
+
+    private static String metadataText(String json, String field) {
+        if (json == null || json.isBlank()) {
+            return null;
+        }
+        String needle = "\"" + field + "\":\"";
+        int start = json.indexOf(needle);
+        if (start < 0) {
+            return null;
+        }
+        int from = start + needle.length();
+        StringBuilder value = new StringBuilder();
+        for (int i = from; i < json.length(); i++) {
+            char current = json.charAt(i);
+            if (current == '\\' && i + 1 < json.length()) {
+                value.append(json.charAt(i + 1));
+                i++;
+                continue;
+            }
+            if (current == '"') {
+                break;
+            }
+            value.append(current);
+        }
+        return value.toString();
     }
 
     private record PreparedForecast(

@@ -21,5 +21,7 @@ public record ForecastView(
         String inputHash,
         Instant startedAt,
         Instant completedAt,
-        List<ForecastPointView> points) {
+        List<ForecastPointView> points,
+        String reason,
+        String message) {
 }

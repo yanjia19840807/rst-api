@@ -94,7 +94,9 @@ public final class ForecastApiModels {
             List<ForecastPointDto> forecasts,
             ModelMetadata model,
             @JsonProperty("confidence_level") double confidenceLevel,
-            @JsonProperty("duration_ms") int durationMs) {
+            @JsonProperty("duration_ms") int durationMs,
+            String reason,
+            String message) {
     }
 
     /** Response body from POST /api/v1/forecasts/daily. */
@@ -102,6 +104,8 @@ public final class ForecastApiModels {
             List<DailyForecastPointDto> forecasts,
             ModelMetadata model,
             @JsonProperty("confidence_level") double confidenceLevel,
-            @JsonProperty("duration_ms") int durationMs) {
+            @JsonProperty("duration_ms") int durationMs,
+            String reason,
+            String message) {
     }
 }
