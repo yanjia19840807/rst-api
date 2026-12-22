@@ -27,7 +27,7 @@ import org.springframework.security.web.authentication.AnonymousAuthenticationFi
 public class ProductionSecurityConfig {
 
     /**
-     * URL identity may sign in a request that has no SSO session. The servlet container
+     * URL identity may open the same HTTP session as SSO. The servlet container
      * must not also register this filter, or it would run before the session is restored.
      *
      * @param identities CCGID resolver, present when the URL switch is on

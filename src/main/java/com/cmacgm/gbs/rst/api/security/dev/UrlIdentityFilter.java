@@ -14,6 +14,7 @@ import jakarta.servlet.http.HttpServletResponse;
 import com.cmacgm.gbs.rst.api.common.error.ApiException;
 import com.cmacgm.gbs.rst.api.security.RstAuthenticationToken;
 import com.cmacgm.gbs.rst.api.security.RstPrincipal;
+import com.cmacgm.gbs.rst.api.security.sso.SsoSessions;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -21,14 +22,15 @@ import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ProblemDetail;
 import org.springframework.security.core.Authentication;
-import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.web.filter.OncePerRequestFilter;
 
 /**
  * Uses the request's CCGID and role when both headers are present.
- * That identity does not require an SSO session. A request missing either header
- * keeps the signed-in SSO user, or stays anonymous. There is no default Admin.
+ * A successful URL identity is stored in the HTTP session, with the same idle
+ * timeout as SSO. Later requests without those headers stay signed in until
+ * that session expires. A request missing either header keeps the signed-in
+ * session user, or stays anonymous. There is no default Admin.
  */
 public class UrlIdentityFilter extends OncePerRequestFilter {
 
@@ -94,10 +96,7 @@ public class UrlIdentityFilter extends OncePerRequestFilter {
                     roles,
                     signedIn.ccgid());
         }
-        SecurityContextHolder.getContext().setAuthentication(new RstAuthenticationToken(
-                principal,
-                token == null ? "url" : token.getCredentials(),
-                roles.stream().map(role -> new SimpleGrantedAuthority("ROLE_" + role)).toList()));
+        SsoSessions.establish(request, principal);
         filterChain.doFilter(request, response);
     }
 

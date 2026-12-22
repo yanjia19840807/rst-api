@@ -42,8 +42,10 @@ pre and prod set it to `false`. SSO stays on in every runtime profile.
 
 Opening `?ccgid=S00813982&role=SUPERVISOR` (optional
 `&center=GBS%20CHINA%20INDIA`) is that person, without an SSO login. Both
-`ccgid` and `role` are required. A visit without them still uses SSO. There is
-no default Admin.
+`ccgid` and `role` are required. The first request writes the same HttpOnly
+session as SSO, with the same 1 hour idle timeout. After that the browser
+must open the URL again or sign in with SSO. A visit without them still uses
+SSO. There is no default Admin.
 
 `override-enabled` remains `false` outside the `test` profile. Turning it on
 replaces SSO.
@@ -83,7 +85,7 @@ SharePoint site, library, GBS Process list, mail from-address, and sync cron are
 `mail.redirect-to` is empty in the shared file. Dev, UAT, Pre, and Prod set it to `yanjiafelix@gmail.com`, so those environments send every message there and put the original recipient in the subject.
 
 dev / uat / pre / prod authenticate with Azure authorization-code + HttpOnly session.
-This machine uses profile `uat`. UAT also accepts a URL identity with no SSO session.
+This machine uses profile `uat`. UAT also accepts a URL identity that opens the same idle session as SSO.
 pre and prod ignore `X-Dev-Ccgid` and `X-Dev-Role`.
 Do not put secrets in YAML.
 

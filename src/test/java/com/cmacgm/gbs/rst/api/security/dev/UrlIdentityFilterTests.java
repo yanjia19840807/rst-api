@@ -13,6 +13,7 @@ import jakarta.servlet.FilterChain;
 
 import com.cmacgm.gbs.rst.api.security.RstAuthenticationToken;
 import com.cmacgm.gbs.rst.api.security.RstPrincipal;
+import com.cmacgm.gbs.rst.api.security.sso.SsoSessions;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -66,6 +67,7 @@ class UrlIdentityFilterTests {
         filter.doFilter(request, new MockHttpServletResponse(), chain);
 
         assertThat(SecurityContextHolder.getContext().getAuthentication().getName()).isEqualTo("S00813982");
+        assertThat(SsoSessions.current(request).ccgid()).isEqualTo("S00813982");
         verify(chain).doFilter(any(), any());
     }
 
@@ -82,6 +84,7 @@ class UrlIdentityFilterTests {
         filter.doFilter(request, new MockHttpServletResponse(), chain);
 
         assertThat(SecurityContextHolder.getContext().getAuthentication().getName()).isEqualTo("S00813982");
+        assertThat(SsoSessions.current(request).ccgid()).isEqualTo("S00813982");
         verify(chain).doFilter(any(), any());
     }
 

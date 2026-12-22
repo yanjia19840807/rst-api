@@ -36,7 +36,7 @@ public class DevIdentityProperties {
 
     /**
      * When {@code true}, both {@code X-Dev-Ccgid} and {@code X-Dev-Role} select the
-     * user for that request. No SSO session is required. A missing header leaves the
+     * user and open the same idle HTTP session as SSO. A missing header leaves the
      * signed-in user, or anonymous. There is no default Admin.
      */
     private boolean urlOverrideEnabled = false;
