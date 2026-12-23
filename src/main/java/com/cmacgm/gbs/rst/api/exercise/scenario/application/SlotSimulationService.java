@@ -430,14 +430,17 @@ public class SlotSimulationService {
                     "Set a Slot Period in Associated Data → Volume Input → Per-slot before slot simulation. "
                             + "Sizing Simulation does not use Per-slot Volume.");
         }
-        if (volumes.stream().allMatch(row -> row.getActualVolume() == null)) {
+        long blankSlots = volumes.stream().filter(row -> row.getActualVolume() == null).count();
+        if (blankSlots > 0) {
             String period = slotPeriodLabel(exercise);
             throw new ApiException(
                     HttpStatus.UNPROCESSABLE_ENTITY,
                     "slot-volume-required",
-                    "Enter Actual Volume for at least one slot"
+                    "Enter Actual Volume for every slot"
                             + period
-                            + " in Associated Data → Volume Input → Per-slot. A blank slot counts as 0.");
+                            + " in Associated Data → Volume Input → Per-slot. Enter 0 when a slot has no volume. "
+                            + blankSlots
+                            + " slot(s) are still blank.");
         }
         List<SlotShift> shiftRows = overrideShifts != null
                 ? overrideShifts

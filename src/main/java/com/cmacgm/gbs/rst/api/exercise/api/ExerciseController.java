@@ -326,7 +326,7 @@ public class ExerciseController {
      * @param request submit payload
      * @return submitted details
      */
-    @PostMapping("/{id}/submit")
+    @PostMapping(value = "/{id}/submit", produces = MediaType.APPLICATION_JSON_VALUE)
     @ResponseStatus(HttpStatus.CREATED)
     @PreAuthorize("hasRole('SUPERVISOR')")
     public SubmittedDetailsView submit(
@@ -344,7 +344,7 @@ public class ExerciseController {
      * @param id Exercise id
      * @return submitted details
      */
-    @GetMapping("/{id}/submitted-details")
+    @GetMapping(value = "/{id}/submitted-details", produces = MediaType.APPLICATION_JSON_VALUE)
     @PreAuthorize(ExerciseReadAccess.AUTHORIZE)
     public SubmittedDetailsView submittedDetails(
             @AuthenticationPrincipal RstPrincipal principal,

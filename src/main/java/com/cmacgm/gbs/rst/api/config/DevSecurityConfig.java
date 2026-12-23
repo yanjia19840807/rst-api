@@ -40,7 +40,7 @@ public class DevSecurityConfig {
             DelegationAuthenticationFilter delegationAuthenticationFilter,
             ProblemSecurityHandler problemSecurityHandler) throws Exception {
         return http
-                .csrf(csrf -> csrf.disable())
+                .csrf(csrf -> csrf.spa())
                 .cors(cors -> {})
                 .authorizeHttpRequests(auth -> auth.anyRequest().permitAll())
                 .exceptionHandling(exceptions -> exceptions

@@ -11,6 +11,7 @@ public record SlotImportResult(
         short weeks,
         int fileRowCount,
         int paddedCount,
+        int blankVolumeCount,
         int totalSlots,
         List<SlotVolumeView> volumes,
         List<String> notices) {

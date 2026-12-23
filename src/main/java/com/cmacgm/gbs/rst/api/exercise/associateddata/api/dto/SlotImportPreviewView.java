@@ -10,6 +10,7 @@ public record SlotImportPreviewView(
         short weeks,
         int fileRowCount,
         int paddedCount,
+        int blankVolumeCount,
         int totalSlots,
         LocalDate currentStartDate,
         Short currentWeeks) {

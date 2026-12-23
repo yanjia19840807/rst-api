@@ -60,7 +60,7 @@ public class VolumeExcelService {
             "A real Excel date is accepted in any of those displays. Import stores the month Excel saved.",
             "You can also type text as YYYY-MM, for example 2026-12. Month names such as Dec-2026 are accepted.",
             "Text such as 03/04/2026 is ambiguous across Centers and is rejected. The error shows the text that was read.",
-            "Months must be continuous and on or before the Sizing Month.",
+            "Months must be continuous, overlap or adjoin existing Toolkit months, and be on or before the Sizing Month.",
             "",
             "actual_volume",
             "Required on every row. Use a number, zero or greater.",
@@ -75,7 +75,7 @@ public class VolumeExcelService {
             "A real Excel date is accepted in any of those displays. Import reads the date Excel stored, not the display text.",
             "You can also type the date as text in YYYY-MM-DD, for example 2026-12-17.",
             "Text such as 03/04/2026 is ambiguous across Centers and is rejected. The error shows the text that was read.",
-            "Dates must be continuous and on or before the last day of the Sizing Month.",
+            "Dates must be continuous, overlap or adjoin existing Toolkit dates, and be on or before the last day of the Sizing Month.",
             "",
             "actual_volume",
             "Required on every row. Use a number, zero or greater.",
@@ -90,9 +90,10 @@ public class VolumeExcelService {
             "Or type text as YYYY-MM-DD HH:mm, for example 2026-12-17 08:00.",
             "Text such as 03/04/2026 08:00 is ambiguous across Centers and is rejected. The error shows the text that was read.",
             "Each value is the start of a 30-minute slot from 00:00 through 23:30.",
+            "Dates must be continuous. Each day must include every 30-minute slot. The file must cover a whole number of weeks from 1 to 12.",
             "",
             "actual_volume",
-            "Optional. Use a number, zero or greater, or leave the cell blank.");
+            "Required on every row. Use a number, zero or greater.");
     private static final List<DateTimeFormatter> SLOT_START_TEXT_FORMATS = List.of(
             DateTimeFormatter.ISO_LOCAL_DATE_TIME,
             DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm[:ss]"),

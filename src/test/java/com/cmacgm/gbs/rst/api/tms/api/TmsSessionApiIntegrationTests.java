@@ -1036,9 +1036,9 @@ class TmsSessionApiIntegrationTests {
                 "delete from center_source where center in ('GBS PHILIPPINES', 'GBS LEBANON')");
         jdbcTemplate.update(
                 """
-                insert into center_source (center, source_mode) values
-                    ('GBS PHILIPPINES', 'MYHR_SKPI'),
-                    ('GBS LEBANON', 'MYHR_SKPI')
+                insert into center_source (center, source_mode, pending_org_ready, pending_kpi_ready) values
+                    ('GBS PHILIPPINES', 'MYHR_SKPI', false, false),
+                    ('GBS LEBANON', 'MYHR_SKPI', false, false)
                 """);
         try {
             insertToolkit(toolkitId, "271594", "GBS PHILIPPINES", "PL3-IN", now);

@@ -44,7 +44,8 @@ class VolumeInputValidatorTests {
                                 new MonthlyVolumeRequest("2026-03", BigDecimal.ONE, null)),
                         LocalDate.of(2026, 9, 1)))
                 .isInstanceOf(ApiException.class)
-                .hasMessageContaining("Monthly volumes must be continuous");
+                .hasMessageContaining("Monthly volumes must be continuous")
+                .hasMessageContaining("Missing months: 2026-02");
     }
 
     @Test
@@ -54,8 +55,7 @@ class VolumeInputValidatorTests {
                         List.of(YearMonth.of(2026, 1), YearMonth.of(2026, 2), YearMonth.of(2026, 3))))
                 .isInstanceOf(ApiException.class)
                 .hasMessageContaining("overlap or adjoin existing Toolkit months")
-                .hasMessageContaining("2026-03")
-                .hasMessageContaining("2026-05");
+                .hasMessageContaining("Missing months: 2026-04");
     }
 
     @Test
@@ -115,18 +115,51 @@ class VolumeInputValidatorTests {
                         List.of(LocalDate.of(2026, 6, 3)),
                         List.of(LocalDate.of(2026, 6, 1))))
                 .isInstanceOf(ApiException.class)
-                .hasMessageContaining("overlap or adjoin existing Toolkit dates");
+                .hasMessageContaining("overlap or adjoin existing Toolkit dates")
+                .hasMessageContaining("Missing dates: 2026-06-02");
     }
 
     @Test
-    void planSlotImportInfersOneWeekAndPadsTail() {
-        List<SlotVolumeRequest> rows = days(LocalDate.of(2026, 6, 1), 3);
+    void planSlotImportInfersOneWeekFromCompleteFile() {
+        List<SlotVolumeRequest> rows = days(LocalDate.of(2026, 6, 1), 7);
         SlotImportPlan plan = validator.planSlotImport(rows);
         assertThat(plan.startDate()).isEqualTo(LocalDate.of(2026, 6, 1));
         assertThat(plan.weeks()).isEqualTo((short) 1);
-        assertThat(plan.fileRowCount()).isEqualTo(48 * 3);
-        assertThat(plan.paddedCount()).isEqualTo(48 * 4);
+        assertThat(plan.fileRowCount()).isEqualTo(48 * 7);
+        assertThat(plan.paddedCount()).isEqualTo(0);
+        assertThat(plan.blankVolumeCount()).isEqualTo(0);
         assertThat(plan.totalSlots()).isEqualTo(48 * 7);
+    }
+
+    @Test
+    void planSlotImportRejectsPartialWeek() {
+        List<SlotVolumeRequest> rows = days(LocalDate.of(2026, 6, 1), 3);
+        assertThatThrownBy(() -> validator.planSlotImport(rows))
+                .isInstanceOf(ApiException.class)
+                .hasMessageContaining("whole number of weeks")
+                .hasMessageContaining("3 days");
+    }
+
+    @Test
+    void planSlotImportRejectsBlankActual() {
+        List<SlotVolumeRequest> rows = days(LocalDate.of(2026, 6, 1), 1);
+        SlotVolumeRequest first = rows.get(0);
+        rows.set(0, new SlotVolumeRequest(first.slotStartAt(), first.slotEndAt(), null));
+        assertThatThrownBy(() -> validator.planSlotImport(rows))
+                .isInstanceOf(ApiException.class)
+                .hasMessageContaining("actualVolume is required");
+    }
+
+    @Test
+    void planSlotImportAllowsZeroActual() {
+        List<SlotVolumeRequest> rows = days(LocalDate.of(2026, 6, 1), 7);
+        for (int i = 0; i < rows.size(); i++) {
+            SlotVolumeRequest row = rows.get(i);
+            rows.set(i, new SlotVolumeRequest(row.slotStartAt(), row.slotEndAt(), BigDecimal.ZERO));
+        }
+        SlotImportPlan plan = validator.planSlotImport(rows);
+        assertThat(plan.fileRowCount()).isEqualTo(48 * 7);
+        assertThat(plan.blankVolumeCount()).isEqualTo(0);
     }
 
     @Test
@@ -150,7 +183,7 @@ class VolumeInputValidatorTests {
 
     @Test
     void planSlotImportRejectsMoreThanTwelveWeeks() {
-        List<SlotVolumeRequest> rows = days(LocalDate.of(2026, 6, 1), 12 * 7 + 1);
+        List<SlotVolumeRequest> rows = days(LocalDate.of(2026, 6, 1), 13 * 7);
         assertThatThrownBy(() -> validator.planSlotImport(rows))
                 .isInstanceOf(ApiException.class)
                 .hasMessageContaining("cannot exceed 12 weeks");

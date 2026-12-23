@@ -185,6 +185,14 @@ public class AssociatedDataService {
         RstExercise exercise = editable(ownerCcgid, exerciseId);
         ExerciseTeamSetup setup = requireTeamSetup(exercise.getId());
         Instant now = clock.instant();
+        if (request.slaStartTime() != null
+                && request.slaEndTime() != null
+                && request.slaStartTime().equals(request.slaEndTime())) {
+            throw new ApiException(
+                    HttpStatus.UNPROCESSABLE_ENTITY,
+                    "invalid-sla-clock",
+                    "SLA clock start and end must be different.");
+        }
         try {
             setup.replaceInputs(request.toInput(), ownerCcgid, now);
         } catch (IllegalArgumentException ex) {
@@ -793,6 +801,7 @@ public class AssociatedDataService {
                 plan.weeks(),
                 plan.fileRowCount(),
                 plan.paddedCount(),
+                plan.blankVolumeCount(),
                 plan.totalSlots(),
                 exercise.getSlotStartDate(),
                 exercise.getSlotWeeks());
@@ -822,8 +831,10 @@ public class AssociatedDataService {
                         + " ("
                         + plan.weeks()
                         + (plan.weeks() == 1 ? " week)." : " weeks)."));
-        if (plan.paddedCount() > 0) {
-            notices.add("Filled " + plan.paddedCount() + " empty slots to complete the period.");
+        if (plan.blankVolumeCount() > 0) {
+            notices.add(
+                    plan.blankVolumeCount()
+                            + " slots have blank Actual Volume. Slot Simulation requires a value on every slot.");
         }
         if (cleared > 0) {
             notices.add(ResultClearScope.SLOT.notice(cleared));
@@ -833,6 +844,7 @@ public class AssociatedDataService {
                 plan.weeks(),
                 plan.fileRowCount(),
                 plan.paddedCount(),
+                plan.blankVolumeCount(),
                 plan.totalSlots(),
                 volumes,
                 notices);

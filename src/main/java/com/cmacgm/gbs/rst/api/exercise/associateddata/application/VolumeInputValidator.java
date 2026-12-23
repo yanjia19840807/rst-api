@@ -115,10 +115,8 @@ public class VolumeInputValidator {
             if (previous != null && !previous.plusMonths(1).equals(month)) {
                 fail(
                         "volume-month-toolkit-gap",
-                        "Import must overlap or adjoin existing Toolkit months. Gap between "
-                                + previous
-                                + " and "
-                                + month
+                        "Import must overlap or adjoin existing Toolkit months. Missing months: "
+                                + formatMissingMonths(union)
                                 + ".");
             }
             previous = month;
@@ -153,10 +151,8 @@ public class VolumeInputValidator {
             if (!months.get(i - 1).plusMonths(1).equals(months.get(i))) {
                 fail(
                         "volume-month-gap",
-                        "Monthly volumes must be continuous. Gap between "
-                                + months.get(i - 1)
-                                + " and "
-                                + months.get(i)
+                        "Monthly volumes must be continuous. Missing months: "
+                                + formatMissingMonths(months)
                                 + ".");
             }
         }
@@ -237,10 +233,8 @@ public class VolumeInputValidator {
             if (previous != null && !previous.plusDays(1).equals(date)) {
                 fail(
                         "volume-date-toolkit-gap",
-                        "Import must overlap or adjoin existing Toolkit dates. Gap between "
-                                + previous
-                                + " and "
-                                + date
+                        "Import must overlap or adjoin existing Toolkit dates. Missing dates: "
+                                + formatMissingDates(union)
                                 + ".");
             }
             previous = date;
@@ -266,6 +260,14 @@ public class VolumeInputValidator {
         }
     }
 
+    private static void requireSlotActualVolumes(List<SlotVolumeRequest> request) {
+        for (int i = 0; i < request.size(); i++) {
+            if (request.get(i).actualVolume() == null) {
+                fail("volume-actual-required", "Row " + (i + 1) + ": actualVolume is required.");
+            }
+        }
+    }
+
     private static void requireContinuousDates(List<LocalDate> dates) {
         if (dates.size() < 2) {
             return;
@@ -275,10 +277,8 @@ public class VolumeInputValidator {
             if (!dates.get(i - 1).plusDays(1).equals(dates.get(i))) {
                 fail(
                         "volume-date-gap",
-                        "Daily volumes must be continuous. Gap between "
-                                + dates.get(i - 1)
-                                + " and "
-                                + dates.get(i)
+                        "Daily volumes must be continuous. Missing dates: "
+                                + formatMissingDates(dates)
                                 + ".");
             }
         }
@@ -333,14 +333,17 @@ public class VolumeInputValidator {
     }
 
     /**
-     * Validates an imported slot sheet, infers Start date / Weeks, and pads the grid.
-     * File days must be continuous and each present day must be a full 00:00–24:00 grid.
+     * Validates an imported slot sheet and infers Start date / Weeks.
+     * File days must be continuous, each day must be a full 00:00–24:00 grid,
+     * and the file must cover a whole number of weeks. Missing slots are rejected.
+     * Every file row must have actualVolume >= 0.
      */
     public SlotImportPlan planSlotImport(List<SlotVolumeRequest> request) {
         if (request == null || request.isEmpty()) {
             fail("volume-slot-required", "The file has no slot rows.");
         }
         validateSlot(request);
+        requireSlotActualVolumes(request);
         TreeSet<LocalDate> days = new TreeSet<>();
         Map<LocalDateTime, SlotVolumeRequest> byStart = new HashMap<>();
         for (int i = 0; i < request.size(); i++) {
@@ -387,10 +390,18 @@ public class VolumeInputValidator {
             cursor = cursor.plusDays(1);
         }
         long spanDays = ChronoUnit.DAYS.between(startDate, lastDate) + 1;
-        int weeks = (int) Math.ceil(spanDays / 7.0);
-        if (weeks < 1) {
-            weeks = 1;
+        if (spanDays % 7 != 0) {
+            fail(
+                    "volume-slot-weeks",
+                    "Slot Period must be a whole number of weeks. File spans "
+                            + spanDays
+                            + " days from "
+                            + startDate
+                            + " to "
+                            + lastDate
+                            + ".");
         }
+        int weeks = (int) (spanDays / 7);
         if (weeks > VolumeTrainWindows.MAX_SLOT_WEEKS) {
             fail(
                     "volume-slot-weeks",
@@ -402,10 +413,18 @@ public class VolumeInputValidator {
         for (VolumeTrainWindows.SlotBound bound :
                 VolumeTrainWindows.slotTrainBounds(startDate, (short) weeks)) {
             SlotVolumeRequest fileRow = byStart.get(bound.start());
+            if (fileRow == null) {
+                fail(
+                        "volume-slot-gap",
+                        "Slots on " + bound.start().toLocalDate()
+                                + " must be continuous without gaps (missing "
+                                + bound.start().toLocalTime().truncatedTo(ChronoUnit.MINUTES)
+                                + ").");
+            }
             grid.add(new SlotVolumeRequest(
                     bound.start(),
                     bound.end(),
-                    fileRow == null ? null : fileRow.actualVolume()));
+                    fileRow.actualVolume()));
         }
         return new SlotImportPlan(startDate, (short) weeks, request.size(), grid);
     }
@@ -448,6 +467,56 @@ public class VolumeInputValidator {
         if (value != null && value.compareTo(BigDecimal.ZERO) < 0) {
             fail("volume-negative", "Row " + (index + 1) + ": " + field + " must be non-negative.");
         }
+    }
+
+    private static String formatMissingMonths(Collection<YearMonth> months) {
+        List<YearMonth> sorted = new ArrayList<>(new TreeSet<>(months));
+        List<String> missing = new ArrayList<>();
+        for (int i = 1; i < sorted.size(); i++) {
+            YearMonth cursor = sorted.get(i - 1).plusMonths(1);
+            while (cursor.isBefore(sorted.get(i))) {
+                missing.add(cursor.toString());
+                cursor = cursor.plusMonths(1);
+            }
+        }
+        return formatMissingRanges(missing, true);
+    }
+
+    private static String formatMissingDates(Collection<LocalDate> dates) {
+        List<LocalDate> sorted = new ArrayList<>(new TreeSet<>(dates));
+        List<String> missing = new ArrayList<>();
+        for (int i = 1; i < sorted.size(); i++) {
+            LocalDate cursor = sorted.get(i - 1).plusDays(1);
+            while (cursor.isBefore(sorted.get(i))) {
+                missing.add(cursor.toString());
+                cursor = cursor.plusDays(1);
+            }
+        }
+        return formatMissingRanges(missing, false);
+    }
+
+    private static String formatMissingRanges(List<String> missing, boolean months) {
+        if (missing.isEmpty()) {
+            return "";
+        }
+        List<String> ranges = new ArrayList<>();
+        String start = missing.get(0);
+        String prev = start;
+        for (int i = 1; i < missing.size(); i++) {
+            String key = missing.get(i);
+            String next = months
+                    ? YearMonth.parse(prev).plusMonths(1).toString()
+                    : LocalDate.parse(prev).plusDays(1).toString();
+            if (next.equals(key)) {
+                prev = key;
+                continue;
+            }
+            ranges.add(start.equals(prev) ? start : start + " – " + prev);
+            start = key;
+            prev = key;
+        }
+        ranges.add(start.equals(prev) ? start : start + " – " + prev);
+        return String.join(", ", ranges);
     }
 
     private static void fail(String code, String detail) {

@@ -30,7 +30,8 @@ public class CorsConfig {
                 "X-Rst-Delegation-Id",
                 "X-Dev-Role",
                 "X-Dev-Ccgid",
-                "X-Dev-Center"));
+                "X-Dev-Center",
+                "X-XSRF-TOKEN"));
         configuration.setExposedHeaders(List.of("X-Request-ID"));
         configuration.setAllowCredentials(true);
         UrlBasedCorsConfigurationSource source = new UrlBasedCorsConfigurationSource();

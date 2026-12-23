@@ -59,7 +59,7 @@ public class ProductionSecurityConfig {
             DelegationAuthenticationFilter delegationAuthenticationFilter,
             ProblemSecurityHandler problemSecurityHandler) throws Exception {
         HttpSecurity chain = http
-                .csrf(csrf -> csrf.disable())
+                .csrf(csrf -> csrf.spa())
                 .cors(cors -> {})
                 .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.IF_REQUIRED))
                 .authorizeHttpRequests(auth -> auth
