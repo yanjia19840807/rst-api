@@ -300,6 +300,9 @@ public class ExerciseService {
     /**
      * Updates Sizing Month on an editable Exercise.
      *
+     * <p>A changed month resets Monthly / Daily Volume from the current Toolkit, clears
+     * saved forecast and simulation results, and drops Official.
+     *
      * @param ownerCcgid Supervisor CCGID
      * @param exerciseId Exercise id
      * @param request period payload
@@ -326,16 +329,22 @@ public class ExerciseService {
         if (sizingChanged) {
             initialization.replaceTrainVolumeGridsFromToolkit(exercise, ownerCcgid);
             notices.add(
-                    "Monthly and Daily Volume were reset from Toolkit for the new Sizing Month. "
+                    "Monthly and Daily Volume were reset from the current Toolkit for the new Sizing Month. "
                             + "Volume edits on this Exercise were discarded.");
-            int cleared = scenarioCommits.clearResults(exerciseId, ResultClearScope.SIZING);
+            int cleared = scenarioCommits.clearResults(exerciseId, ResultClearScope.ALL);
             if (cleared > 0) {
-                notices.add(ResultClearScope.SIZING.notice(cleared));
+                notices.add(ResultClearScope.ALL.notice(cleared));
             }
         }
         // Volume sync may run bulk @Modifying deletes that clear the
         // persistence context; reload before mapping lazy Subtasks / Shared KPI lines.
         RstExercise reloaded = access.requireOwned(ownerCcgid, exerciseId);
+        if (sizingChanged && reloaded.hasOfficialScenario()) {
+            reloaded.clearOfficialScenario();
+            exercises.saveAndFlush(reloaded);
+            notices.add(
+                    "Official scenario was cleared. Re-run simulation and set Official again before Submit.");
+        }
         return new UpdateExercisePeriodsResult(
                 toResponse(reloaded, null, processOf(reloaded.getId())), notices);
     }

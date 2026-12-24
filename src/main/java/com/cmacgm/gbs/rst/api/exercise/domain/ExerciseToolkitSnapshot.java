@@ -105,6 +105,31 @@ public class ExerciseToolkitSnapshot {
         return snapshot;
     }
 
+    void refresh(
+            long sourceToolkitVersion,
+            UUID timesheetSyncRunId,
+            String toolkitName,
+            String supervisorPositionId,
+            String center,
+            String domain,
+            String pl1,
+            String pl2,
+            String pl3Code,
+            String pl3Name,
+            boolean combineSubtasksTime) {
+        this.sourceToolkitVersion = sourceToolkitVersion;
+        this.timesheetSyncRunId = timesheetSyncRunId;
+        this.toolkitName = toolkitName;
+        this.supervisorPositionId = supervisorPositionId;
+        this.center = center;
+        this.domain = domain;
+        this.pl1 = pl1;
+        this.pl2 = pl2;
+        this.pl3Code = pl3Code;
+        this.pl3Name = pl3Name;
+        this.combineSubtasksTime = combineSubtasksTime;
+    }
+
     public UUID getSourceToolkitId() {
         return sourceToolkitId;
     }

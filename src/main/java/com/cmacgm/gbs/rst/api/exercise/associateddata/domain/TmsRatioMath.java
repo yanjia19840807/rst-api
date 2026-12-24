@@ -23,7 +23,6 @@ public final class TmsRatioMath {
     public static final String REASON_DAILY_VOLUME_ZERO = "daily-volume-zero";
 
     private static final int RATIO_SCALE = 6;
-    private static final int MISSING_DATES_LIMIT = 8;
 
     private TmsRatioMath() {
     }
@@ -66,9 +65,7 @@ public final class TmsRatioMath {
                 continue;
             }
             missingCount++;
-            if (missingDates.size() < MISSING_DATES_LIMIT) {
-                missingDates.add(date.toString());
-            }
+            missingDates.add(date.toString());
         }
         if (missingCount > 0) {
             return new Result(
@@ -111,7 +108,7 @@ public final class TmsRatioMath {
      * @param tmsVolumeSum included TMS volume
      * @param dailyVolumeSum Daily volume in the TMS period (null-volume dates excluded)
      * @param missingDateCount dates in the period without Daily actuals
-     * @param missingDates first missing dates (capped) for preview
+     * @param missingDates dates in the period without Daily actuals
      */
     public record Result(
             boolean passed,

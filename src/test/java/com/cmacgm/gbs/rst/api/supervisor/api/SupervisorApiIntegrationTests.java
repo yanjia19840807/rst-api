@@ -920,6 +920,141 @@ class SupervisorApiIntegrationTests {
     }
 
     @Test
+    void refreshesFrozenToolkitSnapshotOnUnsubmittedExercise() throws Exception {
+        String toolkitId = JsonPath.read(createToolkit("Refresh Source Toolkit"), "$.id");
+        String exerciseId = JsonPath.read(createExercise(toolkitId), "$.exercise.id");
+        String scenarioId = JsonPath.read(
+                mockMvc.perform(post("/api/v1/exercises/{id}/scenarios", exerciseId)
+                                .header("X-Dev-Role", "SUPERVISOR")
+                                .contentType(MediaType.APPLICATION_JSON)
+                                .content("""
+                                        {
+                                          "scenarioCode": "S1",
+                                          "name": "Base",
+                                          "rightSizingHc": 12
+                                        }
+                                        """))
+                        .andExpect(status().isCreated())
+                        .andReturn()
+                        .getResponse()
+                        .getContentAsString(),
+                "$.id");
+        UUID scenarioUuid = UUID.fromString(scenarioId);
+        UUID monthlyForecastId = UUID.randomUUID();
+        jdbcTemplate.update(
+                """
+                insert into forecast_run
+                    (id, scenario_id, run_no, forecast_level, method, method_version,
+                     training_from, training_to, input_hash, status, started_at, completed_at)
+                values (?, ?, 1, 'MONTHLY', 'SARIMAX', 'v1', ?, ?, ?, 'ACCEPTED', ?, ?)
+                """,
+                monthlyForecastId,
+                scenarioUuid,
+                LocalDate.parse("2024-10-01"),
+                LocalDate.parse("2026-09-01"),
+                "d".repeat(64),
+                NOW,
+                NOW);
+        jdbcTemplate.update(
+                """
+                insert into simulation_run
+                    (id, scenario_id, forecast_run_id, run_type, run_no, input_hash,
+                     calculation_version, status, started_at, completed_at)
+                values (?, ?, ?, 'MONTHLY_SIZING', 1, ?, 'v1', 'ACCEPTED', ?, ?),
+                       (?, ?, ?, 'SLOT', 1, ?, 'v1', 'ACCEPTED', ?, ?)
+                """,
+                UUID.randomUUID(),
+                scenarioUuid,
+                monthlyForecastId,
+                "e".repeat(64),
+                NOW,
+                NOW,
+                UUID.randomUUID(),
+                scenarioUuid,
+                monthlyForecastId,
+                "f".repeat(64),
+                NOW,
+                NOW);
+        jdbcTemplate.update(
+                "update rst_exercise set official_scenario_id = ? where id = ?",
+                scenarioUuid,
+                UUID.fromString(exerciseId));
+
+        mockMvc.perform(get("/api/v1/exercises/{id}/toolkit-refresh", exerciseId)
+                        .header("X-Dev-Role", "SUPERVISOR"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.changed").value(false))
+                .andExpect(jsonPath("$.blocked").value(false));
+
+        String toolkitAfterCreate = mockMvc.perform(get("/api/v1/toolkits/{id}", toolkitId)
+                        .header("X-Dev-Role", "SUPERVISOR"))
+                .andExpect(status().isOk())
+                .andReturn()
+                .getResponse()
+                .getContentAsString();
+        Number toolkitVersion = JsonPath.read(toolkitAfterCreate, "$.version");
+        mockMvc.perform(put("/api/v1/toolkits/{id}", toolkitId)
+                        .header("X-Dev-Role", "SUPERVISOR")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "name": "Refreshed Toolkit Name",
+                                  "description": "Updated after exercise create",
+                                  "combineSubtasksTime": true,
+                                  "version": %d,
+                                  "sharedKpiSelections": [
+                                    {
+                                      "carrier": "Carrier A",
+                                      "site": "GBS INDIA",
+                                      "customerCountry": "Australia"
+                                    }
+                                  ]
+                                }
+                                """.formatted(toolkitVersion.longValue())))
+                .andExpect(status().isOk());
+
+        mockMvc.perform(get("/api/v1/exercises/{id}", exerciseId)
+                        .header("X-Dev-Role", "SUPERVISOR"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.snapshot.toolkit.name").value("Refresh Source Toolkit"))
+                .andExpect(jsonPath("$.snapshot.toolkit.combineSubtasksTime").value(false));
+
+        mockMvc.perform(get("/api/v1/exercises/{id}/toolkit-refresh", exerciseId)
+                        .header("X-Dev-Role", "SUPERVISOR"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.changed").value(true))
+                .andExpect(jsonPath("$.blocked").value(false));
+
+        mockMvc.perform(post("/api/v1/exercises/{id}/toolkit-refresh", exerciseId)
+                        .header("X-Dev-Role", "SUPERVISOR"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.exercise.snapshot.toolkit.name").value("Refreshed Toolkit Name"))
+                .andExpect(jsonPath("$.exercise.snapshot.toolkit.combineSubtasksTime").value(true))
+                .andExpect(jsonPath("$.exercise.officialScenarioId").isEmpty())
+                .andExpect(jsonPath("$.notices", hasItem(containsString("Toolkit snapshot was refreshed"))))
+                .andExpect(jsonPath("$.notices", hasItem(containsString("Slot simulation"))));
+
+        org.junit.jupiter.api.Assertions.assertEquals(
+                Integer.valueOf(1),
+                jdbcTemplate.queryForObject(
+                        "select count(*) from scenario where id = ? and is_deleted = false",
+                        Integer.class,
+                        scenarioUuid));
+        org.junit.jupiter.api.Assertions.assertEquals(
+                Integer.valueOf(0),
+                jdbcTemplate.queryForObject(
+                        "select count(*) from simulation_run where scenario_id = ?",
+                        Integer.class,
+                        scenarioUuid));
+        org.junit.jupiter.api.Assertions.assertEquals(
+                Integer.valueOf(0),
+                jdbcTemplate.queryForObject(
+                        "select count(*) from forecast_run where scenario_id = ?",
+                        Integer.class,
+                        scenarioUuid));
+    }
+
+    @Test
     void linksCompletedTmsSessionsInConfiguredPeriodOnCreate() throws Exception {
         String toolkitId = JsonPath.read(createToolkit("TMS Population Toolkit"), "$.id");
         UUID toolkitUuid = UUID.fromString(toolkitId);
@@ -1091,6 +1226,105 @@ class SupervisorApiIntegrationTests {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.exercise.tmsFrom").isEmpty())
                 .andExpect(jsonPath("$.exercise.tmsTo").isEmpty());
+    }
+
+    @Test
+    void changingSizingMonthClearsAllSavedResultsAndOfficial() throws Exception {
+        String toolkitId = JsonPath.read(createToolkit("Sizing Month Reset Toolkit"), "$.id");
+        String exerciseId = JsonPath.read(createExercise(toolkitId), "$.exercise.id");
+        String scenarioId = JsonPath.read(
+                mockMvc.perform(post("/api/v1/exercises/{id}/scenarios", exerciseId)
+                                .header("X-Dev-Role", "SUPERVISOR")
+                                .contentType(MediaType.APPLICATION_JSON)
+                                .content("""
+                                        {
+                                          "scenarioCode": "S1",
+                                          "name": "Base",
+                                          "rightSizingHc": 12
+                                        }
+                                        """))
+                        .andExpect(status().isCreated())
+                        .andReturn()
+                        .getResponse()
+                        .getContentAsString(),
+                "$.id");
+        UUID scenarioUuid = UUID.fromString(scenarioId);
+        UUID monthlyForecastId = UUID.randomUUID();
+        jdbcTemplate.update(
+                """
+                insert into forecast_run
+                    (id, scenario_id, run_no, forecast_level, method, method_version,
+                     training_from, training_to, input_hash, status, started_at, completed_at)
+                values (?, ?, 1, 'MONTHLY', 'SARIMAX', 'v1', ?, ?, ?, 'ACCEPTED', ?, ?)
+                """,
+                monthlyForecastId,
+                scenarioUuid,
+                LocalDate.parse("2024-10-01"),
+                LocalDate.parse("2026-09-01"),
+                "a".repeat(64),
+                NOW,
+                NOW);
+        jdbcTemplate.update(
+                """
+                insert into simulation_run
+                    (id, scenario_id, forecast_run_id, run_type, run_no, input_hash,
+                     calculation_version, status, started_at, completed_at)
+                values (?, ?, ?, 'MONTHLY_SIZING', 1, ?, 'v1', 'ACCEPTED', ?, ?),
+                       (?, ?, ?, 'SLOT', 1, ?, 'v1', 'ACCEPTED', ?, ?)
+                """,
+                UUID.randomUUID(),
+                scenarioUuid,
+                monthlyForecastId,
+                "b".repeat(64),
+                NOW,
+                NOW,
+                UUID.randomUUID(),
+                scenarioUuid,
+                monthlyForecastId,
+                "c".repeat(64),
+                NOW,
+                NOW);
+        jdbcTemplate.update(
+                "update rst_exercise set official_scenario_id = ? where id = ?",
+                scenarioUuid,
+                UUID.fromString(exerciseId));
+
+        mockMvc.perform(put("/api/v1/exercises/{id}/periods", exerciseId)
+                        .header("X-Dev-Role", "SUPERVISOR")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "sizingMonth": "2026-10"
+                                }
+                                """))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.exercise.sizingMonth").value("2026-10"))
+                .andExpect(jsonPath("$.exercise.officialScenarioId").isEmpty())
+                .andExpect(jsonPath("$.notices", hasItem(containsString(
+                        "reset from the current Toolkit"))))
+                .andExpect(jsonPath("$.notices", hasItem(containsString(
+                        "Slot simulation"))))
+                .andExpect(jsonPath("$.notices", hasItem(containsString(
+                        "Official scenario was cleared"))));
+
+        org.junit.jupiter.api.Assertions.assertEquals(
+                Integer.valueOf(1),
+                jdbcTemplate.queryForObject(
+                        "select count(*) from scenario where id = ? and is_deleted = false",
+                        Integer.class,
+                        scenarioUuid));
+        org.junit.jupiter.api.Assertions.assertEquals(
+                Integer.valueOf(0),
+                jdbcTemplate.queryForObject(
+                        "select count(*) from simulation_run where scenario_id = ?",
+                        Integer.class,
+                        scenarioUuid));
+        org.junit.jupiter.api.Assertions.assertEquals(
+                Integer.valueOf(0),
+                jdbcTemplate.queryForObject(
+                        "select count(*) from forecast_run where scenario_id = ?",
+                        Integer.class,
+                        scenarioUuid));
     }
 
     @Test

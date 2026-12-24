@@ -277,6 +277,40 @@ public class RstExercise {
                 now);
     }
 
+    public void refreshToolkitSnapshot(
+            long sourceToolkitVersion,
+            UUID timesheetSyncRunId,
+            String toolkitName,
+            String supervisorPositionId,
+            String center,
+            String domain,
+            String pl1,
+            String pl2,
+            String pl3Code,
+            String pl3Name,
+            boolean combineSubtasksTime) {
+        if (toolkitSnapshot == null) {
+            throw new IllegalStateException("Exercise Toolkit snapshot is missing.");
+        }
+        toolkitSnapshot.refresh(
+                sourceToolkitVersion,
+                timesheetSyncRunId,
+                toolkitName,
+                supervisorPositionId,
+                center,
+                domain,
+                pl1,
+                pl2,
+                pl3Code,
+                pl3Name,
+                combineSubtasksTime);
+    }
+
+    public void clearFrozenToolkitChildren() {
+        subtasks.clear();
+        sharedKpiLines.clear();
+    }
+
     public void addSubtask(
             UUID sourceToolkitSubtaskId,
             String name,

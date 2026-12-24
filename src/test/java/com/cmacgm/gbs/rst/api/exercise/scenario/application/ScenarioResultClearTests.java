@@ -96,8 +96,9 @@ class ScenarioResultClearTests {
         assertThat(ResultClearScope.DAILY.notice(2))
                 .startsWith("Cleared saved Daily forecast and Daily sizing for 2 scenario(s).");
         assertThat(ResultClearScope.MONTHLY.notice(1))
-                .contains("Daily forecast and Slot simulation were kept.");
-        assertThat(ResultClearScope.SIZING.notice(1)).contains("Slot simulation was kept.");
+                .isEqualTo("Cleared saved Monthly forecast, Monthly sizing, and Daily sizing for 1 scenario(s).");
+        assertThat(ResultClearScope.SIZING.notice(1))
+                .isEqualTo("Cleared saved Monthly and Daily forecast and sizing for 1 scenario(s).");
         assertThat(ResultClearScope.SUPPORT.notice(1))
                 .startsWith("Cleared saved Monthly sizing for 1 scenario(s).");
         assertThat(ResultClearScope.ALL.notice(1))

@@ -15,8 +15,10 @@ import com.cmacgm.gbs.rst.api.exercise.api.dto.UpdateExercisePeriodsRequest;
 import com.cmacgm.gbs.rst.api.exercise.api.dto.UpdateExercisePeriodsResult;
 import com.cmacgm.gbs.rst.api.exercise.api.dto.UpdateSlotPeriodRequest;
 import com.cmacgm.gbs.rst.api.exercise.api.dto.UpdateSlotPeriodResult;
+import com.cmacgm.gbs.rst.api.exercise.api.dto.ToolkitRefreshPreview;
 import com.cmacgm.gbs.rst.api.exercise.api.dto.UpdateTmsPeriodRequest;
 import com.cmacgm.gbs.rst.api.exercise.application.ExerciseService;
+import com.cmacgm.gbs.rst.api.exercise.application.ExerciseToolkitRefreshService;
 import com.cmacgm.gbs.rst.api.exercise.scenario.application.ResultClearScope;
 import com.cmacgm.gbs.rst.api.delegation.application.PositionCoverage;
 import com.cmacgm.gbs.rst.api.security.ExerciseReadAccess;
@@ -53,6 +55,7 @@ import org.springframework.web.bind.annotation.RestController;
 public class ExerciseController {
 
     private final ExerciseService service;
+    private final ExerciseToolkitRefreshService toolkitRefresh;
     private final SubmissionService submissions;
     private final SubmissionSummaryExcelService summaries;
     private final PositionCoverage coverage;
@@ -67,10 +70,12 @@ public class ExerciseController {
      */
     public ExerciseController(
             ExerciseService service,
+            ExerciseToolkitRefreshService toolkitRefresh,
             SubmissionService submissions,
             SubmissionSummaryExcelService summaries,
             PositionCoverage coverage) {
         this.service = service;
+        this.toolkitRefresh = toolkitRefresh;
         this.submissions = submissions;
         this.summaries = summaries;
         this.coverage = coverage;
@@ -218,7 +223,8 @@ public class ExerciseController {
     }
 
     /**
-     * Updates Sizing Month on an editable Exercise.
+     * Updates Sizing Month on an editable Exercise. A changed month resets Volume from
+     * the current Toolkit, clears saved simulation results, and drops Official.
      *
      * @param principal authenticated owner
      * @param id Exercise id
@@ -232,6 +238,27 @@ public class ExerciseController {
             @PathVariable UUID id,
             @Valid @RequestBody UpdateExercisePeriodsRequest request) {
         return service.updatePeriods(supervisor(principal), id, request);
+    }
+
+    /**
+     * Previews refreshing the frozen Toolkit snapshot on an editable Exercise.
+     */
+    @GetMapping("/{id}/toolkit-refresh")
+    @PreAuthorize("hasRole('SUPERVISOR')")
+    public ToolkitRefreshPreview previewToolkitRefresh(
+            @AuthenticationPrincipal RstPrincipal principal, @PathVariable UUID id) {
+        return toolkitRefresh.preview(supervisor(principal), id);
+    }
+
+    /**
+     * Refreshes the frozen Toolkit snapshot on an editable Exercise.
+     * Saved simulation results are cleared and Official is dropped.
+     */
+    @PostMapping("/{id}/toolkit-refresh")
+    @PreAuthorize("hasRole('SUPERVISOR')")
+    public UpdateExercisePeriodsResult refreshToolkit(
+            @AuthenticationPrincipal RstPrincipal principal, @PathVariable UUID id) {
+        return toolkitRefresh.refresh(supervisor(principal), id);
     }
 
     /**

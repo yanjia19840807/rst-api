@@ -40,6 +40,7 @@ public record ValidationFinding(
                                 detail.tmsVolumeSum(),
                                 detail.dailyVolumeSum(),
                                 detail.missingDateCount(),
+                                detail.missingDates(),
                                 detail.threshold()));
     }
 
@@ -54,7 +55,13 @@ public record ValidationFinding(
             BigDecimal tmsVolumeSum,
             BigDecimal dailyVolumeSum,
             Integer missingDateCount,
+            List<String> missingDates,
             BigDecimal threshold) {
+
+        public Detail {
+            mismatches = mismatches == null ? List.of() : List.copyOf(mismatches);
+            missingDates = missingDates == null ? List.of() : List.copyOf(missingDates);
+        }
 
         /**
          * Daily vs monthly payload.
@@ -66,7 +73,7 @@ public record ValidationFinding(
          */
         public static Detail dailyVsMonthly(
                 String reason, int comparedMonths, List<MonthMismatch> mismatches) {
-            return new Detail(reason, comparedMonths, mismatches, null, null, null, null, null);
+            return new Detail(reason, comparedMonths, mismatches, null, null, null, null, List.of(), null);
         }
 
         /**
@@ -77,6 +84,7 @@ public record ValidationFinding(
          * @param tmsVolumeSum included TMS volume
          * @param dailyVolumeSum Daily volume in the TMS period
          * @param missingDateCount dates without Daily actuals
+         * @param missingDates dates without Daily actuals
          * @param threshold warning threshold
          * @return detail
          */
@@ -86,9 +94,18 @@ public record ValidationFinding(
                 BigDecimal tmsVolumeSum,
                 BigDecimal dailyVolumeSum,
                 Integer missingDateCount,
+                List<String> missingDates,
                 BigDecimal threshold) {
             return new Detail(
-                    reason, 0, List.of(), ratio, tmsVolumeSum, dailyVolumeSum, missingDateCount, threshold);
+                    reason,
+                    0,
+                    List.of(),
+                    ratio,
+                    tmsVolumeSum,
+                    dailyVolumeSum,
+                    missingDateCount,
+                    missingDates,
+                    threshold);
         }
     }
 

@@ -92,6 +92,7 @@ public class ValidationResult {
      * @param tmsVolumeSum included TMS volume
      * @param dailyVolumeSum Daily volume in the TMS period
      * @param missingDateCount dates in the TMS period without Daily actuals
+     * @param missingDates dates in the TMS period without Daily actuals
      * @param threshold TMS ratio warning threshold
      */
     public record Detail(
@@ -102,9 +103,11 @@ public class ValidationResult {
             BigDecimal tmsVolumeSum,
             BigDecimal dailyVolumeSum,
             Integer missingDateCount,
+            List<String> missingDates,
             BigDecimal threshold) {
         public Detail {
             mismatches = mismatches == null ? List.of() : List.copyOf(mismatches);
+            missingDates = missingDates == null ? List.of() : List.copyOf(missingDates);
         }
 
         /**
@@ -117,7 +120,7 @@ public class ValidationResult {
          */
         public static Detail dailyVsMonthly(
                 String reason, int comparedMonths, List<MonthMismatch> mismatches) {
-            return new Detail(reason, comparedMonths, mismatches, null, null, null, null, null);
+            return new Detail(reason, comparedMonths, mismatches, null, null, null, null, List.of(), null);
         }
 
         /**
@@ -126,7 +129,7 @@ public class ValidationResult {
          * @return detail
          */
         public static Detail dailyForecastOmitted() {
-            return new Detail("daily-forecast-omitted", 0, List.of(), null, null, null, null, null);
+            return new Detail("daily-forecast-omitted", 0, List.of(), null, null, null, null, List.of(), null);
         }
 
         /**
@@ -137,6 +140,7 @@ public class ValidationResult {
          * @param tmsVolumeSum included TMS volume
          * @param dailyVolumeSum Daily volume in the TMS period
          * @param missingDateCount dates without Daily actuals
+         * @param missingDates dates without Daily actuals
          * @param threshold warning threshold
          * @return detail
          */
@@ -146,9 +150,18 @@ public class ValidationResult {
                 BigDecimal tmsVolumeSum,
                 BigDecimal dailyVolumeSum,
                 Integer missingDateCount,
+                List<String> missingDates,
                 BigDecimal threshold) {
             return new Detail(
-                    reason, 0, List.of(), ratio, tmsVolumeSum, dailyVolumeSum, missingDateCount, threshold);
+                    reason,
+                    0,
+                    List.of(),
+                    ratio,
+                    tmsVolumeSum,
+                    dailyVolumeSum,
+                    missingDateCount,
+                    missingDates,
+                    threshold);
         }
     }
 

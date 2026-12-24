@@ -41,6 +41,31 @@ class TmsRatioMathTests {
         assertThat(result.passed()).isFalse();
         assertThat(result.reason()).isEqualTo(TmsRatioMath.REASON_INCOMPLETE_COVERAGE);
         assertThat(result.missingDateCount()).isEqualTo(1);
+        assertThat(result.missingDates()).containsExactly("2026-08-02");
+    }
+
+    @Test
+    void incompleteCoverageListsEveryMissingDate() {
+        TmsRatioMath.Result result = TmsRatioMath.compute(
+                LocalDate.parse("2026-08-01"),
+                LocalDate.parse("2026-08-12"),
+                List.of(daily("2026-08-01", "10")),
+                new BigDecimal("15"));
+        assertThat(result.reason()).isEqualTo(TmsRatioMath.REASON_INCOMPLETE_COVERAGE);
+        assertThat(result.missingDateCount()).isEqualTo(11);
+        assertThat(result.missingDates())
+                .containsExactly(
+                        "2026-08-02",
+                        "2026-08-03",
+                        "2026-08-04",
+                        "2026-08-05",
+                        "2026-08-06",
+                        "2026-08-07",
+                        "2026-08-08",
+                        "2026-08-09",
+                        "2026-08-10",
+                        "2026-08-11",
+                        "2026-08-12");
     }
 
     @Test

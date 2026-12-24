@@ -172,6 +172,54 @@ public final class ExerciseFreeze {
     }
 
     /**
+     * Replaces the frozen Toolkit snapshot, Subtasks and Shared KPI lines on an existing Exercise.
+     * Caller must flush after {@link RstExercise#clearFrozenToolkitChildren()} so unique keys can
+     * be reused.
+     */
+    public void reapplyChildren(RstExercise exercise, Instant now) {
+        exercise.refreshToolkitSnapshot(
+                toolkit.getVersion(),
+                kpi.id(),
+                toolkit.getName(),
+                toolkit.getSupervisorPositionId(),
+                toolkit.getCenter(),
+                toolkit.getDomain(),
+                toolkit.getPl1(),
+                toolkit.getPl2(),
+                toolkit.getPrimaryPl3Code(),
+                toolkit.getPl3Name(),
+                toolkit.isCombineSubtasksTime());
+        for (ToolkitSubtask subtask : toolkit.getSubtasks().stream()
+                .filter(ToolkitSubtask::isEnabled)
+                .toList()) {
+            exercise.addSubtask(
+                    subtask.getId(),
+                    subtask.getName(),
+                    subtask.getDescription(),
+                    subtask.getDisplayOrder(),
+                    now);
+        }
+        for (ResolvedKpi resolved : kpis) {
+            ToolkitSharedKpiSelection selection = resolved.selection();
+            exercise.addSharedKpiLine(
+                    selection.getId(),
+                    kpi.id(),
+                    toolkit.getCenter(),
+                    selection.getSite(),
+                    toolkit.getDomain(),
+                    toolkit.getPl1(),
+                    toolkit.getPl2(),
+                    toolkit.getPrimaryPl3Code(),
+                    toolkit.getPl3Name(),
+                    selection.getCarrier(),
+                    selection.getCustomerCountry(),
+                    resolved.deliveryHc(),
+                    exercise.getOwnerCcgid(),
+                    now);
+        }
+    }
+
+    /**
      * Builds a create-preview snapshot without persisting.
      */
     public ExerciseSnapshot toSnapshot() {

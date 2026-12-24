@@ -11,7 +11,7 @@ public enum ResultClearScope {
     DAILY,
     /** Monthly Volume. Monthly forecast, Monthly sizing, and Daily sizing (commercial ratio). */
     MONTHLY,
-    /** Calendar or Sizing Month. Monthly and Daily forecast and sizing. Slot stays. */
+    /** Calendar or Sizing Month. Monthly and Daily forecast and sizing. */
     SIZING,
     /** Production Support. Monthly sizing only (Support FTE). */
     SUPPORT,
@@ -44,15 +44,12 @@ public enum ResultClearScope {
         String scenarios = count + " scenario(s)";
         return switch (this) {
             case SLOT -> "Cleared saved Slot Simulation for " + scenarios + ".";
-            case DAILY -> "Cleared saved Daily forecast and Daily sizing for " + scenarios
-                    + ". Monthly forecast, Monthly sizing, and Slot simulation were kept.";
+            case DAILY -> "Cleared saved Daily forecast and Daily sizing for " + scenarios + ".";
             case MONTHLY -> "Cleared saved Monthly forecast, Monthly sizing, and Daily sizing for "
                     + scenarios
-                    + ". Daily forecast and Slot simulation were kept.";
-            case SIZING -> "Cleared saved Monthly and Daily forecast and sizing for " + scenarios
-                    + ". Slot simulation was kept.";
-            case SUPPORT -> "Cleared saved Monthly sizing for " + scenarios
-                    + ". Forecasts, Daily sizing, and Slot simulation were kept.";
+                    + ".";
+            case SIZING -> "Cleared saved Monthly and Daily forecast and sizing for " + scenarios + ".";
+            case SUPPORT -> "Cleared saved Monthly sizing for " + scenarios + ".";
             case ALL -> "Cleared saved Monthly and Daily forecast and sizing, and Slot simulation for "
                     + scenarios
                     + ".";

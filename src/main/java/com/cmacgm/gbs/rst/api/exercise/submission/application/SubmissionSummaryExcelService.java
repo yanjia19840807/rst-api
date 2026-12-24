@@ -545,9 +545,7 @@ public class SubmissionSummaryExcelService {
                         detail == null ? "" : decimal(detail.ratio()),
                         detail == null ? "" : decimal(detail.tmsVolumeSum()),
                         detail == null ? "" : decimal(detail.dailyVolumeSum()),
-                        detail == null || detail.missingDateCount() == null
-                                ? ""
-                                : String.valueOf(detail.missingDateCount()),
+                        detail == null ? "" : missingDates(detail),
                         detail == null ? "" : decimal(detail.threshold())));
             }
         }
@@ -599,6 +597,13 @@ public class SubmissionSummaryExcelService {
         return detail.mismatches().stream()
                 .map(item -> item.month() + " daily=" + item.daily() + " monthly=" + item.monthly())
                 .collect(Collectors.joining("; "));
+    }
+
+    private static String missingDates(ValidationFinding.Detail detail) {
+        if (detail.missingDates() != null && !detail.missingDates().isEmpty()) {
+            return String.join("; ", detail.missingDates());
+        }
+        return detail.missingDateCount() == null ? "" : String.valueOf(detail.missingDateCount());
     }
 
     private static String decision(ActionView action) {
