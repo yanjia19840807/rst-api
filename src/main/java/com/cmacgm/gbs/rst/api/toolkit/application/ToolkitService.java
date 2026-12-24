@@ -189,7 +189,15 @@ public class ToolkitService {
      */
     @Transactional(readOnly = true)
     public ToolkitScopeAgentsView scopeAgents(
-            String ccgid, String center, String supervisorPositionId, String pl3Code) {
+            String ccgid,
+            String center,
+            String supervisorPositionId,
+            String pl3Code,
+            String query,
+            int page,
+            int pageSize,
+            String sort,
+            String direction) {
         if (center == null || center.isBlank()
                 || supervisorPositionId == null || supervisorPositionId.isBlank()
                 || pl3Code == null || pl3Code.isBlank()) {
@@ -206,11 +214,20 @@ public class ToolkitService {
                     "The requested Supervisor position is outside the current scope.");
         }
         var agents = workforce.toolkitScopeAgents(positionId, pl3Code.trim(), center.trim());
+        var pageView = PageResponse.ofList(
+                ToolkitScopeAgentQuery.order(
+                        ToolkitScopeAgentQuery.filter(agents.agents(), query), sort, direction),
+                page,
+                pageSize);
         return new ToolkitScopeAgentsView(
                 agents.sourceMode(),
                 agents.processInScope(),
                 agents.emptyReason(),
-                agents.agents());
+                pageView.items(),
+                pageView.page(),
+                pageView.pageSize(),
+                pageView.total(),
+                pageView.totalPages());
     }
 
     @Transactional(readOnly = true)

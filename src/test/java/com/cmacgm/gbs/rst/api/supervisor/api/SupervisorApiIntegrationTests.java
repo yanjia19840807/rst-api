@@ -159,6 +159,38 @@ class SupervisorApiIntegrationTests {
     }
 
     @Test
+    void pagesFiltersAndSortsToolkitScopeAgents() throws Exception {
+        mockMvc.perform(get("/api/v1/toolkits/scope-agents")
+                        .header("X-Dev-Role", "SUPERVISOR")
+                        .queryParam("center", "GBS INDIA")
+                        .queryParam("supervisorPositionId", SUPERVISOR_POSITION_ID)
+                        .queryParam("pl3Code", PL3_CODE)
+                        .queryParam("page", "1")
+                        .queryParam("pageSize", "2"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.processInScope").value(true))
+                .andExpect(jsonPath("$.total").value(3))
+                .andExpect(jsonPath("$.page").value(1))
+                .andExpect(jsonPath("$.pageSize").value(2))
+                .andExpect(jsonPath("$.totalPages").value(2))
+                .andExpect(jsonPath("$.items.length()").value(2))
+                .andExpect(jsonPath("$.items[0].ccgid").value("AGENT010"))
+                .andExpect(jsonPath("$.items[1].ccgid").value("AGENT011"));
+
+        mockMvc.perform(get("/api/v1/toolkits/scope-agents")
+                        .header("X-Dev-Role", "SUPERVISOR")
+                        .queryParam("center", "GBS INDIA")
+                        .queryParam("supervisorPositionId", SUPERVISOR_POSITION_ID)
+                        .queryParam("pl3Code", PL3_CODE)
+                        .queryParam("query", "AGENT012")
+                        .queryParam("sort", "ccgid")
+                        .queryParam("direction", "desc"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.total").value(1))
+                .andExpect(jsonPath("$.items[0].ccgid").value("AGENT012"));
+    }
+
+    @Test
     void keepsCommaInsideCustomerCountryOnSharedKpiCandidates() throws Exception {
         insertKpi(MONTHLY_RUN_ID, "CMA CGM", "CNCKG", "HONG KONG SAR, CHINA", "1.500000");
 

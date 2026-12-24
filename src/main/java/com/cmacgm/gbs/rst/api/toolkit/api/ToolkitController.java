@@ -120,7 +120,12 @@ public class ToolkitController {
      * @param center GBS center
      * @param supervisorPositionId supervisor position
      * @param pl3Code process
-     * @return derived Agent list
+     * @param query optional name, CCGID, or position contains
+     * @param page 1-based page
+     * @param pageSize page size
+     * @param sort name, ccgid, or positionId
+     * @param direction asc or desc
+     * @return one page of derived Agents
      */
     @GetMapping("/scope-agents")
     @PreAuthorize("hasRole('SUPERVISOR')")
@@ -128,8 +133,22 @@ public class ToolkitController {
             @AuthenticationPrincipal RstPrincipal principal,
             @RequestParam String center,
             @RequestParam String supervisorPositionId,
-            @RequestParam String pl3Code) {
-        return toolkits.scopeAgents(supervisor(principal), center, supervisorPositionId, pl3Code);
+            @RequestParam String pl3Code,
+            @RequestParam(required = false) String query,
+            @RequestParam(defaultValue = "1") int page,
+            @RequestParam(defaultValue = "10") int pageSize,
+            @RequestParam(required = false) String sort,
+            @RequestParam(required = false) String direction) {
+        return toolkits.scopeAgents(
+                supervisor(principal),
+                center,
+                supervisorPositionId,
+                pl3Code,
+                query,
+                page,
+                pageSize,
+                sort,
+                direction);
     }
 
     @GetMapping("/{id}/export")
