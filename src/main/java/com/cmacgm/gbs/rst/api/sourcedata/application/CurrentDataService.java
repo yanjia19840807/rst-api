@@ -13,8 +13,11 @@ import java.util.stream.Collectors;
 
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
+import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+
+import com.cmacgm.gbs.rst.api.common.error.ApiException;
 
 import com.cmacgm.gbs.rst.api.common.paging.PageResponse;
 import com.cmacgm.gbs.rst.api.sourcedata.domain.CenterDeliveryHc;
@@ -111,7 +114,7 @@ public class CurrentDataService {
      */
     @Transactional(readOnly = true)
     public PageResponse<PersonView> people(String center, String q, int page, int pageSize) {
-        String canonical = centers.require(center).getCenter();
+        String canonical = requireMyHr(center);
         Page<OrgPerson> rows = people.searchActiveMyHr(canonical, blank(q), pageOf(page, pageSize));
         Map<String, List<OrgSeat>> seatsByPerson = seatsByPerson(rows.getContent());
         return PageResponse.from(rows, row -> toPerson(row, seatsByPerson));
@@ -126,7 +129,7 @@ public class CurrentDataService {
      */
     @Transactional(readOnly = true)
     public PageResponse<PositionView> positions(String center, String q, int page, int pageSize) {
-        String canonical = centers.require(center).getCenter();
+        String canonical = requireMyHr(center);
         Page<OrgPosition> rows = positions.searchActiveMyHr(canonical, blank(q), pageOf(page, pageSize));
         Map<String, List<OrgPositionParent>> edges = parentsByNode(rows.getContent());
         Map<String, String> names = occupantNames(canonical, rows.getContent());
@@ -142,7 +145,7 @@ public class CurrentDataService {
      */
     @Transactional(readOnly = true)
     public PageResponse<SeatView> seats(String center, String q, int page, int pageSize) {
-        String canonical = centers.require(center).getCenter();
+        String canonical = requireMyHr(center);
         Page<OccupancyRow> rows = seats.searchActiveMyHr(canonical, blank(q), pageOf(page, pageSize));
         return PageResponse.from(rows, CurrentDataService::toSeat);
     }
@@ -156,7 +159,7 @@ public class CurrentDataService {
      */
     @Transactional(readOnly = true)
     public PageResponse<ProcessView> processes(String center, String q, int page, int pageSize) {
-        String canonical = centers.require(center).getCenter();
+        String canonical = requireMyHr(center);
         Page<ProcessScope> rows = processes.searchActiveShared(canonical, blank(q), pageOf(page, pageSize));
         return PageResponse.from(rows, CurrentDataService::toProcess);
     }
@@ -182,7 +185,7 @@ public class CurrentDataService {
             String customerCountry,
             int page,
             int pageSize) {
-        String canonical = centers.require(center).getCenter();
+        String canonical = requireMyHr(center);
         Page<CenterDeliveryHc> rows = deliveryHc.searchActive(
                 canonical,
                 blank(q),
@@ -192,6 +195,17 @@ public class CurrentDataService {
                 blank(customerCountry),
                 pageOf(page, pageSize));
         return PageResponse.from(rows, CurrentDataService::toHc);
+    }
+
+    private String requireMyHr(String center) {
+        String canonical = centers.require(center).getCenter();
+        if (!centers.myHrReadable(canonical)) {
+            throw new ApiException(
+                    HttpStatus.FORBIDDEN,
+                    "source-mode-mismatch",
+                    "This Center uses Timesheet. Monthly data is not read from SKPI.");
+        }
+        return canonical;
     }
 
     private SourceFileView file(String kind, String center) {

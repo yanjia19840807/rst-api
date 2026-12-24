@@ -90,6 +90,36 @@ public class CenterSourceService {
     }
 
     /**
+     * Centers that currently use this source, plus centers pending a switch onto it.
+     *
+     * @param mode TIMESHEET or MYHR_SKPI
+     * @return canonical centers
+     */
+    public Set<String> readableCenters(String mode) {
+        Set<String> centers = new LinkedHashSet<>(centersWith(mode));
+        centers.addAll(pendingCenters(mode));
+        return centers;
+    }
+
+    /**
+     * @param center GBS center
+     * @return true when Timesheet Daily/Monthly may be read or synced for this Center
+     */
+    public boolean timesheetReadable(String center) {
+        String canonical = RstCenters.canonicalize(center);
+        return canonical != null && readableCenters(CenterSource.TIMESHEET).contains(canonical);
+    }
+
+    /**
+     * @param center GBS center
+     * @return true when MyHR/SKPI may be read or synced for this Center
+     */
+    public boolean myHrReadable(String center) {
+        String canonical = RstCenters.canonicalize(center);
+        return canonical != null && readableCenters(CenterSource.MYHR_SKPI).contains(canonical);
+    }
+
+    /**
      * Centers a manual sync of this source may update: the centers already on it,
      * plus centers pending a switch onto it.
      *

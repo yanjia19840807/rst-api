@@ -27,6 +27,9 @@ public class OrgPosition implements Persistable<OrgPosition.Id> {
     @EmbeddedId
     private Id id;
 
+    @Column(name = "center", nullable = false, length = 120, columnDefinition = "varchar(120) not null default ''")
+    private String center = "";
+
     @Transient
     private boolean isNew = true;
 
@@ -42,8 +45,23 @@ public class OrgPosition implements Persistable<OrgPosition.Id> {
      * @return row
      */
     public static OrgPosition create(UUID syncRunId, String positionId, String roleType) {
+        return create(syncRunId, positionId, roleType, "");
+    }
+
+    /**
+     * Creates a position node with its Center. MyHR stores the mapped Position
+     * Report Country here so vacant seats still belong to a Center.
+     *
+     * @param syncRunId snapshot
+     * @param positionId position
+     * @param roleType role
+     * @param center GBS Center, or blank when unknown
+     * @return row
+     */
+    public static OrgPosition create(UUID syncRunId, String positionId, String roleType, String center) {
         OrgPosition row = new OrgPosition();
         row.id = new Id(syncRunId, positionId, roleType);
+        row.center = center == null ? "" : center.trim();
         row.isNew = true;
         return row;
     }
@@ -74,6 +92,10 @@ public class OrgPosition implements Persistable<OrgPosition.Id> {
 
     public String getRoleType() {
         return id.roleType;
+    }
+
+    public String getCenter() {
+        return center;
     }
 
     /**

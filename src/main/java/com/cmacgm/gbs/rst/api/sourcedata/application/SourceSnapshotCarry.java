@@ -39,6 +39,7 @@ final class SourceSnapshotCarry {
     static void addKeptOrg(
             UUID snapshotId,
             Set<String> replacedCenters,
+            Set<String> keepCenters,
             List<OrgPerson> previousPeople,
             List<OrgSeat> previousSeats,
             List<OrgPosition> previousPositions,
@@ -59,6 +60,9 @@ final class SourceSnapshotCarry {
                 continue;
             }
             if (person.getCenter() != null && replaced.contains(person.getCenter())) {
+                continue;
+            }
+            if (person.getCenter() != null && keepCenters != null && !keepCenters.contains(person.getCenter())) {
                 continue;
             }
             keptPeople.add(person);
@@ -111,10 +115,17 @@ final class SourceSnapshotCarry {
             if (!positionIds.contains(position.getPositionId())) {
                 continue;
             }
+            if (position.getCenter() != null
+                    && !position.getCenter().isBlank()
+                    && keepCenters != null
+                    && !keepCenters.contains(position.getCenter())) {
+                continue;
+            }
             if (!freshPositions.add(key(position.getPositionId(), position.getRoleType()))) {
                 continue;
             }
-            positions.add(OrgPosition.create(snapshotId, position.getPositionId(), position.getRoleType()));
+            positions.add(OrgPosition.create(
+                    snapshotId, position.getPositionId(), position.getRoleType(), position.getCenter()));
         }
         for (OrgPositionParent edge : previousEdges) {
             if (!positionIds.contains(edge.getPositionId())) {
@@ -145,6 +156,7 @@ final class SourceSnapshotCarry {
     static void addKeptKpi(
             UUID snapshotId,
             Set<String> replacedCenters,
+            Set<String> keepCenters,
             List<ProcessScope> previousProcesses,
             List<CenterDeliveryHc> previousLines,
             List<ProcessScope> processes,
@@ -162,6 +174,9 @@ final class SourceSnapshotCarry {
             if (row.getCenter() != null && replaced.contains(row.getCenter())) {
                 continue;
             }
+            if (row.getCenter() != null && keepCenters != null && !keepCenters.contains(row.getCenter())) {
+                continue;
+            }
             if (!freshProcesses.add(key(row.getCenter(), row.getPl3Code()))) {
                 continue;
             }
@@ -176,6 +191,9 @@ final class SourceSnapshotCarry {
         }
         for (CenterDeliveryHc row : previousLines) {
             if (row.getCenter() != null && replaced.contains(row.getCenter())) {
+                continue;
+            }
+            if (row.getCenter() != null && keepCenters != null && !keepCenters.contains(row.getCenter())) {
                 continue;
             }
             if (!freshLines.add(lineKey(row))) {

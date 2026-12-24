@@ -85,7 +85,7 @@ public class LthSeatSync {
         if (occupants.isEmpty()) {
             return;
         }
-        ensurePosition(snapshotId, positionId);
+        ensurePosition(snapshotId, positionId, trimmed);
         positions.flush();
         for (String ccgid : occupants) {
             seats.save(OrgSeat.create(snapshotId, ccgid, positionId, ROLE));
@@ -100,10 +100,10 @@ public class LthSeatSync {
         return row.getPositionId().trim();
     }
 
-    private void ensurePosition(UUID snapshotId, String positionId) {
+    private void ensurePosition(UUID snapshotId, String positionId, String center) {
         OrgPosition.Id id = new OrgPosition.Id(snapshotId, positionId, ROLE);
         if (positions.findById(id).isEmpty()) {
-            positions.save(OrgPosition.create(snapshotId, positionId, ROLE));
+            positions.save(OrgPosition.create(snapshotId, positionId, ROLE, center));
         }
     }
 

@@ -24,6 +24,7 @@ import com.cmacgm.gbs.rst.api.delegation.application.PositionCoverage;
 import com.cmacgm.gbs.rst.api.governance.application.CommaTokens;
 import com.cmacgm.gbs.rst.api.timesheet.api.dto.TimesheetAlignmentView;
 import com.cmacgm.gbs.rst.api.timesheet.application.TimesheetAlignment;
+import com.cmacgm.gbs.rst.api.workforce.SourceCopy;
 import com.cmacgm.gbs.rst.api.workforce.WorkforceRead;
 import com.cmacgm.gbs.rst.api.tms.domain.TmsSession;
 import com.cmacgm.gbs.rst.api.tms.persistence.TmsSessionRepository;
@@ -72,19 +73,25 @@ public class ToolkitService {
     @Transactional(readOnly = true)
     public List<ToolkitResponse> listAvailable(String ccgid) {
         var rows = new LinkedHashMap<UUID, Toolkit>();
-        for (Toolkit toolkit : toolkits.findAvailableToAgent(ccgid)) {
-            rows.put(toolkit.getId(), toolkit);
-        }
-        for (Toolkit toolkit : toolkits.findAvailableToMyHrAgent(ccgid)) {
-            rows.putIfAbsent(toolkit.getId(), toolkit);
+        if (workforce.usesMyHr(ccgid)) {
+            for (Toolkit toolkit : toolkits.findAvailableToMyHrAgent(ccgid)) {
+                rows.put(toolkit.getId(), toolkit);
+            }
+        } else if (workforce.usesTimesheet(ccgid)) {
+            for (Toolkit toolkit : toolkits.findAvailableToAgent(ccgid)) {
+                rows.put(toolkit.getId(), toolkit);
+            }
         }
         String covered = coverage.positionId("AGENT");
         if (covered != null) {
-            for (Toolkit toolkit : toolkits.findAvailableToAgentPosition(covered)) {
-                rows.putIfAbsent(toolkit.getId(), toolkit);
-            }
-            for (Toolkit toolkit : toolkits.findAvailableToMyHrAgentPosition(covered)) {
-                rows.putIfAbsent(toolkit.getId(), toolkit);
+            if (workforce.positionUsesMyHr(covered)) {
+                for (Toolkit toolkit : toolkits.findAvailableToMyHrAgentPosition(covered)) {
+                    rows.putIfAbsent(toolkit.getId(), toolkit);
+                }
+            } else if (workforce.positionUsesTimesheet(covered)) {
+                for (Toolkit toolkit : toolkits.findAvailableToAgentPosition(covered)) {
+                    rows.putIfAbsent(toolkit.getId(), toolkit);
+                }
             }
         }
         return rows.values().stream()
@@ -210,13 +217,11 @@ public class ToolkitService {
     public ToolkitResponse detail(String ccgid, UUID id) {
         Toolkit toolkit = toolkits.findExistingById(id)
                 .orElseThrow(() -> notFound("toolkit-not-found", "The Toolkit was not found."));
-        boolean supervisor = workforce.supervisorOwnsScope(
-                ccgid, toolkit.getSupervisorPositionId(), toolkit.getPrimaryPl3Code(), toolkit.getCenter());
+        boolean supervisor = ownsToolkit(ccgid, coveredSupervisorPosition(), toolkit);
         boolean agent = workforce.agentCanUse(
                 ccgid, toolkit.getSupervisorPositionId(), toolkit.getPrimaryPl3Code(), toolkit.getCenter());
         if (!supervisor && !agent) {
-            throw forbidden("toolkit-out-of-scope",
-                    "The Toolkit is outside the current Center scope.");
+            throw forbidden("toolkit-out-of-scope", SourceCopy.toolkitOutOfScope());
         }
         return toAlignedResponse(toolkit, 0, true);
     }

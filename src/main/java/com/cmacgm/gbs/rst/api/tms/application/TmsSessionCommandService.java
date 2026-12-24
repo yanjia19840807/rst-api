@@ -154,8 +154,14 @@ public class TmsSessionCommandService {
                         "tms-session-not-found",
                         "The TMS session was not found."));
         Toolkit toolkit = session.getToolkit();
-        if (!workforce.supervisorOwnsScope(
-                supervisorCcgid, toolkit.getSupervisorPositionId(), toolkit.getPrimaryPl3Code(), toolkit.getCenter())) {
+        String covered = coverage.positionId("SUPERVISOR");
+        boolean owns = workforce.supervisorOwnsScope(
+                supervisorCcgid, toolkit.getSupervisorPositionId(), toolkit.getPrimaryPl3Code(), toolkit.getCenter())
+                || (covered != null
+                        && covered.equals(toolkit.getSupervisorPositionId())
+                        && workforce.positionHasScope(
+                                covered, toolkit.getPrimaryPl3Code(), toolkit.getCenter()));
+        if (!owns) {
             throw new ApiException(
                     HttpStatus.NOT_FOUND,
                     "tms-session-not-found",

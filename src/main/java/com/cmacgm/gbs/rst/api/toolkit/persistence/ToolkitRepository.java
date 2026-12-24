@@ -35,9 +35,18 @@ public interface ToolkitRepository extends JpaRepository<Toolkit, UUID> {
               and upper(person.id.ccgid) = upper(:ccgid)
               and occupancy.id.roleType = 'AGENT'
               and edge.id.parentPositionId = toolkit.supervisorPositionId
+              and edge.id.parentRoleType = 'SUPERVISOR'
               and scope.id.supervisorPositionId = edge.id.parentPositionId
               and scope.id.pl3Code = toolkit.primaryPl3Code
+              and person.center = toolkit.center
+              and daily.center = toolkit.center
+              and monthly.center = toolkit.center
+              and scope.id.center = toolkit.center
               and toolkit.deleted = false
+              and not exists (
+                  select 1 from CenterSource source
+                  where source.center = toolkit.center
+                    and source.sourceMode = 'MYHR_SKPI')
             order by toolkit.createdAt desc, toolkit.id asc
             """)
     List<Toolkit> findAvailableToAgent(@Param("ccgid") String ccgid);
@@ -66,9 +75,17 @@ public interface ToolkitRepository extends JpaRepository<Toolkit, UUID> {
               and seat.id.positionId = :positionId
               and seat.id.roleType = 'AGENT'
               and edge.id.parentPositionId = toolkit.supervisorPositionId
+              and edge.id.parentRoleType = 'SUPERVISOR'
               and scope.id.supervisorPositionId = edge.id.parentPositionId
               and scope.id.pl3Code = toolkit.primaryPl3Code
+              and daily.center = toolkit.center
+              and monthly.center = toolkit.center
+              and scope.id.center = toolkit.center
               and toolkit.deleted = false
+              and not exists (
+                  select 1 from CenterSource source
+                  where source.center = toolkit.center
+                    and source.sourceMode = 'MYHR_SKPI')
             order by toolkit.createdAt desc, toolkit.id asc
             """)
     List<Toolkit> findAvailableToAgentPosition(@Param("positionId") String positionId);
@@ -113,9 +130,10 @@ public interface ToolkitRepository extends JpaRepository<Toolkit, UUID> {
     List<Toolkit> findAvailableToMyHrAgent(@Param("ccgid") String ccgid);
 
     /**
-     * Toolkits a covered MyHR Agent position can use. The position must be occupied
-     * in the Toolkit Center, report to the Toolkit's Supervisor, and the process
-     * must still be in SKPI.
+     * Toolkits a covered MyHR Agent position can use, whether or not that seat is
+     * occupied. The position must report to the Toolkit's Supervisor, SKPI must
+     * still contain the process for the Toolkit Center, and the Agent position
+     * Center (from Position Report Country) must match the Toolkit Center.
      *
      * @param positionId covered AGENT position
      * @return toolkits
@@ -123,29 +141,27 @@ public interface ToolkitRepository extends JpaRepository<Toolkit, UUID> {
     @EntityGraph(attributePaths = "subtasks")
     @Query("""
             select distinct toolkit
-            from Toolkit toolkit, OrgPerson person, OrgSeat occupancy,
-                 OrgPositionParent edge, ProcessScope process,
-                 SourceSnapshot myhr, SourceSnapshot skpi, CenterSource source
-            where person.id.syncRunId = myhr.id
-              and occupancy.id.syncRunId = myhr.id
-              and occupancy.id.ccgid = person.id.ccgid
+            from Toolkit toolkit, OrgPosition seat, OrgPositionParent edge,
+                 ProcessScope process, SourceSnapshot myhr, SourceSnapshot skpi,
+                 CenterSource source
+            where seat.id.syncRunId = myhr.id
               and edge.id.syncRunId = myhr.id
-              and edge.id.positionId = occupancy.id.positionId
-              and edge.id.roleType = occupancy.id.roleType
+              and edge.id.positionId = seat.id.positionId
+              and edge.id.roleType = seat.id.roleType
               and process.id.syncRunId = skpi.id
               and myhr.kind = 'MYHR'
               and myhr.status = 'ACTIVE'
               and skpi.kind = 'SHARED_KPI'
               and skpi.status = 'ACTIVE'
-              and occupancy.id.positionId = :positionId
-              and occupancy.id.roleType = 'AGENT'
+              and seat.id.positionId = :positionId
+              and seat.id.roleType = 'AGENT'
               and edge.id.roleType = 'AGENT'
               and edge.id.parentPositionId = toolkit.supervisorPositionId
               and process.id.center = toolkit.center
               and process.id.pl3Code = toolkit.primaryPl3Code
-              and person.center = toolkit.center
               and source.center = toolkit.center
               and source.sourceMode = 'MYHR_SKPI'
+              and seat.center = toolkit.center
               and toolkit.deleted = false
             order by toolkit.createdAt desc, toolkit.id asc
             """)

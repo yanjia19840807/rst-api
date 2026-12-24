@@ -1,6 +1,7 @@
 package com.cmacgm.gbs.rst.api.security.api.dto;
 
 import java.util.List;
+import java.util.Set;
 import java.util.UUID;
 
 import com.cmacgm.gbs.rst.api.security.RstPrincipal;
@@ -103,7 +104,7 @@ public record CurrentUserResponse(
                 principal.displayName(),
                 principal.email(),
                 List.copyOf(principal.roles()),
-                List.copyOf(principal.scopes()),
+                scopesFor(sourceMode, principal.scopes()),
                 principal.center(),
                 sourceMode,
                 jobRole,
@@ -114,6 +115,16 @@ public record CurrentUserResponse(
                 coveredRoles,
                 principal.delegatedPositionId() == null ? null : delegatedOccupantName,
                 devOverrideEnabled);
+    }
+
+    /**
+     * Prefer the Center's data source over legacy token scopes that always said TIMESHEET.
+     */
+    private static List<String> scopesFor(String sourceMode, Set<String> principalScopes) {
+        if (sourceMode != null && !sourceMode.isBlank()) {
+            return List.of(sourceMode, "SELF");
+        }
+        return principalScopes == null ? List.of() : List.copyOf(principalScopes);
     }
 
     /**

@@ -1073,9 +1073,9 @@ class TmsSessionApiIntegrationTests {
             insertMyHrPerson(myHrRunId, "S01029104", "GBS PHILIPPINES");
             insertMyHrPerson(myHrRunId, "S01304979", "GBS PHILIPPINES");
             insertMyHrPerson(myHrRunId, "S00000001", "GBS PHILIPPINES");
-            insertMyHrSeat(myHrRunId, "S01029104", "271594", "SUPERVISOR");
-            insertMyHrSeat(myHrRunId, "S01304979", "178816", "AGENT");
-            insertMyHrSeat(myHrRunId, "S00000001", "178999", "AGENT");
+            insertMyHrSeat(myHrRunId, "S01029104", "271594", "SUPERVISOR", "GBS PHILIPPINES");
+            insertMyHrSeat(myHrRunId, "S01304979", "178816", "AGENT", "GBS PHILIPPINES");
+            insertMyHrSeat(myHrRunId, "S00000001", "178999", "AGENT", "GBS PHILIPPINES");
             insertMyHrEdge(myHrRunId, "178816", "AGENT", "271594", "SUPERVISOR");
             insertMyHrEdge(myHrRunId, "178999", "AGENT", "999999", "SUPERVISOR");
             insertProcess(skpiRunId, "GBS PHILIPPINES", "PL3-IN");
@@ -1114,6 +1114,88 @@ class TmsSessionApiIntegrationTests {
         }
     }
 
+    @Test
+    void coveredVacantMyHrAgentSeatCanSelectToolkit() throws Exception {
+        UUID toolkitId = UUID.fromString("10000000-0000-0000-0000-000000000094");
+        UUID subtaskId = UUID.fromString("20000000-0000-0000-0000-000000000094");
+        UUID myHrRunId = UUID.fromString("40000000-0000-0000-0000-000000000094");
+        UUID skpiRunId = UUID.fromString("40000000-0000-0000-0000-000000000095");
+        Instant now = Instant.parse("2026-08-05T01:00:00Z");
+        jdbcTemplate.update("delete from center_source where center = 'GBS PHILIPPINES'");
+        jdbcTemplate.update(
+                """
+                insert into center_source (center, source_mode, pending_org_ready, pending_kpi_ready)
+                values ('GBS PHILIPPINES', 'MYHR_SKPI', false, false)
+                """);
+        try {
+            insertToolkit(toolkitId, "271594", "GBS PHILIPPINES", "PL3-VACANT", now);
+            jdbcTemplate.update(
+                    """
+                    insert into toolkit_subtask
+                        (id, toolkit_id, name, display_order, enabled, is_deleted, version)
+                    values (?, ?, 'Manual match', 1, true, false, 0)
+                    """,
+                    subtaskId,
+                    toolkitId);
+            jdbcTemplate.update(
+                    """
+                    insert into source_snapshot
+                        (id, kind, center, sync_date, attempt_no, status, row_count, started_at, completed_at)
+                    values (?, 'MYHR', '', current_date, 1, 'ACTIVE', 1, ?, ?)
+                    """,
+                    myHrRunId,
+                    now,
+                    now);
+            jdbcTemplate.update(
+                    """
+                    insert into source_snapshot
+                        (id, kind, center, sync_date, attempt_no, status, row_count, started_at, completed_at)
+                    values (?, 'SHARED_KPI', '', current_date, 1, 'ACTIVE', 1, ?, ?)
+                    """,
+                    skpiRunId,
+                    now,
+                    now);
+            insertMyHrPerson(myHrRunId, "S01029104", "GBS PHILIPPINES");
+            insertMyHrSeat(myHrRunId, "S01029104", "271594", "SUPERVISOR", "GBS PHILIPPINES");
+            jdbcTemplate.update(
+                    """
+                    insert into org_position (source_snapshot_id, position_id, role_type, center)
+                    values (?, '178900', 'AGENT', 'GBS PHILIPPINES')
+                    """,
+                    myHrRunId);
+            insertMyHrEdge(myHrRunId, "178900", "AGENT", "271594", "SUPERVISOR");
+            insertProcess(skpiRunId, "GBS PHILIPPINES", "PL3-VACANT");
+            UUID coverId = insertMyHrPositionDelegation("COVER-MYHR", "178900", "GBS PHILIPPINES");
+
+            mockMvc.perform(get("/api/v1/toolkits")
+                            .header("X-Dev-Ccgid", "COVER-MYHR")
+                            .header("X-Dev-Role", "AGENT")
+                            .header("X-Rst-Delegation-Id", coverId.toString()))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.length()").value(1))
+                    .andExpect(jsonPath("$[0].id").value(toolkitId.toString()));
+
+            mockMvc.perform(post("/api/v1/tms/sessions")
+                            .header("X-Dev-Ccgid", "COVER-MYHR")
+                            .header("X-Dev-Role", "AGENT")
+                            .header("X-Rst-Delegation-Id", coverId.toString())
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("""
+                                    {
+                                      "toolkitId": "%s",
+                                      "subtaskId": "%s",
+                                      "processedVolume": 2,
+                                      "reference": "MYHR-VACANT"
+                                    }
+                                    """.formatted(toolkitId, subtaskId)))
+                    .andExpect(status().isCreated())
+                    .andExpect(jsonPath("$.status").value("running"))
+                    .andExpect(jsonPath("$.agentCcgid").value(nullValue()));
+        } finally {
+            jdbcTemplate.update("delete from center_source where center = 'GBS PHILIPPINES'");
+        }
+    }
+
     private void insertToolkit(
             UUID id, String supervisorPositionId, String center, String pl3Code, Instant createdAt) {
         jdbcTemplate.update(
@@ -1147,15 +1229,16 @@ class TmsSessionApiIntegrationTests {
                 center);
     }
 
-    private void insertMyHrSeat(UUID runId, String ccgid, String positionId, String roleType) {
+    private void insertMyHrSeat(UUID runId, String ccgid, String positionId, String roleType, String center) {
         jdbcTemplate.update(
                 """
-                insert into org_position (source_snapshot_id, position_id, role_type)
-                values (?, ?, ?)
+                insert into org_position (source_snapshot_id, position_id, role_type, center)
+                values (?, ?, ?, ?)
                 """,
                 runId,
                 positionId,
-                roleType);
+                roleType,
+                center);
         jdbcTemplate.update(
                 """
                 insert into org_seat (source_snapshot_id, ccgid, position_id, role_type)
@@ -1200,6 +1283,10 @@ class TmsSessionApiIntegrationTests {
     }
 
     private UUID insertPositionDelegation(String delegateCcgid, String positionId) {
+        return insertMyHrPositionDelegation(delegateCcgid, positionId, "GBS INDIA");
+    }
+
+    private UUID insertMyHrPositionDelegation(String delegateCcgid, String positionId, String center) {
         UUID id = UUID.randomUUID();
         jdbcTemplate.update(
                 """
@@ -1207,13 +1294,14 @@ class TmsSessionApiIntegrationTests {
                     (id, delegator_ccgid, delegator_name, delegate_ccgid, delegate_name,
                      delegator_roles, delegator_center, status, subject_position_id,
                      assigned_by_ccgid, assigned_by_name, created_at)
-                values (?, ?, ?, ?, ?, 'AGENT', 'GBS INDIA', 'ACTIVE', ?, ?, ?, ?)
+                values (?, ?, ?, ?, ?, 'AGENT', ?, 'ACTIVE', ?, ?, ?, ?)
                 """,
                 id,
                 positionId,
                 positionId,
                 delegateCcgid,
                 delegateCcgid,
+                center,
                 positionId,
                 "SUPERVISOR001",
                 "Test Supervisor",

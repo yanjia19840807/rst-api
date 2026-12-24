@@ -27,6 +27,7 @@ class MeControllerTests {
         when(devIdentity.getIfAvailable()).thenReturn(null);
         when(workforce.findActiveJobRole("S00000001")).thenReturn("Billing Clerk");
         when(workforce.heldPositionIds("S00000001")).thenReturn(List.of("701043"));
+        when(workforce.sourceMode("GBS INDIA")).thenReturn("MYHR_SKPI");
 
         MeController controller = new MeController(profiles, devIdentity, workforce);
         RstPrincipal principal = new RstPrincipal(
@@ -40,6 +41,8 @@ class MeControllerTests {
         var me = controller.me(principal);
         assertThat(me.jobRole()).isEqualTo("Billing Clerk");
         assertThat(me.positionIds()).containsExactly("701043");
+        assertThat(me.sourceMode()).isEqualTo("MYHR_SKPI");
+        assertThat(me.scopes()).containsExactly("MYHR_SKPI", "SELF");
     }
 
     @Test

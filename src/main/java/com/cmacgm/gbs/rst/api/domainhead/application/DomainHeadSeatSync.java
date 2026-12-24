@@ -194,7 +194,7 @@ public class DomainHeadSeatSync {
             seats.deleteDomainHeadSeats(target.snapshotId());
         }
         for (Map.Entry<String, Set<String>> entry : desired.entrySet()) {
-            ensurePosition(target.snapshotId(), entry.getKey());
+            ensurePosition(target.snapshotId(), entry.getKey(), target.center());
         }
         // Seat rows reference the position node. Flush the new node before the seat insert.
         positions.flush();
@@ -215,10 +215,10 @@ public class DomainHeadSeatSync {
         desired.computeIfAbsent(position, ignored -> new LinkedHashSet<>()).add(id);
     }
 
-    private void ensurePosition(UUID snapshotId, String positionId) {
+    private void ensurePosition(UUID snapshotId, String positionId, String center) {
         OrgPosition.Id id = new OrgPosition.Id(snapshotId, positionId, ROLE);
         if (positions.findById(id).isEmpty()) {
-            positions.save(OrgPosition.create(snapshotId, positionId, ROLE));
+            positions.save(OrgPosition.create(snapshotId, positionId, ROLE, center));
         }
     }
 

@@ -1,12 +1,15 @@
 package com.cmacgm.gbs.rst.api.timesheet.api;
 
 import java.time.LocalDate;
+import java.util.List;
 import java.util.UUID;
 
+import com.cmacgm.gbs.rst.api.common.error.ApiException;
 import com.cmacgm.gbs.rst.api.common.paging.PageResponse;
 import com.cmacgm.gbs.rst.api.timesheet.application.TimesheetSyncAdminService.FileDownload;
 import com.cmacgm.gbs.rst.api.security.RstPrincipal;
 import com.cmacgm.gbs.rst.api.security.SourceDataAccess;
+import com.cmacgm.gbs.rst.api.sourcedata.application.CenterSourceService;
 import com.cmacgm.gbs.rst.api.timesheet.application.TimesheetSnapshotBrowseService;
 import com.cmacgm.gbs.rst.api.timesheet.application.TimesheetSnapshotBrowseService.AssignmentView;
 import com.cmacgm.gbs.rst.api.timesheet.application.TimesheetSnapshotBrowseService.KpiView;
@@ -50,14 +53,20 @@ public class TimesheetSyncController {
 
     private final TimesheetSyncAdminService admin;
     private final TimesheetSnapshotBrowseService snapshots;
+    private final CenterSourceService centerSources;
 
     /**
      * @param admin monitor
      * @param snapshots ACTIVE computed tables
+     * @param centerSources center source mode
      */
-    public TimesheetSyncController(TimesheetSyncAdminService admin, TimesheetSnapshotBrowseService snapshots) {
+    public TimesheetSyncController(
+            TimesheetSyncAdminService admin,
+            TimesheetSnapshotBrowseService snapshots,
+            CenterSourceService centerSources) {
         this.admin = admin;
         this.snapshots = snapshots;
+        this.centerSources = centerSources;
     }
 
     @GetMapping
@@ -81,9 +90,15 @@ public class TimesheetSyncController {
     public SnapshotFilters tableFilters(@AuthenticationPrincipal RstPrincipal principal) {
         SnapshotFilters filters = snapshots.filters();
         if (!SourceDataAccess.centerScoped(principal)) {
-            return filters;
+            return new SnapshotFilters(
+                    filters.peopleCenters().stream().filter(centerSources::timesheetReadable).toList(),
+                    filters.scopeCenters().stream().filter(centerSources::timesheetReadable).toList(),
+                    filters.scopeDomains());
         }
         String own = SourceDataAccess.ownCenter(principal);
+        if (!centerSources.timesheetReadable(own)) {
+            return new SnapshotFilters(List.of(), List.of(), List.of());
+        }
         return new SnapshotFilters(
                 filters.peopleCenters().stream().filter(own::equals).toList(),
                 filters.scopeCenters().stream().filter(own::equals).toList(),
@@ -221,7 +236,14 @@ public class TimesheetSyncController {
         return admin.upload(file, principal);
     }
 
-    private static String center(RstPrincipal principal, String requested) {
-        return SourceDataAccess.visibleCenter(principal, requested);
+    private String center(RstPrincipal principal, String requested) {
+        String visible = SourceDataAccess.visibleCenter(principal, requested);
+        if (visible != null && !visible.isBlank() && !centerSources.timesheetReadable(visible)) {
+            throw new ApiException(
+                    HttpStatus.FORBIDDEN,
+                    "source-mode-mismatch",
+                    "This Center uses MyHR and SKPI. Timesheet Monthly is not read.");
+        }
+        return visible;
     }
 }

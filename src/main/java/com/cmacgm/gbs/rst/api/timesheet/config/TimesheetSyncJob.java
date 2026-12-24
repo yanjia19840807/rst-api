@@ -29,7 +29,7 @@ public class TimesheetSyncJob extends QuartzJobBean {
             CenterSourceService centerSources = app.getBean(CenterSourceService.class);
             log.info("Timesheet Quartz sync starting: kind={}", kind);
             var results = syncService.syncFromSharePoint(
-                    kind, false, centerSources.centersWith(CenterSource.TIMESHEET));
+                    kind, false, centerSources.readableCenters(CenterSource.TIMESHEET));
             for (var result : results) {
                 if ("ACTIVE".equals(result.status())) {
                     centerSources.noteKindSynced(

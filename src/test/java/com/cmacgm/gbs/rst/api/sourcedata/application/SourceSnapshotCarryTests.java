@@ -32,6 +32,7 @@ class SourceSnapshotCarryTests {
         SourceSnapshotCarry.addKeptOrg(
                 next,
                 Set.of("GBS INDIA"),
+                Set.of("GBS INDIA", "GBS LEBANON"),
                 List.of(
                         OrgPerson.create(previous, "S-OLD", null, "GBS INDIA", "Old India", null, null),
                         OrgPerson.create(previous, "S-KEEP", null, "GBS LEBANON", "Kept", null, null)),
@@ -64,6 +65,7 @@ class SourceSnapshotCarryTests {
         SourceSnapshotCarry.addKeptKpi(
                 next,
                 Set.of("GBS INDIA"),
+                Set.of("GBS INDIA", "GBS LEBANON"),
                 List.of(
                         ProcessScope.create(previous, "GBS INDIA", "P9", "Gone", "Domain", "L1", "L2"),
                         ProcessScope.create(previous, "GBS LEBANON", "P2", "Kept", "Domain", "L1", "L2")),
@@ -74,5 +76,27 @@ class SourceSnapshotCarryTests {
 
         assertThat(processes).extracting(ProcessScope::getCenter).containsExactly("GBS INDIA", "GBS LEBANON");
         assertThat(lines).extracting(CenterDeliveryHc::getCenter).containsExactly("GBS INDIA", "GBS LEBANON");
+    }
+
+    @Test
+    void timesheetCenterIsNotCarriedOnTheSkpiSnapshot() {
+        UUID previous = UUID.randomUUID();
+        UUID next = UUID.randomUUID();
+        List<ProcessScope> processes = new ArrayList<>();
+        processes.add(ProcessScope.create(next, "GBS INDIA", "P1", "Process", "Domain", "L1", "L2"));
+        List<CenterDeliveryHc> lines = new ArrayList<>();
+
+        SourceSnapshotCarry.addKeptKpi(
+                next,
+                Set.of("GBS INDIA"),
+                Set.of("GBS INDIA"),
+                List.of(ProcessScope.create(previous, "GBS CHINA", "P2", "Timesheet leftover", "Domain", "L1", "L2")),
+                List.of(CenterDeliveryHc.create(
+                        previous, "GBS CHINA", "P2", "CMA", "SITE2", "CN", BigDecimal.TEN)),
+                processes,
+                lines);
+
+        assertThat(processes).extracting(ProcessScope::getCenter).containsExactly("GBS INDIA");
+        assertThat(lines).isEmpty();
     }
 }

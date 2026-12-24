@@ -135,6 +135,7 @@ public interface MonthlyScopeRepository extends JpaRepository<MonthlyScope, Mont
               and upper(p.id.ccgid) = upper(:ccgid)
               and pos.id.roleType = 'AGENT'
               and edge.id.parentPositionId = :positionId
+              and edge.id.parentRoleType = 'SUPERVISOR'
               and s.id.supervisorPositionId = edge.id.parentPositionId
               and s.id.pl3Code = :pl3Code
               and daily.center = monthly.center
@@ -175,6 +176,7 @@ public interface MonthlyScopeRepository extends JpaRepository<MonthlyScope, Mont
               and pos.id.positionId = :agentPositionId
               and pos.id.roleType = 'AGENT'
               and edge.id.parentPositionId = :positionId
+              and edge.id.parentRoleType = 'SUPERVISOR'
               and s.id.supervisorPositionId = edge.id.parentPositionId
               and s.id.pl3Code = :pl3Code
               and daily.center = monthly.center

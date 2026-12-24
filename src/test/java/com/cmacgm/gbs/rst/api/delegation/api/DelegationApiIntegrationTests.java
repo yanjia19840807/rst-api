@@ -423,6 +423,7 @@ class DelegationApiIntegrationTests {
         insertParent("POS-SUP-001", "SUPERVISOR", "POS-SRM-001", "SR_MANAGER");
         insertParent("POS-SUP-003", "SUPERVISOR", "POS-SRM-001", "SR_MANAGER");
         insertParent("POS-SRM-001", "SR_MANAGER", "POS-DH-001", "DOMAIN_HEAD");
+        insertPosition("POS-VACANT-SUP", "SUPERVISOR");
 
         String supervisorPositions = mockMvc.perform(get("/api/v1/delegations/assignments")
                         .header("X-Dev-Ccgid", "SUPERVISOR001")
@@ -474,7 +475,8 @@ class DelegationApiIntegrationTests {
                         "POS-DH-001",
                         "POS-AGT-010",
                         "POS-AGT-011",
-                        "POS-AGT-012");
+                        "POS-AGT-012",
+                        "POS-VACANT-SUP");
 
         String headPeople = mockMvc.perform(get("/api/v1/delegations/candidates")
                         .header("X-Dev-Ccgid", "DH001")

@@ -1,7 +1,6 @@
 package com.cmacgm.gbs.rst.api.workforce;
 
 import java.math.BigDecimal;
-import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Comparator;
@@ -103,22 +102,17 @@ public class MyHrWorkforceSource {
 
     /**
      * @param positionId position or CCGID
-     * @return true when the position is on the active MyHR snapshot, or the person belongs to a MyHR center
+     * @return true when the position Center is a MyHR Center. Timesheet Centers never qualify.
      */
     public boolean servesPosition(String positionId) {
         if (positionId == null || positionId.isBlank()) {
             return false;
         }
         String key = positionId.trim();
-        if (!positions.findActiveMyHrByPositionId(key).isEmpty()) {
+        if (serves(key)) {
             return true;
         }
-        for (OrgPerson person : people.findActiveMyHrByPositionId(key)) {
-            if (myHrCenter(person.getCenter())) {
-                return true;
-            }
-        }
-        return serves(key);
+        return centerOfAnchoredPosition(key) != null;
     }
 
     /**
@@ -350,34 +344,9 @@ public class MyHrWorkforceSource {
             return Set.of();
         }
         Set<String> served = new LinkedHashSet<>();
-        for (OrgPosition position : positions.findActiveMyHrByPositionIdIn(ids)) {
-            if (position.getPositionId() != null) {
-                served.add(position.getPositionId());
-            }
-        }
-        List<String> remaining = ids.stream().filter(id -> !served.contains(id)).toList();
-        if (!remaining.isEmpty()) {
-            List<OrgSeat> seatRows = seats.findActiveMyHrByPositionIdIn(remaining);
-            Map<String, OrgPerson> peopleOnSeats = indexedPeople(seatRows.stream().map(OrgSeat::getCcgid).toList());
-            for (OrgSeat seat : seatRows) {
-                OrgPerson person = peopleOnSeats.get(upper(seat.getCcgid()));
-                if (person != null && myHrCenter(person.getCenter()) && seat.getPositionId() != null) {
-                    served.add(seat.getPositionId());
-                }
-            }
-        }
-        List<String> unresolved = ids.stream().filter(id -> !served.contains(id)).toList();
-        if (!unresolved.isEmpty()) {
-            for (OrgPerson person : people.findMyHrByCcgidIn(unresolved.stream().map(this::upper).toList())) {
-                if (!myHrCenter(person.getCenter())) {
-                    continue;
-                }
-                String ccgid = upper(person.getCcgid());
-                for (String positionId : unresolved) {
-                    if (ccgid.equals(upper(positionId))) {
-                        served.add(positionId);
-                    }
-                }
+        for (String id : ids) {
+            if (servesPosition(id)) {
+                served.add(id);
             }
         }
         return served;
@@ -509,8 +478,8 @@ public class MyHrWorkforceSource {
     }
 
     /**
-     * Every position in this Center. Occupied seats of any role are included, then
-     * every ancestor above them. Other centers' positions stay out.
+     * Every position in this Center, including vacant seats. Center comes from
+     * Position Report Country, not from who currently occupies the seat.
      *
      * @param center GBS center
      * @return position ids
@@ -520,28 +489,7 @@ public class MyHrWorkforceSource {
         if (canonical == null) {
             return List.of();
         }
-        LinkedHashSet<String> ids = new LinkedHashSet<>(seats.findActiveMyHrPositionIdsByCenter(canonical));
-        if (ids.isEmpty()) {
-            return List.of();
-        }
-        Map<String, List<String>> parentsByChild = new HashMap<>();
-        for (OrgPositionParent edge : parents.findActiveMyHrEdges()) {
-            if (edge.getPositionId() == null || edge.getParentPositionId() == null) {
-                continue;
-            }
-            parentsByChild.computeIfAbsent(edge.getPositionId(), ignored -> new ArrayList<>())
-                    .add(edge.getParentPositionId());
-        }
-        ArrayDeque<String> pending = new ArrayDeque<>(ids);
-        while (!pending.isEmpty()) {
-            String child = pending.removeFirst();
-            for (String parent : parentsByChild.getOrDefault(child, List.of())) {
-                if (parent != null && !parent.isBlank() && ids.add(parent)) {
-                    pending.add(parent);
-                }
-            }
-        }
-        return ids.stream().sorted().toList();
+        return positions.findActiveMyHrPositionIdsInCenter(canonical);
     }
 
     /**
@@ -639,12 +587,12 @@ public class MyHrWorkforceSource {
     /**
      * @param center GBS center
      * @param positionId position
-     * @return true when the position is occupied in that Center
+     * @return true when the position belongs to that Center
      */
     public boolean positionInCenter(String center, String positionId) {
         String canonical = canonical(center);
         return canonical != null && positionId != null && !positionId.isBlank()
-                && seats.existsActiveMyHrPositionInCenter(positionId.trim(), canonical);
+                && positionAnchoredInCenter(positionId.trim(), canonical);
     }
 
     /**
@@ -673,6 +621,9 @@ public class MyHrWorkforceSource {
     }
 
     /**
+     * SKPI processes for a Supervisor position. The seat may be vacant; Center comes
+     * from the position's mapped Position Report Country.
+     *
      * @param supervisorPositionId supervisor position
      * @return SKPI processes of the position's Center
      */
@@ -681,16 +632,10 @@ public class MyHrWorkforceSource {
             return List.of();
         }
         String positionId = supervisorPositionId.trim();
-        boolean supervisor = seats.findActiveMyHrByPositionId(positionId).stream()
-                .anyMatch(seat -> "SUPERVISOR".equals(seat.getRoleType()));
-        if (!supervisor) {
+        if (!isSupervisorPosition(positionId)) {
             return List.of();
         }
-        String center = people.findActiveMyHrByPositionId(positionId).stream()
-                .map(OrgPerson::getCenter)
-                .filter(this::myHrCenter)
-                .findFirst()
-                .orElse(null);
+        String center = centerOfAnchoredPosition(positionId);
         if (center == null) {
             return List.of();
         }
@@ -713,22 +658,40 @@ public class MyHrWorkforceSource {
     }
 
     /**
+     * Whether SKPI still lists the process. Seat occupancy is ignored so Agent
+     * availability stays aligned with {@link #agentCanUse}.
+     *
+     * @param pl3Code process
+     * @param center GBS center
+     * @return true when ACTIVE SKPI has the process
+     */
+    public boolean processInScope(String pl3Code, String center) {
+        String canonical = canonical(center);
+        if (canonical == null || pl3Code == null || pl3Code.isBlank()) {
+            return false;
+        }
+        return processes.existsActiveShared(canonical, pl3Code.trim());
+    }
+
+    /**
+     * Whether this Supervisor position can use the process in the Center. Occupancy
+     * is not required (aligned with Timesheet Monthly scope and covered vacant seats).
+     *
      * @param positionId supervisor position
      * @param pl3Code process
      * @param center GBS center
-     * @return true when the position is a Supervisor seat in the Center and SKPI has the process
+     * @return true when the Supervisor node belongs to the Center and SKPI has the process
      */
     public boolean positionHasScope(String positionId, String pl3Code, String center) {
         String canonical = canonical(center);
         if (canonical == null || positionId == null || positionId.isBlank() || pl3Code == null) {
             return false;
         }
-        if (!processes.existsActiveShared(canonical, pl3Code)) {
+        if (!processInScope(pl3Code, canonical)) {
             return false;
         }
-        return seats.findActiveMyHrByPositionId(positionId.trim()).stream()
-                .filter(seat -> "SUPERVISOR".equals(seat.getRoleType()))
-                .anyMatch(seat -> personInCenter(seat.getCcgid(), canonical));
+        String id = positionId.trim();
+        return isSupervisorPosition(id) && positionAnchoredInCenter(id, canonical);
     }
 
     /**
@@ -787,24 +750,40 @@ public class MyHrWorkforceSource {
     }
 
     /**
+     * Covered Agent position may be vacant. Same rule as Timesheet: reporting line
+     * plus process in scope; Center comes from an occupied Agent seat there, or from
+     * the Supervisor seat in that Center when the Agent seat is empty.
+     *
      * @param agentPositionId covered Agent position
      * @param supervisorPositionId toolkit supervisor position
      * @param pl3Code toolkit process
      * @param center GBS center
-     * @return true when that position reports to the Supervisor and SKPI still has the process
+     * @return true when that position can use the Toolkit
      */
     public boolean agentPositionCanUse(
             String agentPositionId, String supervisorPositionId, String pl3Code, String center) {
         String canonical = canonical(center);
         if (canonical == null || agentPositionId == null || agentPositionId.isBlank()
-                || supervisorPositionId == null || pl3Code == null
-                || !processes.existsActiveShared(canonical, pl3Code)
-                || !seats.existsActiveMyHrPositionInCenter(agentPositionId.trim(), canonical)) {
+                || supervisorPositionId == null || supervisorPositionId.isBlank()
+                || pl3Code == null
+                || !processes.existsActiveShared(canonical, pl3Code)) {
             return false;
         }
-        return parents.findMyHrByPositionId(agentPositionId.trim()).stream()
+        String agentPosition = agentPositionId.trim();
+        String supervisorPosition = supervisorPositionId.trim();
+        boolean agentSeat = positions.findActiveMyHrByPositionId(agentPosition).stream()
+                .anyMatch(position -> "AGENT".equals(position.getRoleType()));
+        if (!agentSeat) {
+            return false;
+        }
+        boolean reports = parents.findMyHrByPositionId(agentPosition).stream()
                 .anyMatch(edge -> "AGENT".equals(edge.getRoleType())
-                        && supervisorPositionId.trim().equals(edge.getParentPositionId()));
+                        && supervisorPosition.equals(edge.getParentPositionId()));
+        if (!reports) {
+            return false;
+        }
+        return positionAnchoredInCenter(agentPosition, canonical)
+                && positionAnchoredInCenter(supervisorPosition, canonical);
     }
 
     /**
@@ -979,6 +958,32 @@ public class MyHrWorkforceSource {
                 .reduce((left, right) -> left + ", " + right)
                 .orElse(first.getName());
         return new Occupant(key, first.getCcgid(), names);
+    }
+
+    private boolean isSupervisorPosition(String positionId) {
+        return positions.findActiveMyHrByPositionId(positionId).stream()
+                .anyMatch(position -> "SUPERVISOR".equals(position.getRoleType()));
+    }
+
+    /**
+     * Center stored on the MyHR position (mapped Position Report Country).
+     */
+    private String centerOfAnchoredPosition(String positionId) {
+        return positions.findActiveMyHrByPositionId(positionId).stream()
+                .map(OrgPosition::getCenter)
+                .filter(this::myHrCenter)
+                .map(this::canonical)
+                .findFirst()
+                .orElse(null);
+    }
+
+    /**
+     * Position belongs to the Center when its stored Center matches.
+     */
+    private boolean positionAnchoredInCenter(String positionId, String center) {
+        String canonical = canonical(center);
+        return canonical != null && positions.findActiveMyHrByPositionId(positionId).stream()
+                .anyMatch(position -> canonical.equals(canonical(position.getCenter())));
     }
 
     private OrgPerson servedPerson(String ccgid) {

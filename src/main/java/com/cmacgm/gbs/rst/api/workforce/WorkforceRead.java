@@ -28,9 +28,9 @@ import org.springframework.transaction.annotation.Transactional;
 /**
  * Routes org and Delivery HC reads by the Center's data source.
  * Timesheet centers stay on Daily and Monthly. MyHR centers use MyHR seats and SKPI.
- * A position on a Timesheet center's Daily is never read from MyHR, even when the
- * same position id also exists on the MyHR snapshot. A person who still has an old
- * Daily row follows the Center's current source.
+ * The two sources never mix for one Center: a Timesheet Center is never read from
+ * MyHR/SKPI, and a MyHR Center is never read from Daily/Monthly (including residual
+ * Daily rows after a source switch).
  */
 @Service
 @Transactional(readOnly = true)
@@ -77,11 +77,52 @@ public class WorkforceRead {
 
     /**
      * @param ccgid identity
+     * @return true when the person is served by MyHR for a MyHR Center
+     */
+    public boolean usesMyHr(String ccgid) {
+        return myHr.serves(ccgid);
+    }
+
+    /**
+     * @param ccgid identity
+     * @return true when the person may be read from Timesheet (not a MyHR person, and
+     *         not a residual Daily row for a Center that is now MyHR)
+     */
+    public boolean usesTimesheet(String ccgid) {
+        return !myHr.serves(ccgid) && !residualDailyInMyHrCenter(ccgid);
+    }
+
+    /**
+     * @param positionId position
+     * @return true when the position is anchored in a MyHR Center
+     */
+    public boolean positionUsesMyHr(String positionId) {
+        return positionId != null
+                && !positionId.isBlank()
+                && myHr.servesPosition(positionId.trim());
+    }
+
+    /**
+     * @param positionId position
+     * @return true when the position sits on a Timesheet Center's Daily
+     */
+    public boolean positionUsesTimesheet(String positionId) {
+        if (positionId == null || positionId.isBlank()) {
+            return false;
+        }
+        return timesheetOwned(List.of(positionId.trim())).contains(positionId.trim());
+    }
+
+    /**
+     * @param ccgid identity
      * @return occupied product seat from the Center's current source
      */
     public Optional<ProductSeat> findActiveProductSeat(String ccgid) {
         if (myHr.serves(ccgid)) {
             return myHr.productSeat(ccgid);
+        }
+        if (residualDailyInMyHrCenter(ccgid)) {
+            return Optional.empty();
         }
         return timesheet.findActiveProductSeat(ccgid).filter(seat -> !myHrCenter(seat.center()));
     }
@@ -120,6 +161,9 @@ public class WorkforceRead {
         if (myHr.serves(ccgid)) {
             return myHr.displayName(ccgid);
         }
+        if (residualDailyInMyHrCenter(ccgid)) {
+            return ccgid == null ? null : ccgid.trim();
+        }
         return timesheet.displayNameByCcgid(ccgid);
     }
 
@@ -130,6 +174,9 @@ public class WorkforceRead {
     public Optional<String> findDisplayName(String ccgid) {
         if (myHr.serves(ccgid)) {
             return myHr.findDisplayName(ccgid);
+        }
+        if (residualDailyInMyHrCenter(ccgid)) {
+            return Optional.empty();
         }
         return timesheet.findDisplayName(ccgid);
     }
@@ -153,6 +200,9 @@ public class WorkforceRead {
         if (myHr.serves(ccgid)) {
             return myHr.jobRole(ccgid);
         }
+        if (residualDailyInMyHrCenter(ccgid)) {
+            return null;
+        }
         return timesheet.findActiveJobRole(ccgid);
     }
 
@@ -165,7 +215,7 @@ public class WorkforceRead {
         if (myHrCenter(center)) {
             return myHr.occupantInCenter(center, key);
         }
-        return timesheet.occupant(key);
+        return timesheet.occupantInCenter(center, key);
     }
 
     /**
@@ -183,7 +233,7 @@ public class WorkforceRead {
         if (myHr.servesPosition(id)) {
             return myHr.occupant(id);
         }
-        return timesheet.occupant(id);
+        return null;
     }
 
     /**
@@ -237,7 +287,7 @@ public class WorkforceRead {
         if (myHr.servesPosition(id)) {
             return myHr.parentPositionId(id);
         }
-        return timesheet.parentPositionId(id);
+        return null;
     }
 
     /**
@@ -248,6 +298,9 @@ public class WorkforceRead {
     public List<String> positionsForRole(String ccgid, String roleType) {
         if (myHr.serves(ccgid)) {
             return myHr.positionsForRole(ccgid, roleType);
+        }
+        if (residualDailyInMyHrCenter(ccgid)) {
+            return List.of();
         }
         return timesheet.positionsForRole(ccgid, roleType);
     }
@@ -267,7 +320,7 @@ public class WorkforceRead {
         if (myHr.servesPosition(id)) {
             return myHr.roleTypesOfPosition(id);
         }
-        return timesheet.roleTypesOfPosition(id);
+        return List.of();
     }
 
     /**
@@ -315,6 +368,9 @@ public class WorkforceRead {
         if (myHr.serves(ccgid)) {
             return myHr.heldPositionIds(ccgid);
         }
+        if (residualDailyInMyHrCenter(ccgid)) {
+            return List.of();
+        }
         return timesheet.heldPositionIds(ccgid);
     }
 
@@ -326,6 +382,9 @@ public class WorkforceRead {
     public List<String> descendantPositionIds(String ccgid, Set<String> roleTypes) {
         if (myHr.serves(ccgid)) {
             return myHr.descendantPositionIds(ccgid, roleTypes);
+        }
+        if (residualDailyInMyHrCenter(ccgid)) {
+            return List.of();
         }
         return timesheet.descendantPositionIds(ccgid, roleTypes);
     }
@@ -496,6 +555,9 @@ public class WorkforceRead {
         if (myHr.serves(supervisorCcgid)) {
             return myHr.supervisorHierarchy(supervisorCcgid);
         }
+        if (residualDailyInMyHrCenter(supervisorCcgid)) {
+            return List.of();
+        }
         return timesheet.supervisorHierarchy(supervisorCcgid).stream()
                 .filter(item -> !myHrCenter(item.center()))
                 .toList();
@@ -518,9 +580,7 @@ public class WorkforceRead {
         if (myHr.servesPosition(id)) {
             return myHr.hierarchyForPosition(id);
         }
-        return timesheet.hierarchyForPosition(id).stream()
-                .filter(item -> !myHrCenter(item.center()))
-                .toList();
+        return List.of();
     }
 
     /**
@@ -539,7 +599,8 @@ public class WorkforceRead {
     /**
      * Agents who can currently use a Toolkit for this Supervisor position and PL3.
      * Timesheet centers use Daily reporting plus Monthly scope. MyHR centers use
-     * MyHR reporting plus SKPI process presence.
+     * MyHR reporting plus SKPI process presence. Process presence does not require
+     * the Supervisor seat to be occupied (aligned with {@link #agentCanUse}).
      *
      * @param supervisorPositionId toolkit supervisor position
      * @param pl3Code process
@@ -552,11 +613,14 @@ public class WorkforceRead {
         String sourceMode = canonical == null
                 ? CenterSource.TIMESHEET
                 : centerSources.sourceMode(canonical);
+        boolean useMyHr = canonical != null && myHrCenter(canonical);
         boolean processInScope = canonical != null
-                && positionHasScope(supervisorPositionId, pl3Code, canonical);
+                && (useMyHr
+                        ? myHr.processInScope(pl3Code, canonical)
+                        : timesheet.positionHasScope(supervisorPositionId, pl3Code, canonical));
         List<ScopeAgent> agents = List.of();
         if (processInScope) {
-            agents = myHrCenter(canonical)
+            agents = useMyHr
                     ? myHr.agentsReportingTo(supervisorPositionId, canonical)
                     : timesheet.agentsReportingTo(supervisorPositionId, canonical);
         }
@@ -687,8 +751,9 @@ public class WorkforceRead {
     }
 
     /**
-     * Positions on a Timesheet center's current Daily stay on Daily. Other
-     * positions that MyHR serves stay on MyHR and are not read from Daily.
+     * Positions on a Timesheet center's current Daily stay on Daily. Positions
+     * anchored in a MyHR Center stay on MyHR. Unowned ids are dropped — never
+     * fall through to the other source.
      */
     private SourceSplit split(Collection<String> positionIds) {
         List<String> ids = normalizeIds(positionIds);
@@ -703,24 +768,32 @@ public class WorkforceRead {
                 timesheetIds.add(id);
             } else if (myHr.servesPosition(id)) {
                 myHrIds.add(id);
-            } else {
-                timesheetIds.add(id);
             }
         }
         return new SourceSplit(List.copyOf(timesheetIds), List.copyOf(myHrIds));
     }
 
     private Set<String> timesheetOwned(List<String> positionIds) {
-        List<String> centers = centerSources.list().stream()
-                .map(CenterSource::getCenter)
-                .filter(center -> center != null && !center.isBlank() && !myHrCenter(center))
-                .distinct()
-                .toList();
-        if (centers.isEmpty() || positionIds.isEmpty()) {
+        if (positionIds == null || positionIds.isEmpty()) {
             return Set.of();
         }
-        Set<String> owned = timesheet.positionIdsInCenters(centers, positionIds);
+        Set<String> owned = timesheet.dailyPositionIdsOutside(
+                positionIds, centerSources.centersWith(CenterSource.MYHR_SKPI));
         return owned == null ? Set.of() : owned;
+    }
+
+    /**
+     * Residual Daily person whose Center has already switched to MyHR — ignore Daily.
+     */
+    private boolean residualDailyInMyHrCenter(String ccgid) {
+        if (ccgid == null || ccgid.isBlank()) {
+            return false;
+        }
+        Optional<OrgPerson> person = timesheet.findActivePerson(ccgid);
+        if (person == null || person.isEmpty()) {
+            return false;
+        }
+        return myHrCenter(person.get().getCenter());
     }
 
     private record SourceSplit(List<String> timesheetIds, List<String> myHrIds) {

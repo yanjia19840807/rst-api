@@ -169,6 +169,29 @@ class SourceImportCalculatorTests {
                         "SUP:SUPERVISOR>SR:SR_MANAGER",
                         "DH:>TOP:",
                         "VACANT:>DH:");
+        assertThat(result.positions()).allMatch(position -> "GBS PHILIPPINES".equals(position.getCenter())
+                || "CHN".equals(position.getPositionId()));
+    }
+
+    @Test
+    void myHrStoresVacantAgentWithPositionCenterAndSupervisorEdge() {
+        MyHrOrgCalculator.Result result = myHr.compute(RUN, List.of(
+                person(2, "P2", "S2", "Active", "PHL-Philippines", "SUP", "2", LocalDate.of(2026, 3, 1)),
+                person(3, "P3", "S3", "Active", "PHL-Philippines", "SR", "4", LocalDate.of(2026, 3, 1)),
+                person(4, "P1", "S1", "Active", "PHL-Philippines", "A1", "0", LocalDate.of(2026, 3, 1))),
+                List.of(
+                        new PositionRow(2, "A1", "A", "SUP", "Philippines"),
+                        new PositionRow(3, "A-VACANT", "A", "SUP", "Philippines"),
+                        new PositionRow(4, "SUP", "A", "SR", "Philippines"),
+                        new PositionRow(5, "SR", "A", null, "Philippines")),
+                MYHR,
+                NOW);
+
+        assertThat(result.positions()).extracting(OrgPosition::getPositionId, OrgPosition::getRoleType, OrgPosition::getCenter)
+                .contains(org.assertj.core.groups.Tuple.tuple("A-VACANT", "AGENT", "GBS PHILIPPINES"));
+        assertThat(result.parents()).extracting(
+                        edge -> edge.getPositionId() + ":" + edge.getRoleType() + ">" + edge.getParentPositionId())
+                .contains("A-VACANT:AGENT>SUP");
     }
 
     @Test
@@ -194,6 +217,8 @@ class SourceImportCalculatorTests {
                 kpi(6, "BEIRUT", "Standard Bookings", "CMA CGM", "Lebanon", "nope", "Finance"),
                 kpi(7, "BEIRUT", "Closed Bookings", "CMA CGM", "Lebanon", "3", "Finance"),
                 kpi(8, "BEIRUT", "Supplier Qualification - Loi Sapin 2", "ANL", "France", "1",
+                        "Procurement"),
+                kpi(9, "BEIRUT", "Supplier Qualification - Loi Sapin 2", "ANL", "France", "1",
                         "Shipping Ops, Log & Interm")),
                 sites,
                 MYHR,
@@ -209,9 +234,10 @@ class SourceImportCalculatorTests {
                         new BigDecimal("3.500000"), "CMA CGM", "CHINA"));
         assertThat(result.processes()).filteredOn(process -> "4507".equals(process.getPl3Code()))
                 .extracting(process -> process.getDomain())
-                .containsExactly("Shipping Ops, Log & Interm");
+                .containsExactly("Procurement");
         assertThat(result.issues()).extracting(SourceIssue::getCode)
-                .containsExactly("UNMAPPED_SITE", "INVALID_HC", "MISSING_FIELD");
+                .containsExactly(
+                        "UNMAPPED_SITE", "INVALID_HC", "MISSING_FIELD", "MISSING_FIELD");
         assertThat(SharedKpiCalculator.periodError(List.of(
                 kpi(2, "Chennai-1", "Standard Bookings", "CMA CGM", "China", "1.5", "FINANCE"))))
                 .isNull();

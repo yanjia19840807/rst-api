@@ -37,16 +37,21 @@ public final class GbsProcessCatalog {
 
     private final Set<String> rstYesPl3Codes;
     private final Map<String, NameHit> names;
+    private final Map<String, NameHit> byDomainAndName;
     private final Map<String, String> domains;
 
     private GbsProcessCatalog(Set<String> rstYesPl3Codes) {
-        this(rstYesPl3Codes, Map.of(), Map.of());
+        this(rstYesPl3Codes, Map.of(), Map.of(), Map.of());
     }
 
     private GbsProcessCatalog(
-            Set<String> rstYesPl3Codes, Map<String, NameHit> names, Map<String, String> domains) {
+            Set<String> rstYesPl3Codes,
+            Map<String, NameHit> names,
+            Map<String, NameHit> byDomainAndName,
+            Map<String, String> domains) {
         this.rstYesPl3Codes = Collections.unmodifiableSet(new LinkedHashSet<>(rstYesPl3Codes));
         this.names = Collections.unmodifiableMap(new LinkedHashMap<>(names));
+        this.byDomainAndName = Collections.unmodifiableMap(new LinkedHashMap<>(byDomainAndName));
         this.domains = Collections.unmodifiableMap(new LinkedHashMap<>(domains));
     }
 
@@ -108,6 +113,7 @@ public final class GbsProcessCatalog {
             String domainHeader = optionalHeader(parser, HEADER_DOMAIN);
             Set<String> codes = new LinkedHashSet<>();
             Map<String, NameHit> names = new LinkedHashMap<>();
+            Map<String, NameHit> byDomainAndName = new LinkedHashMap<>();
             Map<String, String> domains = new LinkedHashMap<>();
             for (CSVRecord record : parser) {
                 rememberDomain(domains, text(record, domainHeader));
@@ -120,13 +126,14 @@ public final class GbsProcessCatalog {
                 }
                 rememberLevel3(
                         names,
+                        byDomainAndName,
                         id,
                         text(record, level3Header),
                         text(record, domainHeader),
                         text(record, level1Header),
                         text(record, level2Header));
             }
-            return new GbsProcessCatalog(codes, names, domains);
+            return new GbsProcessCatalog(codes, names, byDomainAndName, domains);
         } catch (ApiException ex) {
             throw ex;
         } catch (IOException | IllegalArgumentException ex) {
@@ -149,6 +156,7 @@ public final class GbsProcessCatalog {
         }
         Set<String> codes = new LinkedHashSet<>();
         Map<String, NameHit> names = new LinkedHashMap<>();
+        Map<String, NameHit> byDomainAndName = new LinkedHashMap<>();
         Map<String, String> domains = new LinkedHashMap<>();
         boolean sawApplicability = false;
         boolean sawId = false;
@@ -175,6 +183,7 @@ public final class GbsProcessCatalog {
             }
             rememberLevel3(
                     names,
+                    byDomainAndName,
                     id,
                     clean(stringValue(fieldValue(row, HEADER_LEVEL_3))),
                     domain,
@@ -187,7 +196,7 @@ public final class GbsProcessCatalog {
         if (!rows.isEmpty() && !sawId) {
             throw conflict("Missing GBS Process field: " + HEADER_ID);
         }
-        return new GbsProcessCatalog(codes, names, domains);
+        return new GbsProcessCatalog(codes, names, byDomainAndName, domains);
     }
 
     /**
@@ -345,19 +354,16 @@ public final class GbsProcessCatalog {
     }
 
     /**
-     * Resolves one RST-applicable Level 3 by name. Matching ignores case and
-     * repeated spaces. Two Yes rows with the same name and different ids are
-     * ambiguous and return empty.
+     * Resolves one RST-applicable Level 3 by name only. Prefer
+     * {@link #level3ByDomainAndName(String, String)} for SKPI rows that carry a
+     * domain. Matching ignores case and repeated spaces. Two Yes rows with the
+     * same name and different ids are ambiguous and return empty.
      *
      * @param name SKPI process name
      * @return the single match
      */
     public Optional<Level3> level3ByName(String name) {
-        NameHit hit = names.get(nameKey(name));
-        if (hit == null || hit.ambiguous || hit.value == null) {
-            return Optional.empty();
-        }
-        return Optional.of(hit.value);
+        return hitValue(names.get(nameKey(name)));
     }
 
     /**
@@ -367,6 +373,41 @@ public final class GbsProcessCatalog {
     public boolean level3Ambiguous(String name) {
         NameHit hit = names.get(nameKey(name));
         return hit != null && hit.ambiguous;
+    }
+
+    /**
+     * Resolves one RST-applicable Level 3 by catalog domain and Level 3 name.
+     * Domain spelling is normalized like {@link #canonicalDomain(String)}.
+     * Matching ignores case and repeated spaces on both fields.
+     *
+     * @param domain SKPI or catalog domain
+     * @param name SKPI process (Level 3) name
+     * @return the single match
+     */
+    public Optional<Level3> level3ByDomainAndName(String domain, String name) {
+        return hitValue(byDomainAndName.get(domainNameKey(resolveDomainKey(domain), name)));
+    }
+
+    /**
+     * @param domain SKPI or catalog domain
+     * @param name SKPI process name
+     * @return true when more than one RST-applicable id shares domain + name
+     */
+    public boolean level3Ambiguous(String domain, String name) {
+        NameHit hit = byDomainAndName.get(domainNameKey(resolveDomainKey(domain), name));
+        return hit != null && hit.ambiguous;
+    }
+
+    private String resolveDomainKey(String domain) {
+        String canonical = canonicalDomain(domain);
+        return nameKey(canonical == null ? domain : canonical);
+    }
+
+    private static Optional<Level3> hitValue(NameHit hit) {
+        if (hit == null || hit.ambiguous || hit.value == null) {
+            return Optional.empty();
+        }
+        return Optional.of(hit.value);
     }
 
     /**
@@ -391,6 +432,7 @@ public final class GbsProcessCatalog {
 
     private static void rememberLevel3(
             Map<String, NameHit> names,
+            Map<String, NameHit> byDomainAndName,
             String id,
             String level3,
             String domain,
@@ -399,16 +441,33 @@ public final class GbsProcessCatalog {
         if (id == null || level3 == null) {
             return;
         }
-        String key = nameKey(level3);
         Level3 entry = new Level3(id, level3, domain == null ? "" : domain, pl1 == null ? "" : pl1, pl2 == null ? "" : pl2);
-        NameHit existing = names.get(key);
-        if (existing == null) {
-            names.put(key, NameHit.one(entry));
+        putHit(names, nameKey(level3), entry);
+        if (domain != null) {
+            putHit(byDomainAndName, domainNameKey(nameKey(domain), level3), entry);
+        }
+    }
+
+    private static void putHit(Map<String, NameHit> index, String key, Level3 entry) {
+        if (key == null || key.isEmpty() || key.equals("\0") || key.endsWith("\0")) {
             return;
         }
-        if (!existing.ambiguous && existing.value != null && !existing.value.pl3Code().equals(id)) {
-            names.put(key, NameHit.ambiguous());
+        NameHit existing = index.get(key);
+        if (existing == null) {
+            index.put(key, NameHit.one(entry));
+            return;
         }
+        if (!existing.ambiguous && existing.value != null && !existing.value.pl3Code().equals(entry.pl3Code())) {
+            index.put(key, NameHit.ambiguous());
+        }
+    }
+
+    private static String domainNameKey(String domainKey, String level3) {
+        String name = nameKey(level3);
+        if (domainKey == null || domainKey.isEmpty() || name.isEmpty()) {
+            return "\0";
+        }
+        return domainKey + "\0" + name;
     }
 
     private static String text(CSVRecord record, String header) {

@@ -103,7 +103,9 @@ public class DevIdentityService {
                 displayName,
                 roles,
                 resolvedCenter);
-        return new RstPrincipal(ccgid, displayName, email, roles, Set.of("TIMESHEET", "SELF"), resolvedCenter);
+        String sourceMode = workforce.sourceMode(resolvedCenter);
+        return new RstPrincipal(
+                ccgid, displayName, email, roles, Set.of(sourceMode, "SELF"), resolvedCenter);
     }
 
     /**

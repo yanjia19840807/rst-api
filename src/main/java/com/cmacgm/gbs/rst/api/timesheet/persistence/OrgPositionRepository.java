@@ -110,6 +110,25 @@ public interface OrgPositionRepository
     List<String> findActivePositionIdsInCenter(@Param("center") String center);
 
     /**
+     * Whether this Daily position belongs to the Center, including a vacant seat.
+     *
+     * @param positionId Timesheet position
+     * @param center GBS center
+     * @return true when the position is on that Center's ACTIVE Daily snapshot
+     */
+    @Query("""
+            select count(p) > 0
+            from OrgPosition p, SourceSnapshot r
+            where p.id.syncRunId = r.id
+              and r.kind = 'DAILY'
+              and r.status = 'ACTIVE'
+              and r.center = :center
+              and p.id.positionId = :positionId
+            """)
+    boolean existsActiveDailyPositionInCenter(
+            @Param("positionId") String positionId, @Param("center") String center);
+
+    /**
      * Positions on the ACTIVE Daily snapshot of one of these Centers.
      *
      * @param centers Timesheet centers
@@ -128,6 +147,43 @@ public interface OrgPositionRepository
     List<String> findActivePositionIdsInCenters(
             @Param("centers") Collection<String> centers,
             @Param("positionIds") Collection<String> positionIds);
+
+    /**
+     * Positions on any ACTIVE Daily snapshot, including Centers that are not
+     * yet listed on {@code center_source}.
+     *
+     * @param positionIds positions
+     * @return Daily position ids
+     */
+    @Query("""
+            select distinct p.id.positionId
+            from OrgPosition p, SourceSnapshot r
+            where p.id.syncRunId = r.id
+              and r.kind = 'DAILY'
+              and r.status = 'ACTIVE'
+              and p.id.positionId in :positionIds
+            """)
+    List<String> findActiveDailyPositionIds(@Param("positionIds") Collection<String> positionIds);
+
+    /**
+     * Daily positions whose snapshot Center is not one of the MyHR Centers.
+     *
+     * @param positionIds positions
+     * @param myHrCenters Centers that currently use MyHR
+     * @return Daily position ids that still belong to Timesheet
+     */
+    @Query("""
+            select distinct p.id.positionId
+            from OrgPosition p, SourceSnapshot r
+            where p.id.syncRunId = r.id
+              and r.kind = 'DAILY'
+              and r.status = 'ACTIVE'
+              and p.id.positionId in :positionIds
+              and r.center not in :myHrCenters
+            """)
+    List<String> findActiveDailyPositionIdsOutsideCenters(
+            @Param("positionIds") Collection<String> positionIds,
+            @Param("myHrCenters") Collection<String> myHrCenters);
 
     /**
      * Roles stored for one position on the ACTIVE MyHR snapshot, including a
@@ -165,8 +221,7 @@ public interface OrgPositionRepository
 
     /**
      * MyHR positions in a Center that carry a role other than the given one.
-     * A vacant parent is included when a person in the Center sits one or two
-     * levels below it. A seat that is also an employee position is kept.
+     * Vacant seats are included when Position Report Country mapped to this Center.
      *
      * @param center GBS center
      * @param roleType role to exclude
@@ -178,50 +233,15 @@ public interface OrgPositionRepository
             where p.id.syncRunId = r.id
               and r.kind = 'MYHR'
               and r.status = 'ACTIVE'
+              and p.center = :center
               and p.id.roleType <> :roleType
-              and (
-                  exists (
-                      select 1
-                      from OrgSeat seat, OrgPerson person
-                      where seat.id.syncRunId = r.id
-                        and person.id.syncRunId = r.id
-                        and person.id.ccgid = seat.id.ccgid
-                        and seat.id.positionId = p.id.positionId
-                        and person.center = :center
-                  )
-                  or exists (
-                      select 1
-                      from OrgPositionParent edge, OrgSeat child, OrgPerson person
-                      where edge.id.syncRunId = r.id
-                        and child.id.syncRunId = r.id
-                        and person.id.syncRunId = r.id
-                        and person.id.ccgid = child.id.ccgid
-                        and edge.id.parentPositionId = p.id.positionId
-                        and edge.id.positionId = child.id.positionId
-                        and person.center = :center
-                  )
-                  or exists (
-                      select 1
-                      from OrgPositionParent edge, OrgPositionParent mid, OrgSeat child, OrgPerson person
-                      where edge.id.syncRunId = r.id
-                        and mid.id.syncRunId = r.id
-                        and child.id.syncRunId = r.id
-                        and person.id.syncRunId = r.id
-                        and person.id.ccgid = child.id.ccgid
-                        and edge.id.parentPositionId = p.id.positionId
-                        and edge.id.positionId = mid.id.parentPositionId
-                        and mid.id.positionId = child.id.positionId
-                        and person.center = :center
-                  )
-              )
             order by p.id.positionId
             """)
     List<String> findActiveMyHrPositionIdsInCenterWithoutRole(
             @Param("center") String center, @Param("roleType") String roleType);
 
     /**
-     * Every MyHR position in a Center, including Agent. A vacant parent is included
-     * when a person in the Center sits one or two levels below it.
+     * Every MyHR position in a Center, including vacant Agent seats.
      *
      * @param center GBS center
      * @return position ids
@@ -232,41 +252,7 @@ public interface OrgPositionRepository
             where p.id.syncRunId = r.id
               and r.kind = 'MYHR'
               and r.status = 'ACTIVE'
-              and (
-                  exists (
-                      select 1
-                      from OrgSeat seat, OrgPerson person
-                      where seat.id.syncRunId = r.id
-                        and person.id.syncRunId = r.id
-                        and person.id.ccgid = seat.id.ccgid
-                        and seat.id.positionId = p.id.positionId
-                        and person.center = :center
-                  )
-                  or exists (
-                      select 1
-                      from OrgPositionParent edge, OrgSeat child, OrgPerson person
-                      where edge.id.syncRunId = r.id
-                        and child.id.syncRunId = r.id
-                        and person.id.syncRunId = r.id
-                        and person.id.ccgid = child.id.ccgid
-                        and edge.id.parentPositionId = p.id.positionId
-                        and edge.id.positionId = child.id.positionId
-                        and person.center = :center
-                  )
-                  or exists (
-                      select 1
-                      from OrgPositionParent edge, OrgPositionParent mid, OrgSeat child, OrgPerson person
-                      where edge.id.syncRunId = r.id
-                        and mid.id.syncRunId = r.id
-                        and child.id.syncRunId = r.id
-                        and person.id.syncRunId = r.id
-                        and person.id.ccgid = child.id.ccgid
-                        and edge.id.parentPositionId = p.id.positionId
-                        and edge.id.positionId = mid.id.parentPositionId
-                        and mid.id.positionId = child.id.positionId
-                        and person.center = :center
-                  )
-              )
+              and p.center = :center
             order by p.id.positionId
             """)
     List<String> findActiveMyHrPositionIdsInCenter(@Param("center") String center);

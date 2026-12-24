@@ -38,9 +38,27 @@ public class PositionCoverage {
     }
 
     /**
+     * @param roleType role the covered position must include
+     * @return true when this request covers that role and the seat has no occupant
+     */
+    public boolean coveringVacant(String roleType) {
+        String covered = positionId(roleType);
+        if (covered == null) {
+            return false;
+        }
+        var occupant = workforce.occupant(covered);
+        return occupant == null
+                || occupant.ccgid() == null
+                || occupant.ccgid().isBlank()
+                || occupant.ccgid().equalsIgnoreCase(covered);
+    }
+
+    /**
      * Person whose records of {@code roleType} this request should read and write.
      * When the covered position includes that role and still has an occupant, the
-     * occupant is the subject. Otherwise the signed-in user remains the subject.
+     * occupant is the subject. A vacant covered seat has no person subject; callers
+     * that own records by position use {@link #positionId(String)} and
+     * {@link #coveringVacant(String)}.
      *
      * @param actorCcgid signed-in user
      * @param roleType AGENT, SUPERVISOR, or another seat role

@@ -392,23 +392,23 @@ public class TimesheetSyncAdminService {
                     HttpStatus.BAD_REQUEST, TimesheetSyncErrorCode.INVALID_HEADER.code(), "Timesheet file is required.");
         }
         String name = file.getOriginalFilename() == null ? "upload.xlsx" : file.getOriginalFilename();
+        String fileCenter = TimesheetReportName.parse(name)
+                .map(TimesheetReportName.Parsed::region)
+                .orElse(null);
         if (SourceDataAccess.centerScoped(principal)) {
             String own = SourceDataAccess.ownCenter(principal);
-            String fileCenter = TimesheetReportName.parse(name)
-                    .map(TimesheetReportName.Parsed::region)
-                    .orElse(null);
             if (!own.equals(fileCenter)) {
                 throw new ApiException(
                         HttpStatus.FORBIDDEN,
                         "source-center-forbidden",
                         "Source Data is limited to Center " + own + ".");
             }
-            if (!CenterSource.TIMESHEET.equals(centerSources.sourceMode(own))) {
-                throw new ApiException(
-                        HttpStatus.FORBIDDEN,
-                        "source-global-forbidden",
-                        "This Center uses MyHR and SKPI.");
-            }
+        }
+        if (fileCenter != null && !centerSources.timesheetReadable(fileCenter)) {
+            throw new ApiException(
+                    HttpStatus.FORBIDDEN,
+                    "source-mode-mismatch",
+                    "This Center uses MyHR and SKPI. Timesheet Monthly is not imported.");
         }
         try {
             TimesheetSyncService.SyncResult result = syncService.syncUploaded(name, file.getBytes());

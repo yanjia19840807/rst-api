@@ -224,7 +224,9 @@ public interface OrgPersonRepository extends JpaRepository<OrgPerson, OrgPerson.
                       and (:name = ''
                            or lower(p.name) like lower(concat('%', :name, '%'))
                            or lower(p.id.ccgid) like lower(concat('%', :name, '%'))
-                           or lower(coalesce(p.email, '')) like lower(concat('%', :name, '%')))
+                           or lower(coalesce(p.empId, '')) like lower(concat('%', :name, '%'))
+                           or lower(coalesce(p.email, '')) like lower(concat('%', :name, '%'))
+                           or lower(coalesce(p.jobRole, '')) like lower(concat('%', :name, '%')))
                     order by p.name, p.id.ccgid
                     """,
             countQuery = """
@@ -238,7 +240,9 @@ public interface OrgPersonRepository extends JpaRepository<OrgPerson, OrgPerson.
                       and (:name = ''
                            or lower(p.name) like lower(concat('%', :name, '%'))
                            or lower(p.id.ccgid) like lower(concat('%', :name, '%'))
-                           or lower(coalesce(p.email, '')) like lower(concat('%', :name, '%')))
+                           or lower(coalesce(p.empId, '')) like lower(concat('%', :name, '%'))
+                           or lower(coalesce(p.email, '')) like lower(concat('%', :name, '%'))
+                           or lower(coalesce(p.jobRole, '')) like lower(concat('%', :name, '%')))
                     """)
     Page<OrgPerson> findActiveByCenter(
             @Param("center") String center, @Param("name") String name, Pageable pageable);

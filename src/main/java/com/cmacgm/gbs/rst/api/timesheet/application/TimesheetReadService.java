@@ -17,6 +17,9 @@ import java.util.UUID;
 import java.util.stream.Collectors;
 
 import com.cmacgm.gbs.rst.api.common.error.ApiException;
+import com.cmacgm.gbs.rst.api.security.RstCenters;
+import com.cmacgm.gbs.rst.api.sourcedata.application.CenterSourceService;
+import com.cmacgm.gbs.rst.api.sourcedata.domain.CenterSource;
 import com.cmacgm.gbs.rst.api.workforce.OrgRoleSet;
 import com.cmacgm.gbs.rst.api.timesheet.domain.SupervisorDeliveryHc;
 import com.cmacgm.gbs.rst.api.timesheet.domain.OrgPerson;
@@ -51,6 +54,7 @@ public class TimesheetReadService {
     private final OrgPositionParentRepository parents;
     private final MonthlyScopeRepository scopes;
     private final SupervisorDeliveryHcRepository kpis;
+    private final CenterSourceService centerSources;
 
     /**
      * @param syncRuns run headers
@@ -60,6 +64,7 @@ public class TimesheetReadService {
      * @param parents Daily parent edges
      * @param scopes Monthly scopes
      * @param kpis Monthly KPIs
+     * @param centerSources Center source mode, used to ignore residual Daily
      */
     public TimesheetReadService(
             SourceSnapshotRepository syncRuns,
@@ -68,7 +73,8 @@ public class TimesheetReadService {
             OrgPositionRepository positions,
             OrgPositionParentRepository parents,
             MonthlyScopeRepository scopes,
-            SupervisorDeliveryHcRepository kpis) {
+            SupervisorDeliveryHcRepository kpis,
+            CenterSourceService centerSources) {
         this.syncRuns = syncRuns;
         this.people = people;
         this.seats = seats;
@@ -76,6 +82,7 @@ public class TimesheetReadService {
         this.parents = parents;
         this.scopes = scopes;
         this.kpis = kpis;
+        this.centerSources = centerSources;
     }
 
     /**
@@ -432,6 +439,41 @@ public class TimesheetReadService {
     }
 
     /**
+     * Positions present on an ACTIVE Daily snapshot.
+     *
+     * @param positionIds positions
+     * @return Daily position ids
+     */
+    public Set<String> dailyPositionIds(Collection<String> positionIds) {
+        List<String> ids = normalizeIds(positionIds);
+        if (ids.isEmpty()) {
+            return Set.of();
+        }
+        return new LinkedHashSet<>(positions.findActiveDailyPositionIds(ids));
+    }
+
+    /**
+     * Daily positions whose snapshot Center is not a current MyHR Center.
+     *
+     * @param positionIds positions
+     * @param myHrCenters Centers that currently use MyHR
+     * @return Timesheet-owned Daily position ids
+     */
+    public Set<String> dailyPositionIdsOutside(Collection<String> positionIds, Collection<String> myHrCenters) {
+        List<String> ids = normalizeIds(positionIds);
+        if (ids.isEmpty()) {
+            return Set.of();
+        }
+        List<String> excluded = myHrCenters == null
+                ? List.of()
+                : myHrCenters.stream().filter(center -> center != null && !center.isBlank()).distinct().toList();
+        if (excluded.isEmpty()) {
+            return dailyPositionIds(ids);
+        }
+        return new LinkedHashSet<>(positions.findActiveDailyPositionIdsOutsideCenters(ids, excluded));
+    }
+
+    /**
      * Role types present on an ACTIVE Daily position.
      *
      * @param positionId position
@@ -443,7 +485,7 @@ public class TimesheetReadService {
             return List.of();
         }
         return OrgRoleSet.normalizeList(
-                positions.findActiveByPositionId(positionId.trim()).stream()
+                timesheetDailyPositions(positions.findActiveByPositionId(positionId.trim())).stream()
                         .map(OrgPosition::getRoleType)
                         .filter(role -> role != null && !role.isBlank())
                         .distinct()
@@ -463,7 +505,7 @@ public class TimesheetReadService {
             return Map.of();
         }
         Map<String, List<String>> roles = new LinkedHashMap<>();
-        for (OrgPosition position : positions.findActiveByPositionIdIn(ids)) {
+        for (OrgPosition position : timesheetDailyPositions(positions.findActiveByPositionIdIn(ids))) {
             String role = position.getRoleType();
             if (role == null || role.isBlank()) {
                 continue;
@@ -497,7 +539,7 @@ public class TimesheetReadService {
         Map<String, LinkedHashMap<String, OrgPerson>> grouped = new LinkedHashMap<>();
         for (OrgSeat seat : seatRows) {
             OrgPerson person = peopleOnSeats.get(upper(seat.getCcgid()));
-            if (person == null || seat.getPositionId() == null) {
+            if (person == null || seat.getPositionId() == null || residualMyHrDaily(person.getCenter())) {
                 continue;
             }
             grouped.computeIfAbsent(seat.getPositionId(), key -> new LinkedHashMap<>())
@@ -517,6 +559,9 @@ public class TimesheetReadService {
         List<String> missing = ids.stream().filter(id -> !found.containsKey(id)).toList();
         if (!missing.isEmpty()) {
             for (OrgPerson person : people.findActiveByCcgidIn(missing.stream().map(TimesheetReadService::upper).toList())) {
+                if (residualMyHrDaily(person.getCenter())) {
+                    continue;
+                }
                 String ccgid = upper(person.getCcgid());
                 for (String positionId : missing) {
                     if (ccgid.equals(upper(positionId)) && !found.containsKey(positionId)) {
@@ -681,7 +726,15 @@ public class TimesheetReadService {
             return List.of();
         }
         LinkedHashSet<String> ids = new LinkedHashSet<>();
-        for (OrgSeat seat : seats.findActiveByPositionIdIn(positionIds)) {
+        List<OrgSeat> seatRows = seats.findActiveByPositionIdIn(positionIds);
+        Map<String, OrgPerson> peopleOnSeats = indexedPeople(seatRows.stream()
+                .map(OrgSeat::getCcgid)
+                .toList());
+        for (OrgSeat seat : seatRows) {
+            OrgPerson person = peopleOnSeats.get(upper(seat.getCcgid()));
+            if (person == null || residualMyHrDaily(person.getCenter())) {
+                continue;
+            }
             if (seat.getCcgid() != null && !seat.getCcgid().isBlank()) {
                 ids.add(seat.getCcgid().trim().toUpperCase(Locale.ROOT));
             }
@@ -745,9 +798,10 @@ public class TimesheetReadService {
         if (positionId == null || positionId.isBlank()) {
             return null;
         }
-        List<OrgPerson> rows = people.findActiveByPositionId(positionId);
+        List<OrgPerson> rows = timesheetDailyPeople(people.findActiveByPositionId(positionId));
         if (rows.isEmpty()) {
             return people.findActiveByCcgid(positionId.trim())
+                    .filter(this::timesheetDailyPerson)
                     .map(person -> new Occupant(positionId, person.getCcgid(), person.getName()))
                     .orElse(null);
         }
@@ -773,7 +827,7 @@ public class TimesheetReadService {
             return List.of();
         }
         String trimmedCenter = center.trim();
-        return people.findActiveByPositionId(positionId.trim()).stream()
+        return timesheetDailyPeople(people.findActiveByPositionId(positionId.trim())).stream()
                 .filter(person -> trimmedCenter.equals(person.getCenter()))
                 .map(OrgPerson::getCcgid)
                 .filter(ccgid -> ccgid != null && !ccgid.isBlank())
@@ -790,6 +844,10 @@ public class TimesheetReadService {
     @Transactional(readOnly = true)
     public List<String> heldPositionIds(String ccgid) {
         if (ccgid == null || ccgid.isBlank()) {
+            return List.of();
+        }
+        Optional<OrgPerson> person = people.findActiveByCcgid(ccgid.trim());
+        if (person.isPresent() && residualMyHrDaily(person.get().getCenter())) {
             return List.of();
         }
         return seats.findActiveByCcgid(ccgid.trim()).stream()
@@ -902,7 +960,7 @@ public class TimesheetReadService {
      * bindable seat; otherwise it is null.
      *
      * @param center GBS center
-     * @param name optional name / email / CCGID fragment
+     * @param name optional name / CCGID / emp id / email / job role fragment
      * @param page 1-based page
      * @param pageSize page size
      * @return people
@@ -930,18 +988,45 @@ public class TimesheetReadService {
     }
 
     /**
-     * Whether this bindable position belongs to the Center.
+     * Whether this Daily position belongs to the Center, including a vacant seat.
      *
      * @param center GBS center
-     * @param positionId emp or occupied management position
-     * @return true when present
+     * @param positionId Timesheet position
+     * @return true when present on that Center's ACTIVE Daily snapshot
      */
     @Transactional(readOnly = true)
     public boolean positionInCenter(String center, String positionId) {
         if (center == null || center.isBlank() || positionId == null || positionId.isBlank()) {
             return false;
         }
-        return seats.existsActivePositionInCenter(positionId.trim(), center.trim());
+        return positions.existsActiveDailyPositionInCenter(positionId.trim(), center.trim());
+    }
+
+    /**
+     * Occupant of a position or CCGID in this Timesheet Center.
+     *
+     * @param center GBS center
+     * @param key position or CCGID
+     * @return occupant when present in that Center's Daily
+     */
+    @Transactional(readOnly = true)
+    public Occupant occupantInCenter(String center, String key) {
+        if (center == null || center.isBlank() || key == null || key.isBlank()) {
+            return null;
+        }
+        String trimmedCenter = center.trim();
+        String trimmed = key.trim();
+        List<OrgPerson> seated = timesheetDailyPeople(people.findActiveByPositionId(trimmed)).stream()
+                .filter(person -> trimmedCenter.equals(person.getCenter()))
+                .toList();
+        if (!seated.isEmpty()) {
+            return occupantOf(trimmed, seated);
+        }
+        return people.findActiveByCcgid(trimmed)
+                .filter(this::timesheetDailyPerson)
+                .filter(person -> trimmedCenter.equals(person.getCenter()))
+                .map(person -> new Occupant(trimmed, person.getCcgid(), person.getName()))
+                .orElse(null);
     }
 
     /**
@@ -1034,6 +1119,9 @@ public class TimesheetReadService {
         if (positionId == null || positionId.isBlank()) {
             return null;
         }
+        if (timesheetDailyPositions(positions.findActiveByPositionId(positionId.trim())).isEmpty()) {
+            return null;
+        }
         List<OrgPositionParent> edges = parents.findActiveByPositionId(positionId.trim());
         List<OrgPositionParent> supervisorEdges = edges.stream()
                 .filter(edge -> "SUPERVISOR".equals(edge.getRoleType()))
@@ -1102,6 +1190,36 @@ public class TimesheetReadService {
     public BigDecimal sumActiveHeadcount() {
         BigDecimal total = kpis.sumActiveHeadcount();
         return total == null ? BigDecimal.ZERO : total;
+    }
+
+    private List<OrgPosition> timesheetDailyPositions(List<OrgPosition> rows) {
+        if (rows == null || rows.isEmpty()) {
+            return List.of();
+        }
+        return rows.stream().filter(this::timesheetDailyPosition).toList();
+    }
+
+    private List<OrgPerson> timesheetDailyPeople(List<OrgPerson> rows) {
+        if (rows == null || rows.isEmpty()) {
+            return List.of();
+        }
+        return rows.stream().filter(this::timesheetDailyPerson).toList();
+    }
+
+    private boolean timesheetDailyPosition(OrgPosition position) {
+        return position != null && !residualMyHrDaily(position.getCenter());
+    }
+
+    private boolean timesheetDailyPerson(OrgPerson person) {
+        return person != null && !residualMyHrDaily(person.getCenter());
+    }
+
+    /**
+     * Residual Daily rows for a Center that now uses MyHR stay out of Timesheet reads.
+     */
+    private boolean residualMyHrDaily(String center) {
+        String canonical = RstCenters.canonicalize(center);
+        return canonical != null && CenterSource.MYHR_SKPI.equals(centerSources.sourceMode(canonical));
     }
 
     public record ActiveSnapshots(List<ActiveSnapshot> org, List<ActiveSnapshot> kpi) {

@@ -159,6 +159,7 @@ public class MyHrOrgCalculator {
         List<OrgPerson> storedPeople = peopleOf(runId, qualified);
         List<OrgPosition> storedPositions = positionsOf(
                 runId, seats.values(), supervisors, managers, byPosition, activePositions, myhrCenters);
+        edges.addAll(vacantAgentEdges(runId, storedPositions, activePositions, supervisors, byPosition, edges));
         edges.addAll(unassignedEdges(runId, storedPositions, activePositions));
         List<OrgSeat> storedSeats = seats.values().stream()
                 .map(seat -> OrgSeat.create(runId, seat.ccgid, seat.positionId, seat.roleType))
@@ -527,10 +528,14 @@ public class MyHrOrgCalculator {
         for (SeatDraft seat : seats) {
             positions.putIfAbsent(
                     seat.positionId + "|" + seat.roleType,
-                    OrgPosition.create(runId, seat.positionId, seat.roleType));
+                    OrgPosition.create(
+                            runId,
+                            seat.positionId,
+                            seat.roleType,
+                            centerOfStoredPosition(seat.positionId, byPosition, activePositions)));
         }
-        addVacant(runId, positions, supervisors, "SUPERVISOR", byPosition);
-        addVacant(runId, positions, managers, "SR_MANAGER", byPosition);
+        addVacant(runId, positions, supervisors, "SUPERVISOR", byPosition, activePositions);
+        addVacant(runId, positions, managers, "SR_MANAGER", byPosition, activePositions);
         Set<String> centers = myhrCenters == null ? Set.of() : myhrCenters;
         Set<String> storedIds = new LinkedHashSet<>();
         for (OrgPosition position : positions.values()) {
@@ -544,9 +549,104 @@ public class MyHrOrgCalculator {
             if (center == null || !centers.contains(center)) {
                 continue;
             }
-            positions.put(entry.getKey() + "|" + UNASSIGNED, OrgPosition.create(runId, entry.getKey(), UNASSIGNED));
+            String parent = parentCode(activePositions, entry.getKey());
+            String role = parent != null && supervisors.contains(parent) ? "AGENT" : UNASSIGNED;
+            positions.put(
+                    entry.getKey() + "|" + role,
+                    OrgPosition.create(runId, entry.getKey(), role, center));
         }
+        inheritVacantCenters(runId, positions, activePositions);
         return List.copyOf(positions.values());
+    }
+
+    /**
+     * A vacant parent with no Position Report Country still belongs to the Center
+     * of a stored child, so cover can treat the seat like Timesheet.
+     */
+    private static void inheritVacantCenters(
+            UUID runId, Map<String, OrgPosition> positions, Map<String, PositionRow> activePositions) {
+        boolean changed = true;
+        while (changed) {
+            changed = false;
+            for (Map.Entry<String, OrgPosition> entry : List.copyOf(positions.entrySet())) {
+                OrgPosition position = entry.getValue();
+                if (position.getCenter() != null && !position.getCenter().isBlank()) {
+                    continue;
+                }
+                String inherited = childCenter(position.getPositionId(), positions, activePositions);
+                if (inherited == null) {
+                    continue;
+                }
+                positions.put(
+                        entry.getKey(),
+                        OrgPosition.create(runId, position.getPositionId(), position.getRoleType(), inherited));
+                changed = true;
+            }
+        }
+    }
+
+    private static String childCenter(
+            String parentId, Map<String, OrgPosition> positions, Map<String, PositionRow> activePositions) {
+        for (OrgPosition child : positions.values()) {
+            if (child.getCenter() == null || child.getCenter().isBlank()) {
+                continue;
+            }
+            String parent = parentCode(activePositions, child.getPositionId());
+            if (parentId.equals(parent)) {
+                return child.getCenter();
+            }
+        }
+        return null;
+    }
+
+    /**
+     * Vacant Agent seats report to their Supervisor so cover can use the Toolkit
+     * the same way Timesheet vacant Agent seats do.
+     */
+    private static List<OrgPositionParent> vacantAgentEdges(
+            UUID runId,
+            List<OrgPosition> storedPositions,
+            Map<String, PositionRow> activePositions,
+            Set<String> supervisors,
+            Map<String, List<Kept>> byPosition,
+            List<OrgPositionParent> existing) {
+        Set<String> seen = new LinkedHashSet<>();
+        for (OrgPositionParent edge : existing) {
+            seen.add(edge.getPositionId() + "|" + edge.getRoleType() + "|"
+                    + edge.getParentPositionId() + "|" + edge.getParentRoleType());
+        }
+        List<OrgPositionParent> edges = new ArrayList<>();
+        for (OrgPosition position : storedPositions) {
+            if (!"AGENT".equals(position.getRoleType()) || byPosition.containsKey(position.getPositionId())) {
+                continue;
+            }
+            String parent = parentCode(activePositions, position.getPositionId());
+            if (parent == null || !supervisors.contains(parent)) {
+                continue;
+            }
+            String key = position.getPositionId() + "|AGENT|" + parent + "|SUPERVISOR";
+            if (seen.add(key)) {
+                edges.add(OrgPositionParent.create(
+                        runId, position.getPositionId(), "AGENT", parent, "SUPERVISOR"));
+            }
+        }
+        return edges;
+    }
+
+    private static String centerOfStoredPosition(
+            String positionId,
+            Map<String, List<Kept>> byPosition,
+            Map<String, PositionRow> activePositions) {
+        PositionRow row = activePositions.get(positionId);
+        String fromReport = row == null ? null : centerOfPositionCountry(row.country());
+        if (fromReport != null) {
+            return fromReport;
+        }
+        List<Kept> occupants = byPosition.getOrDefault(positionId, List.of());
+        if (!occupants.isEmpty() && occupants.getFirst().center != null) {
+            return occupants.getFirst().center;
+        }
+        return "";
     }
 
     /**
@@ -616,13 +716,19 @@ public class MyHrOrgCalculator {
             Map<String, OrgPosition> positions,
             Set<String> positionIds,
             String role,
-            Map<String, List<Kept>> byPosition) {
+            Map<String, List<Kept>> byPosition,
+            Map<String, PositionRow> activePositions) {
         for (String positionId : positionIds) {
             if (byPosition.containsKey(positionId)) {
                 continue;
             }
             positions.putIfAbsent(
-                    positionId + "|" + role, OrgPosition.create(runId, positionId, role));
+                    positionId + "|" + role,
+                    OrgPosition.create(
+                            runId,
+                            positionId,
+                            role,
+                            centerOfStoredPosition(positionId, byPosition, activePositions)));
         }
     }
 

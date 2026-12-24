@@ -8,6 +8,7 @@ import com.cmacgm.gbs.rst.api.exercise.domain.RstExercise;
 import org.springframework.data.jpa.repository.EntityGraph;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.repository.query.Param;
 
 /**
  * Persistence for Exercise aggregates with snapshot graphs.
@@ -43,6 +44,23 @@ public interface RstExerciseRepository extends JpaRepository<RstExercise, UUID> 
      */
     @EntityGraph(attributePaths = {"toolkitSnapshot"})
     List<RstExercise> findByOwnerCcgidAndDeletedFalseOrderByCreatedAtDescIdAsc(String ownerCcgid);
+
+    /**
+     * Lists non-deleted Exercises whose frozen Toolkit belongs to a Supervisor position.
+     *
+     * @param supervisorPositionId Supervisor position
+     * @return exercises
+     */
+    @EntityGraph(attributePaths = {"toolkitSnapshot"})
+    @Query("""
+            select e from RstExercise e
+            join e.toolkitSnapshot s
+            where e.deleted = false
+              and s.supervisorPositionId = :supervisorPositionId
+            order by e.createdAt desc, e.id asc
+            """)
+    List<RstExercise> findBySupervisorPositionIdAndDeletedFalseOrderByCreatedAtDescIdAsc(
+            @Param("supervisorPositionId") String supervisorPositionId);
 
     /**
      * Returns whether any Exercise references the Toolkit.

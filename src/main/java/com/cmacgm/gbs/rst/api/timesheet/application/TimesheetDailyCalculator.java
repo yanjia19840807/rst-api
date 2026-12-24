@@ -133,7 +133,7 @@ public class TimesheetDailyCalculator {
         issues.addAll(TimesheetRowValidator.validateDailyPositions(runId, kept, now, processes));
         if (hasBlocking(issues)) {
             addFileDateIfMissing(issues, runId, now, syncDate);
-            return toResult(runId, syncDate, people, List.of(), List.of(), List.of(), issues);
+            return toResult(runId, syncDate, snapshotCenter, people, List.of(), List.of(), List.of(), issues);
         }
 
         Map<String, PositionDraft> positions = new LinkedHashMap<>();
@@ -161,12 +161,14 @@ public class TimesheetDailyCalculator {
 
         addFileDateIfMissing(issues, runId, now, syncDate);
         addEmptyFileIfNeeded(issues, runId, now, people, positions.values());
-        return toResult(runId, syncDate, people, positions.values(), parents.values(), seats.values(), issues);
+        return toResult(
+                runId, syncDate, snapshotCenter, people, positions.values(), parents.values(), seats.values(), issues);
     }
 
     private static Result toResult(
             UUID runId,
             LocalDate syncDate,
+            String snapshotCenter,
             Map<String, PersonDraft> people,
             java.util.Collection<PositionDraft> positions,
             java.util.Collection<ParentEdge> parents,
@@ -185,7 +187,11 @@ public class TimesheetDailyCalculator {
                                 draft.jobRole))
                         .toList(),
                 positions.stream()
-                        .map(draft -> OrgPosition.create(runId, draft.positionId, draft.roleType))
+                        .map(draft -> OrgPosition.create(
+                                runId,
+                                draft.positionId,
+                                draft.roleType,
+                                snapshotCenter == null ? "" : snapshotCenter))
                         .toList(),
                 parents.stream()
                         .filter(edge -> hasNode(positions, edge.positionId, edge.roleType))

@@ -179,31 +179,9 @@ public class SharedKpiCalculator {
                 issues.add(missing(runId, now, row, "Process name is empty."));
                 continue;
             }
-            if (processesCatalog.level3Ambiguous(processName)) {
-                issues.add(SourceIssue.error(
-                        runId,
-                        TimesheetSyncErrorCode.AMBIGUOUS_PROCESS,
-                        "Process " + processName + " matches more than one GBS Process.",
-                        null,
-                        null,
-                        null,
-                        null,
-                        row.sourceRow(),
-                        now));
-                continue;
-            }
-            Level3 level3 = processesCatalog.level3ByName(processName).orElse(null);
+            String skpiDomain = SourceValues.fit(row.domain(), 120);
+            Level3 level3 = resolveLevel3(processesCatalog, skpiDomain, processName, runId, row, now, issues);
             if (level3 == null) {
-                issues.add(SourceIssue.error(
-                        runId,
-                        TimesheetSyncErrorCode.MISSING_FIELD,
-                        "Process " + processName + " is not an RST GBS Process.",
-                        null,
-                        null,
-                        null,
-                        null,
-                        row.sourceRow(),
-                        now));
                 continue;
             }
             String carrier = SourceValues.upper(row.carrier(), 120);
@@ -247,7 +225,7 @@ public class SharedKpiCalculator {
                             site.center(),
                             level3.pl3Code(),
                             SourceValues.fit(level3.name(), 200),
-                            domainOf(processesCatalog, row.domain(), level3),
+                            domainOf(processesCatalog, skpiDomain, level3),
                             SourceValues.empty(SourceValues.fit(level3.pl1(), 200)),
                             SourceValues.empty(SourceValues.fit(level3.pl2(), 200))));
             String lineKey = site.center()
@@ -288,6 +266,81 @@ public class SharedKpiCalculator {
     private static SiteRef siteOf(Map<String, SiteRef> sites, String gbsSite) {
         String key = SourceValues.upper(gbsSite, 80);
         return key == null ? null : sites.get(key);
+    }
+
+    /**
+     * Prefers Domain + Process when SKPI Domain is present so two RST processes
+     * that share a Level 3 name cannot pick the wrong PL1/PL2. Blank Domain
+     * falls back to Process name only.
+     */
+    private static Level3 resolveLevel3(
+            GbsProcessCatalog catalog,
+            String skpiDomain,
+            String processName,
+            UUID runId,
+            KpiRow row,
+            Instant now,
+            List<SourceIssue> issues) {
+        if (skpiDomain != null) {
+            if (catalog.level3Ambiguous(skpiDomain, processName)) {
+                issues.add(SourceIssue.error(
+                        runId,
+                        TimesheetSyncErrorCode.AMBIGUOUS_PROCESS,
+                        "Process " + processName + " in domain " + skpiDomain
+                                + " matches more than one GBS Process.",
+                        null,
+                        null,
+                        null,
+                        null,
+                        row.sourceRow(),
+                        now));
+                return null;
+            }
+            Level3 level3 = catalog.level3ByDomainAndName(skpiDomain, processName).orElse(null);
+            if (level3 == null) {
+                issues.add(SourceIssue.error(
+                        runId,
+                        TimesheetSyncErrorCode.MISSING_FIELD,
+                        "Process " + processName + " is not an RST GBS Process for domain "
+                                + skpiDomain + ".",
+                        null,
+                        null,
+                        null,
+                        null,
+                        row.sourceRow(),
+                        now));
+                return null;
+            }
+            return level3;
+        }
+        if (catalog.level3Ambiguous(processName)) {
+            issues.add(SourceIssue.error(
+                    runId,
+                    TimesheetSyncErrorCode.AMBIGUOUS_PROCESS,
+                    "Process " + processName + " matches more than one GBS Process.",
+                    null,
+                    null,
+                    null,
+                    null,
+                    row.sourceRow(),
+                    now));
+            return null;
+        }
+        Level3 level3 = catalog.level3ByName(processName).orElse(null);
+        if (level3 == null) {
+            issues.add(SourceIssue.error(
+                    runId,
+                    TimesheetSyncErrorCode.MISSING_FIELD,
+                    "Process " + processName + " is not an RST GBS Process.",
+                    null,
+                    null,
+                    null,
+                    null,
+                    row.sourceRow(),
+                    now));
+            return null;
+        }
+        return level3;
     }
 
     private static String domainOf(GbsProcessCatalog catalog, String skpiDomain, Level3 level3) {

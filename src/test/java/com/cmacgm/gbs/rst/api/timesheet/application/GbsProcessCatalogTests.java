@@ -73,6 +73,35 @@ class GbsProcessCatalogTests {
     }
 
     @Test
+    void level3DomainAndNameDisambiguatesSharedProcessNames() {
+        String csv =
+                """
+                ID,RST Applicability,Level 1,Level 2,Level 3,Domain
+                100,Yes,Ocean,Booking,Shared Name,Finance
+                200,Yes,Air,Docs,Shared Name,Customer Care
+                """;
+
+        GbsProcessCatalog catalog = GbsProcessCatalog.parse(
+                new ByteArrayInputStream(csv.getBytes(StandardCharsets.UTF_8)));
+
+        assertThat(catalog.level3Ambiguous("Shared Name")).isTrue();
+        assertThat(catalog.level3ByName("Shared Name")).isEmpty();
+        assertThat(catalog.level3Ambiguous("FINANCE", "shared name")).isFalse();
+        assertThat(catalog.level3ByDomainAndName("finance", "Shared Name"))
+                .get()
+                .extracting(
+                        GbsProcessCatalog.Level3::pl3Code,
+                        GbsProcessCatalog.Level3::pl1,
+                        GbsProcessCatalog.Level3::pl2)
+                .containsExactly("100", "Ocean", "Booking");
+        assertThat(catalog.level3ByDomainAndName("Customer Care", "Shared Name"))
+                .get()
+                .extracting(GbsProcessCatalog.Level3::pl3Code, GbsProcessCatalog.Level3::pl1)
+                .containsExactly("200", "Air");
+        assertThat(catalog.level3ByDomainAndName("Procurement", "Shared Name")).isEmpty();
+    }
+
+    @Test
     void parseRejectsMissingApplicabilityHeader() {
         String csv = "ID,Process\n320,AP\n";
         assertThatThrownBy(() -> GbsProcessCatalog.parse(new ByteArrayInputStream(csv.getBytes(StandardCharsets.UTF_8))))
@@ -102,11 +131,13 @@ class GbsProcessCatalogTests {
                 "Level_x0020_2", "Booking",
                 "Domain", "Finance")));
 
-        GbsProcessCatalog.Level3 level3 = catalog.level3ByName("standard bookings").orElseThrow();
+        GbsProcessCatalog.Level3 level3 = catalog.level3ByDomainAndName("Finance", "standard bookings")
+                .orElseThrow();
         assertThat(level3.pl3Code()).isEqualTo("768");
         assertThat(level3.pl1()).isEqualTo("Ocean");
         assertThat(level3.pl2()).isEqualTo("Booking");
         assertThat(level3.domain()).isEqualTo("Finance");
+        assertThat(catalog.level3ByName("standard bookings")).contains(level3);
     }
 
     @Test

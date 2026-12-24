@@ -557,6 +557,7 @@ public class SourceDataImportService {
                 .ifPresent(previous -> SourceSnapshotCarry.addKeptOrg(
                         snapshotId,
                         replaced,
+                        centers.readableCenters(CenterSource.MYHR_SKPI),
                         people.findBySnapshotId(previous.getId()),
                         seats.findBySnapshotId(previous.getId()),
                         positions.findBySnapshotId(previous.getId()),
@@ -577,6 +578,7 @@ public class SourceDataImportService {
                 .ifPresent(previous -> SourceSnapshotCarry.addKeptKpi(
                         snapshotId,
                         replaced,
+                        centers.readableCenters(CenterSource.MYHR_SKPI),
                         processes.findBySnapshotId(previous.getId()),
                         deliveryHc.findBySnapshotId(previous.getId()),
                         storedProcesses,

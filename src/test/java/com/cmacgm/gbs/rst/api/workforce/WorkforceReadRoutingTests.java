@@ -122,21 +122,17 @@ class WorkforceReadRoutingTests {
 
     @Test
     void leftoverDailySeatInAMyHrCenterIsNotALoginSeat() {
-        when(timesheet.findActiveProductSeat("IND001")).thenReturn(Optional.of(
-                new ProductSeat(Set.of("AGENT"), "GBS INDIA", "Left Over", "left@dev.local")));
         when(centerSources.sourceMode("GBS INDIA")).thenReturn(CenterSource.MYHR_SKPI);
+        when(timesheet.findActivePerson("IND001")).thenReturn(Optional.of(person("IND001")));
 
         assertThat(workforce.findActiveProductSeat("IND001")).isEmpty();
+        verify(timesheet, never()).findActiveProductSeat(anyString());
     }
 
     @Test
     void timesheetPositionKeepsItsDailyOccupantWhenMyHrHasTheSameId() {
-        when(centerSources.list()).thenReturn(List.of(
-                CenterSource.create("GBS COSTA RICA", CenterSource.TIMESHEET),
-                CenterSource.create("GBS INDIA", CenterSource.MYHR_SKPI)));
-        when(centerSources.sourceMode("GBS COSTA RICA")).thenReturn(CenterSource.TIMESHEET);
-        when(centerSources.sourceMode("GBS INDIA")).thenReturn(CenterSource.MYHR_SKPI);
-        when(timesheet.positionIdsInCenters(List.of("GBS COSTA RICA"), List.of("293181")))
+        when(centerSources.centersWith(CenterSource.MYHR_SKPI)).thenReturn(Set.of("GBS INDIA"));
+        when(timesheet.dailyPositionIdsOutside(List.of("293181"), Set.of("GBS INDIA")))
                 .thenReturn(Set.of("293181"));
         when(timesheet.occupants(List.of("293181"))).thenReturn(Map.of(
                 "293181", new Occupant("293181", "S10054233", "VASQUEZ Chardy")));
@@ -150,11 +146,12 @@ class WorkforceReadRoutingTests {
 
     @Test
     void myHrPositionIsNotReadFromDaily() {
-        when(centerSources.list()).thenReturn(List.of(
-                CenterSource.create("GBS INDIA", CenterSource.MYHR_SKPI)));
+        when(centerSources.centersWith(CenterSource.MYHR_SKPI)).thenReturn(Set.of("GBS INDIA"));
         when(centerSources.sourceMode("GBS INDIA")).thenReturn(CenterSource.MYHR_SKPI);
-        when(positions.findActiveMyHrByPositionId("POS-IND"))
-                .thenReturn(List.of(OrgPosition.create(SNAPSHOT, "POS-IND", "SUPERVISOR")));
+        when(timesheet.dailyPositionIdsOutside(List.of("POS-IND"), Set.of("GBS INDIA")))
+                .thenReturn(Set.of());
+        when(positions.findActiveMyHrByPositionId("POS-IND")).thenReturn(List.of(
+                OrgPosition.create(SNAPSHOT, "POS-IND", "SUPERVISOR", "GBS INDIA")));
         when(people.findActiveMyHrByPositionId("POS-IND")).thenReturn(List.of(person("IND001")));
         when(seats.findActiveMyHrByPositionIdIn(List.of("POS-IND")))
                 .thenReturn(List.of(OrgSeat.create(SNAPSHOT, "IND001", "POS-IND", "SUPERVISOR")));
@@ -206,12 +203,9 @@ class WorkforceReadRoutingTests {
     }
 
     @Test
-    void toolkitScopeAgentsUseMyHrReportingWhenTheCenterIsMyHr() {
+    void toolkitScopeAgentsUseMyHrReportingWithoutRequiringAnOccupiedSupervisorSeat() {
         when(centerSources.sourceMode("GBS INDIA")).thenReturn(CenterSource.MYHR_SKPI);
         when(processes.existsActiveShared("GBS INDIA", "PL3-A")).thenReturn(true);
-        when(seats.findActiveMyHrByPositionId("POS-SUP")).thenReturn(List.of(
-                OrgSeat.create(SNAPSHOT, "SUP001", "POS-SUP", "SUPERVISOR")));
-        when(people.existsActiveMyHrInCenter("SUP001", "GBS INDIA")).thenReturn(true);
         when(people.findMyHrAgentsReportingTo("POS-SUP", "GBS INDIA")).thenReturn(List.of(
                 new com.cmacgm.gbs.rst.api.workforce.ScopeAgent("AGT001", "Agent One", "POS-AGT")));
 
@@ -219,8 +213,11 @@ class WorkforceReadRoutingTests {
 
         assertThat(view.sourceMode()).isEqualTo(CenterSource.MYHR_SKPI);
         assertThat(view.processInScope()).isTrue();
+        assertThat(view.emptyReason()).isNull();
         assertThat(view.agents()).extracting(agent -> agent.ccgid()).containsExactly("AGT001");
         verify(timesheet, never()).agentsReportingTo(anyString(), anyString());
+        // processInScope must not go through positionHasScope (occupied Supervisor seat).
+        verify(seats, never()).findActiveMyHrByPositionId(anyString());
     }
 
     @Test
@@ -237,12 +234,106 @@ class WorkforceReadRoutingTests {
     }
 
     @Test
+    void toolkitScopeAgentsReportNoAgentsWhenMyHrProcessRemainsButNobodyReports() {
+        when(centerSources.sourceMode("GBS INDIA")).thenReturn(CenterSource.MYHR_SKPI);
+        when(processes.existsActiveShared("GBS INDIA", "PL3-A")).thenReturn(true);
+        when(people.findMyHrAgentsReportingTo("POS-SUP", "GBS INDIA")).thenReturn(List.of());
+
+        var view = workforce.toolkitScopeAgents("POS-SUP", "PL3-A", "GBS INDIA");
+
+        assertThat(view.processInScope()).isTrue();
+        assertThat(view.emptyReason()).isEqualTo("NO_AGENTS");
+        assertThat(view.agents()).isEmpty();
+    }
+
+    @Test
     void dailySeatInATimesheetCenterStaysAvailable() {
         when(timesheet.findActiveProductSeat("CHN001")).thenReturn(Optional.of(
                 new ProductSeat(Set.of("AGENT"), "GBS CHINA", "Daily Agent", "daily@dev.local")));
         when(centerSources.sourceMode("GBS CHINA")).thenReturn(CenterSource.TIMESHEET);
 
         assertThat(workforce.findActiveProductSeat("CHN001")).isPresent();
+    }
+
+    @Test
+    void positionHasScopeAllowsVacantSupervisorAnchoredByReportingAgents() {
+        when(processes.existsActiveShared("GBS INDIA", "PL3-A")).thenReturn(true);
+        when(positions.findActiveMyHrByPositionId("POS-SUP")).thenReturn(List.of(
+                OrgPosition.create(SNAPSHOT, "POS-SUP", "SUPERVISOR", "GBS INDIA")));
+
+        assertThat(myHr.positionHasScope("POS-SUP", "PL3-A", "GBS INDIA")).isTrue();
+        verify(seats, never()).findActiveMyHrByPositionId("POS-SUP");
+        verify(people, never()).findActiveMyHrByPositionId("POS-SUP");
+    }
+
+    @Test
+    void hierarchyForPositionResolvesCenterWhenSupervisorSeatIsVacant() {
+        when(centerSources.sourceMode("GBS INDIA")).thenReturn(CenterSource.MYHR_SKPI);
+        when(positions.findActiveMyHrByPositionId("POS-SUP")).thenReturn(List.of(
+                OrgPosition.create(SNAPSHOT, "POS-SUP", "SUPERVISOR", "GBS INDIA")));
+        when(processes.findActiveSharedByCenter("GBS INDIA")).thenReturn(List.of(
+                ProcessScope.create(SNAPSHOT, "GBS INDIA", "PL3-A", "Process A", "Finance", "L1", "L2")));
+
+        var rows = myHr.hierarchyForPosition("POS-SUP");
+
+        assertThat(rows).extracting(row -> row.pl3Code()).containsExactly("PL3-A");
+        assertThat(rows).allMatch(row -> "POS-SUP".equals(row.supervisorPositionId()));
+        assertThat(rows).allMatch(row -> "GBS INDIA".equals(row.center()));
+    }
+
+    @Test
+    void residualDailyPersonInMyHrCenterIsIgnored() {
+        when(centerSources.sourceMode("GBS INDIA")).thenReturn(CenterSource.MYHR_SKPI);
+        when(people.findActiveMyHrByCcgid("RESIDUAL001")).thenReturn(Optional.empty());
+        when(timesheet.findActivePerson("RESIDUAL001")).thenReturn(Optional.of(person("RESIDUAL001")));
+
+        assertThat(workforce.usesMyHr("RESIDUAL001")).isFalse();
+        assertThat(workforce.usesTimesheet("RESIDUAL001")).isFalse();
+        assertThat(workforce.findActivePerson("RESIDUAL001")).isEmpty();
+        assertThat(workforce.findActiveCenter("RESIDUAL001")).isEmpty();
+        assertThat(workforce.findActiveProductSeat("RESIDUAL001")).isEmpty();
+        assertThat(workforce.heldPositionIds("RESIDUAL001")).isEmpty();
+        verify(timesheet, never()).heldPositionIds(anyString());
+        verify(timesheet, never()).findActiveProductSeat(anyString());
+    }
+
+    @Test
+    void positionInCenterStaysOnTheConfiguredSource() {
+        when(centerSources.sourceMode("GBS CHINA")).thenReturn(CenterSource.TIMESHEET);
+        when(centerSources.sourceMode("GBS INDIA")).thenReturn(CenterSource.MYHR_SKPI);
+        when(timesheet.positionInCenter("GBS CHINA", "POS-VACANT")).thenReturn(true);
+        when(positions.findActiveMyHrByPositionId("POS-IND")).thenReturn(List.of(
+                OrgPosition.create(SNAPSHOT, "POS-IND", "SUPERVISOR", "GBS INDIA")));
+
+        assertThat(workforce.positionInCenter("GBS CHINA", "POS-VACANT")).isTrue();
+        assertThat(workforce.positionInCenter("GBS INDIA", "POS-IND")).isTrue();
+        verify(timesheet, never()).positionInCenter(eq("GBS INDIA"), anyString());
+        verify(positions, never()).findActiveMyHrByPositionId("POS-VACANT");
+    }
+
+    @Test
+    void occupantInCenterStaysOnTheConfiguredSource() {
+        when(centerSources.sourceMode("GBS CHINA")).thenReturn(CenterSource.TIMESHEET);
+        when(centerSources.sourceMode("GBS INDIA")).thenReturn(CenterSource.MYHR_SKPI);
+        when(timesheet.occupantInCenter("GBS CHINA", "POS-CHN"))
+                .thenReturn(new Occupant("POS-CHN", "CHN001", "China Supervisor"));
+        when(people.findActiveMyHrByPositionId("POS-IND")).thenReturn(List.of(person("IND001")));
+
+        assertThat(workforce.occupantInCenter("GBS CHINA", "POS-CHN").name()).isEqualTo("China Supervisor");
+        assertThat(workforce.occupantInCenter("GBS INDIA", "POS-IND").ccgid()).isEqualTo("IND001");
+        verify(timesheet, never()).occupantInCenter(eq("GBS INDIA"), anyString());
+        verify(timesheet, never()).occupant(anyString());
+    }
+
+    @Test
+    void hierarchyForPositionDoesNotFallThroughToTimesheet() {
+        when(centerSources.centersWith(CenterSource.MYHR_SKPI)).thenReturn(Set.of());
+        when(timesheet.dailyPositionIdsOutside(List.of("POS-ORPHAN"), Set.of())).thenReturn(Set.of());
+        when(people.findActiveMyHrByCcgid("POS-ORPHAN")).thenReturn(Optional.empty());
+        when(positions.findActiveMyHrByPositionId("POS-ORPHAN")).thenReturn(List.of());
+
+        assertThat(workforce.hierarchyForPosition("POS-ORPHAN")).isEmpty();
+        verify(timesheet, never()).hierarchyForPosition(anyString());
     }
 
     private static OrgPerson person(String ccgid) {

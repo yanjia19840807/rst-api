@@ -27,6 +27,7 @@ import com.cmacgm.gbs.rst.api.audit.application.AuditRecorder;
 import com.cmacgm.gbs.rst.api.audit.domain.AuditAction;
 import com.cmacgm.gbs.rst.api.audit.domain.AuditEntityType;
 import com.cmacgm.gbs.rst.api.common.error.ApiException;
+import com.cmacgm.gbs.rst.api.delegation.application.PositionCoverage;
 import com.cmacgm.gbs.rst.api.common.paging.PageResponse;
 import com.cmacgm.gbs.rst.api.common.time.CenterDates;
 import com.cmacgm.gbs.rst.api.common.time.MonthKeys;
@@ -100,6 +101,7 @@ public class ExerciseService {
     private final WorkflowRouter workflowRouter;
     private final AuditRecorder audits;
     private final ApprovalActorResolver actors;
+    private final PositionCoverage coverage;
     private final Clock clock;
 
     /**
@@ -121,6 +123,7 @@ public class ExerciseService {
             WorkflowRouter workflowRouter,
             AuditRecorder audits,
             ApprovalActorResolver actors,
+            PositionCoverage coverage,
             Clock clock) {
         this.exercises = exercises;
         this.access = access;
@@ -137,6 +140,7 @@ public class ExerciseService {
         this.workflowRouter = workflowRouter;
         this.audits = audits;
         this.actors = actors;
+        this.coverage = coverage;
         this.clock = clock;
     }
 
@@ -153,7 +157,10 @@ public class ExerciseService {
     public CreateExerciseResult create(String ownerCcgid, CreateExerciseRequest request) {
         // Resolve under repeatable-read so an ACTIVE switch cannot mix snapshots.
         validateSizingMonth(request.sizingMonth());
-        ExerciseFreeze freeze = ExerciseFreeze.resolve(toolkits, workforce, ownerCcgid, request.toolkitId());
+        String covered = coverage.positionId("SUPERVISOR");
+        ExerciseFreeze freeze = ExerciseFreeze.resolve(
+                toolkits, workforce, ownerCcgid, request.toolkitId(), covered);
+        String storedOwner = coverage.coveringVacant("SUPERVISOR") ? covered : ownerCcgid;
 
         Instant now = clock.instant();
         UUID exerciseId = UUID.randomUUID();
@@ -164,7 +171,7 @@ public class ExerciseService {
                 exerciseId,
                 code,
                 freeze.toolkit().getId(),
-                ownerCcgid,
+                storedOwner,
                 MonthKeys.parseMonthStart(request.sizingMonth()),
                 null,
                 null,
@@ -176,8 +183,8 @@ public class ExerciseService {
         exercise.setLatestAuditEventId(
                 audits.record(AuditEntityType.EXERCISE, exercise.getId(), AuditAction.CREATE, "SUPERVISOR").getId());
         exercises.save(exercise);
-        teamSetups.save(ExerciseTeamSetup.emptyShell(exerciseId, ownerCcgid, now));
-        List<String> notices = new ArrayList<>(initialization.initialize(exercise, ownerCcgid));
+        teamSetups.save(ExerciseTeamSetup.emptyShell(exerciseId, storedOwner, now));
+        List<String> notices = new ArrayList<>(initialization.initialize(exercise, storedOwner));
         // initialize() may clear the persistence context via bulk @Modifying ops.
         RstExercise reloaded = access.requireOwned(ownerCcgid, exerciseId);
         return new CreateExerciseResult(toResponse(reloaded, null, null), notices);
@@ -195,8 +202,7 @@ public class ExerciseService {
     @Transactional(readOnly = true)
     public ExerciseListView list(
             String ownerCcgid, ExerciseListQuery query, int page, int pageSize, String sort, String direction) {
-        List<RstExercise> owned =
-                exercises.findByOwnerCcgidAndDeletedFalseOrderByCreatedAtDescIdAsc(ownerCcgid);
+        List<RstExercise> owned = access.listOwned(ownerCcgid);
         Map<UUID, ProcessInstance> processes = processesOf(owned);
         Set<String> tabStatuses = tabStatuses(query.tab());
         List<RstExercise> inTab = owned.stream()

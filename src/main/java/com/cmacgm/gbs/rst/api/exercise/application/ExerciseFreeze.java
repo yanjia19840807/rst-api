@@ -50,11 +50,30 @@ public final class ExerciseFreeze {
      */
     public static ExerciseFreeze resolve(
             ToolkitRepository toolkits, WorkforceRead workforce, String ccgid, UUID toolkitId) {
+        return resolve(toolkits, workforce, ccgid, toolkitId, null);
+    }
+
+    /**
+     * Validates Supervisor scope and Shared KPI selections against the current source.
+     * A covered vacant Supervisor seat owns the Toolkit when that position still has the process.
+     *
+     * @param toolkits Toolkit lookup
+     * @param workforce org seats and Delivery HC for the Toolkit Center
+     * @param ccgid Supervisor CCGID
+     * @param toolkitId Toolkit to freeze
+     * @param coveredSupervisorPosition covered Supervisor position, or null
+     * @return resolved freeze snapshot
+     */
+    public static ExerciseFreeze resolve(
+            ToolkitRepository toolkits,
+            WorkforceRead workforce,
+            String ccgid,
+            UUID toolkitId,
+            String coveredSupervisorPosition) {
         Toolkit toolkit = toolkits.findActiveById(toolkitId)
                 .orElseThrow(() -> new ApiException(
                         HttpStatus.NOT_FOUND, "toolkit-not-found", "The Toolkit was not found."));
-        if (!workforce.supervisorOwnsScope(
-                ccgid, toolkit.getSupervisorPositionId(), toolkit.getPrimaryPl3Code(), toolkit.getCenter())) {
+        if (!ownsToolkitScope(workforce, ccgid, toolkit, coveredSupervisorPosition)) {
             throw new ApiException(
                     HttpStatus.FORBIDDEN, "toolkit-out-of-scope",
                     "The current Supervisor does not own the Toolkit scope.");
@@ -180,6 +199,18 @@ public final class ExerciseFreeze {
                 subtasks,
                 kpiViews,
                 kpi.syncDate());
+    }
+
+    private static boolean ownsToolkitScope(
+            WorkforceRead workforce, String ccgid, Toolkit toolkit, String coveredSupervisorPosition) {
+        if (workforce.supervisorOwnsScope(
+                ccgid, toolkit.getSupervisorPositionId(), toolkit.getPrimaryPl3Code(), toolkit.getCenter())) {
+            return true;
+        }
+        return coveredSupervisorPosition != null
+                && coveredSupervisorPosition.equals(toolkit.getSupervisorPositionId())
+                && workforce.positionHasScope(
+                        coveredSupervisorPosition, toolkit.getPrimaryPl3Code(), toolkit.getCenter());
     }
 
     public Toolkit toolkit() {
