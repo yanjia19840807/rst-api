@@ -176,65 +176,6 @@ public interface OrgSeatRepository
             @Param("ccgid") String ccgid, @Param("roleType") String roleType);
 
     /**
-     * Every position occupied by someone in this Center, any role.
-     *
-     * @param center GBS center
-     * @return position ids
-     */
-    @Query("""
-            select distinct o.id.positionId
-            from OrgSeat o, OrgPerson p, SourceSnapshot r
-            where o.id.syncRunId = r.id
-              and p.id.syncRunId = r.id
-              and o.id.ccgid = p.id.ccgid
-              and r.kind = 'MYHR'
-              and r.status = 'ACTIVE'
-              and p.center = :center
-            order by o.id.positionId
-            """)
-    List<String> findActiveMyHrPositionIdsByCenter(@Param("center") String center);
-
-    /**
-     * Whether this MyHR position is occupied in the Center.
-     *
-     * @param positionId MyHR position code
-     * @param center GBS center
-     * @return true when present
-     */
-    @Query("""
-            select count(o) > 0
-            from OrgSeat o, OrgPerson p, SourceSnapshot r
-            where o.id.syncRunId = r.id
-              and p.id.syncRunId = r.id
-              and o.id.ccgid = p.id.ccgid
-              and r.kind = 'MYHR'
-              and r.status = 'ACTIVE'
-              and p.center = :center
-              and o.id.positionId = :positionId
-            """)
-    boolean existsActiveMyHrPositionInCenter(
-            @Param("positionId") String positionId, @Param("center") String center);
-
-    /**
-     * Whether this position belongs to the Center.
-     *
-     * @param positionId Timesheet position
-     * @param center GBS center
-     * @return true when present
-     */
-    @Query("""
-            select count(o) > 0
-            from OrgSeat o, SourceSnapshot r
-            where o.id.syncRunId = r.id
-              and r.kind = 'DAILY'
-              and r.status = 'ACTIVE'
-              and r.center = :center
-              and o.id.positionId = :positionId
-            """)
-    boolean existsActivePositionInCenter(
-            @Param("positionId") String positionId, @Param("center") String center);
-
-    /**
      * ACTIVE Daily occupancies.
      *
      * @param center exact run center; blank matches all
@@ -463,34 +404,6 @@ public interface OrgSeatRepository
               and o.id.roleType = 'DOMAIN_HEAD'
             """)
     int deleteDomainHeadSeats(@Param("snapshotId") UUID snapshotId);
-
-    /**
-     * Local Transformation Head seats for this Center on one snapshot.
-     * A Center has one configured position, so this is the single LTH row plus any
-     * stale row still held by someone in the Center.
-     *
-     * @param snapshotId active Daily or MyHR snapshot
-     * @param center GBS center
-     * @param positionId configured LTH position
-     * @return seats
-     */
-    @Query("""
-            select o
-            from OrgSeat o
-            where o.id.syncRunId = :snapshotId
-              and o.id.roleType = 'LOCAL_TRANSFORMATION_HEAD'
-              and (
-                  o.id.positionId = :positionId
-                  or o.id.ccgid in (
-                      select p.id.ccgid from OrgPerson p
-                      where p.id.syncRunId = :snapshotId and p.center = :center
-                  )
-              )
-            """)
-    List<OrgSeat> findLthSeatsForCenter(
-            @Param("snapshotId") UUID snapshotId,
-            @Param("center") String center,
-            @Param("positionId") String positionId);
 
     /**
      * Removes Local Transformation Head seats for this Center on one snapshot.

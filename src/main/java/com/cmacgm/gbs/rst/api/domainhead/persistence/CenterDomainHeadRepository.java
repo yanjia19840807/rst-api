@@ -16,14 +16,6 @@ import org.springframework.data.repository.query.Param;
 public interface CenterDomainHeadRepository extends JpaRepository<CenterDomainHead, CenterDomainHead.Id> {
 
     /**
-     * All mappings for a Center.
-     *
-     * @param center GBS center
-     * @return mappings
-     */
-    List<CenterDomainHead> findByKeyCenterOrderByKeyDomainAsc(String center);
-
-    /**
      * Mapping for one Center × Domain.
      *
      * @param center GBS center

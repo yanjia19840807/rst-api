@@ -2,7 +2,6 @@ package com.cmacgm.gbs.rst.api.timesheet.persistence;
 
 import java.util.Collection;
 import java.util.List;
-import java.util.Optional;
 import java.util.UUID;
 
 import com.cmacgm.gbs.rst.api.timesheet.domain.OrgPosition;
@@ -51,25 +50,6 @@ public interface OrgPositionRepository
             order by p.id.positionId, p.id.roleType
             """)
     List<OrgPosition> findActiveByPositionIdIn(@Param("positionIds") Collection<String> positionIds);
-
-    /**
-     * Finds an ACTIVE Daily position node.
-     *
-     * @param positionId position
-     * @param roleType AGENT / SUPERVISOR / SR_MANAGER
-     * @return position when present
-     */
-    @Query("""
-            select p
-            from OrgPosition p, SourceSnapshot r
-            where p.id.syncRunId = r.id
-              and r.kind = 'DAILY'
-              and r.status = 'ACTIVE'
-              and p.id.positionId = :positionId
-              and p.id.roleType = :roleType
-            """)
-    Optional<OrgPosition> findActiveByPositionIdAndRole(
-            @Param("positionId") String positionId, @Param("roleType") String roleType);
 
     /**
      * ACTIVE Daily positions in a Center that carry a role other than the given one.
@@ -333,96 +313,6 @@ public interface OrgPositionRepository
             @Param("center") String center, @Param("q") String q, Pageable pageable);
 
     /**
-     * ACTIVE Daily AGENT seats with Supervisor and SR Manager parents.
-     *
-     * @param center exact Agent-seat center; blank matches all
-     * @param q position id or occupant name on Agent, Supervisor or SR Manager; blank matches all
-     * @param pageable page
-     * @return one row per AGENT position
-     */
-    @Query(
-            value = """
-                    select agent.id.positionId as agentPositionId,
-                           supervisorEdge.id.parentPositionId as supervisorPositionId,
-                           managerEdge.id.parentPositionId as srManagerPositionId,
-                           r.center as center
-                    from OrgPosition agent
-                    join SourceSnapshot r on agent.id.syncRunId = r.id
-                    left join OrgPositionParent supervisorEdge
-                      on supervisorEdge.id.syncRunId = agent.id.syncRunId
-                     and supervisorEdge.id.positionId = agent.id.positionId
-                     and supervisorEdge.id.roleType = agent.id.roleType
-                    left join OrgPositionParent managerEdge
-                      on managerEdge.id.syncRunId = agent.id.syncRunId
-                     and managerEdge.id.positionId = supervisorEdge.id.parentPositionId
-                     and managerEdge.id.roleType = supervisorEdge.id.parentRoleType
-                    where r.kind = 'DAILY'
-                      and r.status = 'ACTIVE'
-                      and agent.id.roleType = 'AGENT'
-                      and (:center = '' or r.center = :center)
-                      and (:q = ''
-                           or lower(agent.id.positionId) like lower(concat('%', :q, '%'))
-                           or lower(coalesce(supervisorEdge.id.parentPositionId, '')) like lower(concat('%', :q, '%'))
-                           or lower(coalesce(managerEdge.id.parentPositionId, '')) like lower(concat('%', :q, '%'))
-                           or exists (
-                                select 1
-                                from OrgPerson occupant, OrgSeat seat,
-                                     SourceSnapshot occupantRun
-                                where occupant.id.syncRunId = occupantRun.id
-                                  and seat.id.syncRunId = occupantRun.id
-                                  and seat.id.ccgid = occupant.id.ccgid
-                                  and occupantRun.kind = 'DAILY'
-                                  and occupantRun.status = 'ACTIVE'
-                                  and occupantRun.center = r.center
-                                  and occupant.center = r.center
-                                  and seat.id.positionId in (
-                                        agent.id.positionId,
-                                        supervisorEdge.id.parentPositionId,
-                                        managerEdge.id.parentPositionId)
-                                  and lower(occupant.name) like lower(concat('%', :q, '%'))))
-                    order by r.center, agent.id.positionId
-                    """,
-            countQuery = """
-                    select count(agent)
-                    from OrgPosition agent
-                    join SourceSnapshot r on agent.id.syncRunId = r.id
-                    left join OrgPositionParent supervisorEdge
-                      on supervisorEdge.id.syncRunId = agent.id.syncRunId
-                     and supervisorEdge.id.positionId = agent.id.positionId
-                     and supervisorEdge.id.roleType = agent.id.roleType
-                    left join OrgPositionParent managerEdge
-                      on managerEdge.id.syncRunId = agent.id.syncRunId
-                     and managerEdge.id.positionId = supervisorEdge.id.parentPositionId
-                     and managerEdge.id.roleType = supervisorEdge.id.parentRoleType
-                    where r.kind = 'DAILY'
-                      and r.status = 'ACTIVE'
-                      and agent.id.roleType = 'AGENT'
-                      and (:center = '' or r.center = :center)
-                      and (:q = ''
-                           or lower(agent.id.positionId) like lower(concat('%', :q, '%'))
-                           or lower(coalesce(supervisorEdge.id.parentPositionId, '')) like lower(concat('%', :q, '%'))
-                           or lower(coalesce(managerEdge.id.parentPositionId, '')) like lower(concat('%', :q, '%'))
-                           or exists (
-                                select 1
-                                from OrgPerson occupant, OrgSeat seat,
-                                     SourceSnapshot occupantRun
-                                where occupant.id.syncRunId = occupantRun.id
-                                  and seat.id.syncRunId = occupantRun.id
-                                  and seat.id.ccgid = occupant.id.ccgid
-                                  and occupantRun.kind = 'DAILY'
-                                  and occupantRun.status = 'ACTIVE'
-                                  and occupantRun.center = r.center
-                                  and occupant.center = r.center
-                                  and seat.id.positionId in (
-                                        agent.id.positionId,
-                                        supervisorEdge.id.parentPositionId,
-                                        managerEdge.id.parentPositionId)
-                                  and lower(occupant.name) like lower(concat('%', :q, '%'))))
-                    """)
-    Page<PositionChain> searchActiveChains(
-            @Param("center") String center, @Param("q") String q, Pageable pageable);
-
-    /**
      * Derived Agent × Supervisor × PL3 rows: Daily AGENT parent plus Monthly
      * scope owned by that Supervisor.
      *
@@ -574,19 +464,6 @@ public interface OrgPositionRepository
         String getPositionId();
 
         String getRoleType();
-
-        String getCenter();
-    }
-
-    /**
-     * One AGENT seat and its walked parent positions.
-     */
-    interface PositionChain {
-        String getAgentPositionId();
-
-        String getSupervisorPositionId();
-
-        String getSrManagerPositionId();
 
         String getCenter();
     }

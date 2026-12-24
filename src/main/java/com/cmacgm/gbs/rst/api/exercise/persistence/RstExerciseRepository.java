@@ -16,18 +16,6 @@ import org.springframework.data.repository.query.Param;
 public interface RstExerciseRepository extends JpaRepository<RstExercise, UUID> {
 
     /**
-     * Finds a non-deleted Exercise owned by a Supervisor.
-     * Loads Toolkit snapshot only; Subtasks / Shared KPI lines are fetched lazily in-transaction
-     * to avoid Hibernate {@code MultipleBagFetchException}.
-     *
-     * @param id Exercise id
-     * @param ownerCcgid owner Supervisor ccgid
-     * @return optional Exercise
-     */
-    @EntityGraph(attributePaths = {"toolkitSnapshot"})
-    Optional<RstExercise> findByIdAndOwnerCcgidAndDeletedFalse(UUID id, String ownerCcgid);
-
-    /**
      * Finds a non-deleted Exercise by id (owner or approver read path).
      *
      * @param id Exercise id
@@ -61,14 +49,6 @@ public interface RstExerciseRepository extends JpaRepository<RstExercise, UUID> 
             """)
     List<RstExercise> findBySupervisorPositionIdAndDeletedFalseOrderByCreatedAtDescIdAsc(
             @Param("supervisorPositionId") String supervisorPositionId);
-
-    /**
-     * Returns whether any Exercise references the Toolkit.
-     *
-     * @param toolkitId Toolkit id
-     * @return true when referenced
-     */
-    boolean existsByToolkitId(UUID toolkitId);
 
     /**
      * Lists non-deleted Exercises for one Toolkit owned by a Supervisor, newest first.

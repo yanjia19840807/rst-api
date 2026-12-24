@@ -1,7 +1,6 @@
 package com.cmacgm.gbs.rst.api.mail.persistence;
 
 import java.util.List;
-import java.util.Optional;
 
 import com.cmacgm.gbs.rst.api.mail.domain.SsoProfile;
 import org.springframework.data.jpa.repository.JpaRepository;
@@ -25,10 +24,4 @@ public interface SsoProfileRepository extends JpaRepository<SsoProfile, String> 
      * @return profiles
      */
     List<SsoProfile> findByRole(String role);
-
-    /**
-     * @param ccgid identity
-     * @return profile
-     */
-    Optional<SsoProfile> findByCcgidIgnoreCase(String ccgid);
 }

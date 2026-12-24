@@ -21,13 +21,7 @@ import org.springframework.data.repository.query.Param;
 public interface TmsSessionRepository
         extends JpaRepository<TmsSession, UUID>, JpaSpecificationExecutor<TmsSession> {
 
-    boolean existsByAgentCcgidAndStatusIn(String agentCcgid, Collection<TmsSessionStatus> statuses);
-
-    boolean existsByToolkit_Id(UUID toolkitId);
-
     long countByToolkit_IdAndEnabled(UUID toolkitId, boolean enabled);
-
-    long countByToolkitSubtask_IdAndStatus(UUID toolkitSubtaskId, TmsSessionStatus status);
 
     long countByToolkitSubtask_IdAndEnabled(UUID toolkitSubtaskId, boolean enabled);
 
@@ -65,8 +59,6 @@ public interface TmsSessionRepository
 
     @EntityGraph(attributePaths = {"toolkit", "toolkitSubtask", "pauseIntervals"})
     Optional<TmsSession> findBySessionNoAndAgentCcgid(String sessionNo, String agentCcgid);
-
-    boolean existsByPositionIdAndStatusIn(String positionId, Collection<TmsSessionStatus> statuses);
 
     @EntityGraph(attributePaths = {"toolkit", "toolkitSubtask"})
     Optional<TmsSession> findFirstByPositionIdAndStatusIn(
