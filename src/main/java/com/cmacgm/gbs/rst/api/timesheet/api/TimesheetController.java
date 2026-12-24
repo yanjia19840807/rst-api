@@ -14,6 +14,7 @@ import com.cmacgm.gbs.rst.api.delegation.application.PositionCoverage;
 import com.cmacgm.gbs.rst.api.security.RstPrincipal;
 import com.cmacgm.gbs.rst.api.security.SourceDataAccess;
 import com.cmacgm.gbs.rst.api.timesheet.application.TimesheetReadService;
+import com.cmacgm.gbs.rst.api.workforce.SourceCopy;
 import com.cmacgm.gbs.rst.api.workforce.WorkforceRead;
 import com.cmacgm.gbs.rst.api.timesheet.application.TimesheetReadService.ActiveSnapshots;
 import com.cmacgm.gbs.rst.api.timesheet.application.TimesheetReadService.CenterPerson;
@@ -114,7 +115,7 @@ public class TimesheetController {
             throw new ApiException(
                     HttpStatus.FORBIDDEN,
                     "timesheet-out-of-scope",
-                    "The requested Timesheet scope is not owned by the current Supervisor.");
+                    SourceCopy.supervisorScopeNotOwned());
         }
         String center = hierarchy.stream()
                 .filter(item -> item.supervisorPositionId().equals(resolvedPosition)

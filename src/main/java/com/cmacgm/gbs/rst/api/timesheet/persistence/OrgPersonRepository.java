@@ -124,6 +124,68 @@ public interface OrgPersonRepository extends JpaRepository<OrgPerson, OrgPerson.
             @Param("supervisorCcgid") String supervisorCcgid);
 
     /**
+     * Occupied Daily Agent seats that report to this Supervisor position.
+     *
+     * @param supervisorPositionId supervisor position
+     * @param center GBS center
+     * @return agents
+     */
+    @Query("""
+            select distinct new com.cmacgm.gbs.rst.api.workforce.ScopeAgent(
+                    agent.id.ccgid, agent.name, agentSeat.id.positionId)
+            from OrgPerson agent, OrgSeat agentSeat, OrgPosition child, OrgPositionParent edge,
+                 SourceSnapshot daily
+            where agent.id.syncRunId = daily.id
+              and agentSeat.id.syncRunId = daily.id
+              and child.id.syncRunId = daily.id
+              and edge.id.syncRunId = daily.id
+              and daily.kind = 'DAILY'
+              and daily.status = 'ACTIVE'
+              and daily.center = :center
+              and agent.center = :center
+              and agentSeat.id.ccgid = agent.id.ccgid
+              and agentSeat.id.roleType = 'AGENT'
+              and child.id.positionId = agentSeat.id.positionId
+              and child.id.roleType = 'AGENT'
+              and edge.id.positionId = child.id.positionId
+              and edge.id.roleType = child.id.roleType
+              and edge.id.parentPositionId = :supervisorPositionId
+              and edge.id.parentRoleType = 'SUPERVISOR'
+            order by agent.name, agent.id.ccgid
+            """)
+    List<com.cmacgm.gbs.rst.api.workforce.ScopeAgent> findActiveAgentsReportingTo(
+            @Param("supervisorPositionId") String supervisorPositionId,
+            @Param("center") String center);
+
+    /**
+     * Occupied MyHR Agent seats that report to this Supervisor position.
+     *
+     * @param supervisorPositionId supervisor position
+     * @param center GBS center
+     * @return agents
+     */
+    @Query("""
+            select distinct new com.cmacgm.gbs.rst.api.workforce.ScopeAgent(
+                    agent.id.ccgid, agent.name, agentSeat.id.positionId)
+            from OrgPerson agent, OrgSeat agentSeat, OrgPositionParent edge, SourceSnapshot myhr
+            where agent.id.syncRunId = myhr.id
+              and agentSeat.id.syncRunId = myhr.id
+              and edge.id.syncRunId = myhr.id
+              and myhr.kind = 'MYHR'
+              and myhr.status = 'ACTIVE'
+              and agent.center = :center
+              and agentSeat.id.ccgid = agent.id.ccgid
+              and agentSeat.id.roleType = 'AGENT'
+              and edge.id.positionId = agentSeat.id.positionId
+              and edge.id.roleType = 'AGENT'
+              and edge.id.parentPositionId = :supervisorPositionId
+            order by agent.name, agent.id.ccgid
+            """)
+    List<com.cmacgm.gbs.rst.api.workforce.ScopeAgent> findMyHrAgentsReportingTo(
+            @Param("supervisorPositionId") String supervisorPositionId,
+            @Param("center") String center);
+
+    /**
      * Occupants of bindable positions in the ACTIVE Daily snapshot.
      *
      * @param positionIds occupied positions

@@ -14,7 +14,8 @@ public record TimesheetAlignmentView(
         boolean outOfScope,
         LocalDate currentMonthlySyncDate,
         BigDecimal currentDeliveryHc,
-        List<LineView> lines) {
+        List<LineView> lines,
+        String sourceMode) {
 
     /**
      * Maps a computed alignment.
@@ -23,6 +24,15 @@ public record TimesheetAlignmentView(
      * @return API view
      */
     public static TimesheetAlignmentView from(TimesheetAlignment alignment) {
+        return from(alignment, null);
+    }
+
+    /**
+     * @param alignment computed result
+     * @param sourceMode TIMESHEET or MYHR_SKPI for the Toolkit Center
+     * @return API view
+     */
+    public static TimesheetAlignmentView from(TimesheetAlignment alignment, String sourceMode) {
         return new TimesheetAlignmentView(
                 alignment.structuralDrift(),
                 alignment.outOfScope(),
@@ -35,7 +45,8 @@ public record TimesheetAlignmentView(
                                 line.customerCountry(),
                                 line.missing(),
                                 line.currentDeliveryHc()))
-                        .toList());
+                        .toList(),
+                sourceMode);
     }
 
     public boolean lineMissing(String carrier, String site, String customerCountry) {

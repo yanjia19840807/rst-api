@@ -15,6 +15,7 @@ public record CurrentUserResponse(
         List<String> roles,
         List<String> scopes,
         String center,
+        String sourceMode,
         String jobRole,
         List<String> positionIds,
         ActorView actor,
@@ -71,6 +72,27 @@ public record CurrentUserResponse(
             List<String> positionIds,
             List<String> delegatedPositionRoles,
             String delegatedOccupantName) {
+        return from(
+                principal,
+                devOverrideEnabled,
+                jobRole,
+                positionIds,
+                delegatedPositionRoles,
+                delegatedOccupantName,
+                null);
+    }
+
+    /**
+     * @param sourceMode TIMESHEET or MYHR_SKPI for the caller's Center
+     */
+    public static CurrentUserResponse from(
+            RstPrincipal principal,
+            Boolean devOverrideEnabled,
+            String jobRole,
+            List<String> positionIds,
+            List<String> delegatedPositionRoles,
+            String delegatedOccupantName,
+            String sourceMode) {
         ActorView actor = new ActorView(principal.actorCcgid(), principal.actorDisplayName());
         List<String> coveredRoles = principal.delegatedPositionId() == null
                 ? List.of()
@@ -83,6 +105,7 @@ public record CurrentUserResponse(
                 List.copyOf(principal.roles()),
                 List.copyOf(principal.scopes()),
                 principal.center(),
+                sourceMode,
                 jobRole,
                 positions,
                 actor,

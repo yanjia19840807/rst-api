@@ -1354,6 +1354,128 @@ class SupervisorApiIntegrationTests {
     }
 
     @Test
+    void exportsSelectedToolkitWorkbookSections() throws Exception {
+        String toolkitId = JsonPath.read(createToolkit("Partial Export Toolkit"), "$.id");
+        var result = mockMvc.perform(get("/api/v1/toolkits/{id}/export", toolkitId)
+                        .param("sections", "toolkit")
+                        .param("sections", "monthlyVolume")
+                        .param("sections", "tms")
+                        .header("X-Dev-Role", "SUPERVISOR"))
+                .andExpect(status().isOk())
+                .andReturn();
+        byte[] body = result.getResponse().getContentAsByteArray();
+        try (var workbook = new org.apache.poi.xssf.usermodel.XSSFWorkbook(
+                new java.io.ByteArrayInputStream(body))) {
+            org.junit.jupiter.api.Assertions.assertEquals(
+                    List.of("Toolkit", "TMS", "Monthly Volume"),
+                    java.util.stream.IntStream.range(0, workbook.getNumberOfSheets())
+                            .mapToObj(i -> workbook.getSheetAt(i).getSheetName())
+                            .toList());
+        }
+    }
+
+    @Test
+    void alwaysIncludesToolkitInfoSheet() throws Exception {
+        String toolkitId = JsonPath.read(createToolkit("Required Toolkit Sheet"), "$.id");
+        var result = mockMvc.perform(get("/api/v1/toolkits/{id}/export", toolkitId)
+                        .param("sections", "monthlyVolume")
+                        .header("X-Dev-Role", "SUPERVISOR"))
+                .andExpect(status().isOk())
+                .andReturn();
+        byte[] body = result.getResponse().getContentAsByteArray();
+        try (var workbook = new org.apache.poi.xssf.usermodel.XSSFWorkbook(
+                new java.io.ByteArrayInputStream(body))) {
+            org.junit.jupiter.api.Assertions.assertEquals(
+                    List.of("Toolkit", "Monthly Volume"),
+                    java.util.stream.IntStream.range(0, workbook.getNumberOfSheets())
+                            .mapToObj(i -> workbook.getSheetAt(i).getSheetName())
+                            .toList());
+        }
+    }
+
+    @Test
+    void rejectsUnknownToolkitExportSection() throws Exception {
+        String toolkitId = JsonPath.read(createToolkit("Invalid Export Toolkit"), "$.id");
+        mockMvc.perform(get("/api/v1/toolkits/{id}/export", toolkitId)
+                        .param("sections", "volume")
+                        .header("X-Dev-Role", "SUPERVISOR"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.detail").value(containsString("Unknown export section")));
+    }
+
+    @Test
+    void rejectsEmptyToolkitExportSections() throws Exception {
+        String toolkitId = JsonPath.read(createToolkit("Empty Export Toolkit"), "$.id");
+        mockMvc.perform(get("/api/v1/toolkits/{id}/export", toolkitId)
+                        .param("sections", "")
+                        .header("X-Dev-Role", "SUPERVISOR"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.detail").value(containsString("Select at least one export section")));
+    }
+
+    @Test
+    void returnsToolkitLatestStateAndRelatedExercises() throws Exception {
+        String toolkitId = JsonPath.read(createToolkit("Latest State Toolkit"), "$.id");
+
+        mockMvc.perform(get("/api/v1/toolkits/{id}/latest-state", toolkitId)
+                        .header("X-Dev-Role", "SUPERVISOR"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.teamSetup").value(org.hamcrest.Matchers.nullValue()))
+                .andExpect(jsonPath("$.support.length()").value(0))
+                .andExpect(jsonPath("$.holidays.length()").value(0))
+                .andExpect(jsonPath("$.monthlyVolumes.length()").value(0))
+                .andExpect(jsonPath("$.exercises.length()").value(0));
+
+        String exerciseId = JsonPath.read(createExercise(toolkitId), "$.exercise.id");
+        UUID toolkitUuid = UUID.fromString(toolkitId);
+        UUID exerciseUuid = UUID.fromString(exerciseId);
+        jdbcTemplate.update(
+                """
+                insert into exercise_holiday
+                    (id, exercise_id, holiday_date, holiday_name, holiday_type, is_deleted, version)
+                values (?, ?, DATE '2024-12-25', 'Christmas', 'HOLIDAY', false, 0)
+                """,
+                UUID.randomUUID(),
+                exerciseUuid);
+        jdbcTemplate.update(
+                """
+                insert into exercise_production_support_item
+                    (id, exercise_id, lineage_id, category, activity, frequency_code,
+                     volume, unit_of_measure, workload_per_unit_minutes, is_deleted, version)
+                values (?, ?, ?, 'Operations', 'Latest reporting', 'MONTHLY',
+                        10, 'case', 5, false, 0)
+                """,
+                UUID.randomUUID(),
+                exerciseUuid,
+                UUID.randomUUID());
+        RstExercise exercise = exercises.findById(exerciseUuid).orElseThrow();
+        toolkitAssociatedData.replaceSnapshots(exercise, SUPERVISOR_CCGID, NOW);
+        toolkitVolumes.upsertMonthly(
+                toolkitUuid,
+                LocalDate.of(2026, 7, 1),
+                new BigDecimal("110"),
+                new BigDecimal("0.90"),
+                exerciseUuid,
+                SUPERVISOR_CCGID,
+                NOW);
+
+        mockMvc.perform(get("/api/v1/toolkits/{id}/latest-state", toolkitId)
+                        .header("X-Dev-Role", "SUPERVISOR"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.sourceExercise.id").value(exerciseId))
+                .andExpect(jsonPath("$.teamSetup").isMap())
+                .andExpect(jsonPath("$.support.length()").value(1))
+                .andExpect(jsonPath("$.support[0].activity").value("Latest reporting"))
+                .andExpect(jsonPath("$.holidays.length()").value(1))
+                .andExpect(jsonPath("$.holidays[0].holidayName").value("Christmas"))
+                .andExpect(jsonPath("$.monthlyVolumes.length()").value(1))
+                .andExpect(jsonPath("$.monthlyVolumes[0].month").value("2026-07"))
+                .andExpect(jsonPath("$.exercises.length()").value(1))
+                .andExpect(jsonPath("$.exercises[0].id").value(exerciseId))
+                .andExpect(jsonPath("$.exercises[0].workflowStatus").value("IN_PROGRESS"));
+    }
+
+    @Test
     void rejectsToolkitAndExerciseWithoutSharedKpiSelection() throws Exception {
         mockMvc.perform(post("/api/v1/toolkits")
                         .header("X-Dev-Role", "SUPERVISOR")

@@ -179,6 +179,23 @@ public class TimesheetReadService {
     }
 
     /**
+     * Occupied Daily Agents who report to this Supervisor position.
+     *
+     * @param supervisorPositionId supervisor position
+     * @param center GBS center
+     * @return agents
+     */
+    @Transactional(readOnly = true)
+    public List<com.cmacgm.gbs.rst.api.workforce.ScopeAgent> agentsReportingTo(
+            String supervisorPositionId, String center) {
+        if (supervisorPositionId == null || supervisorPositionId.isBlank()
+                || center == null || center.isBlank()) {
+            return List.of();
+        }
+        return people.findActiveAgentsReportingTo(supervisorPositionId.trim(), center.trim());
+    }
+
+    /**
      * Toolkit hierarchy for a Supervisor occupant.
      *
      * @param supervisorCcgid supervisor

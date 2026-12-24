@@ -698,6 +698,21 @@ public class MyHrWorkforceSource {
     }
 
     /**
+     * Occupied MyHR Agents who report to this Supervisor position.
+     *
+     * @param supervisorPositionId supervisor position
+     * @param center GBS center
+     * @return agents
+     */
+    public List<ScopeAgent> agentsReportingTo(String supervisorPositionId, String center) {
+        String canonical = canonical(center);
+        if (canonical == null || supervisorPositionId == null || supervisorPositionId.isBlank()) {
+            return List.of();
+        }
+        return people.findMyHrAgentsReportingTo(supervisorPositionId.trim(), canonical);
+    }
+
+    /**
      * @param positionId supervisor position
      * @param pl3Code process
      * @param center GBS center

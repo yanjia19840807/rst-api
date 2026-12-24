@@ -8,12 +8,15 @@ import jakarta.validation.Valid;
 import com.cmacgm.gbs.rst.api.delegation.application.PositionCoverage;
 import com.cmacgm.gbs.rst.api.security.RstPrincipal;
 import com.cmacgm.gbs.rst.api.toolkit.api.dto.CreateToolkitRequest;
+import com.cmacgm.gbs.rst.api.toolkit.api.dto.ToolkitLatestStateView;
 import com.cmacgm.gbs.rst.api.toolkit.api.dto.ToolkitListView;
 import com.cmacgm.gbs.rst.api.toolkit.api.dto.ToolkitResponse;
+import com.cmacgm.gbs.rst.api.toolkit.api.dto.ToolkitScopeAgentsView;
 import com.cmacgm.gbs.rst.api.toolkit.api.dto.UpdateToolkitRequest;
 import com.cmacgm.gbs.rst.api.toolkit.api.dto.WriteSubtaskRequest;
 import com.cmacgm.gbs.rst.api.toolkit.application.ToolkitExportService;
 import com.cmacgm.gbs.rst.api.toolkit.application.ToolkitExportService.ExportFile;
+import com.cmacgm.gbs.rst.api.toolkit.application.ToolkitLatestStateService;
 import com.cmacgm.gbs.rst.api.toolkit.application.ToolkitService;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
@@ -37,12 +40,17 @@ public class ToolkitController {
 
     private final ToolkitService toolkits;
     private final ToolkitExportService exports;
+    private final ToolkitLatestStateService latestState;
     private final PositionCoverage coverage;
 
     public ToolkitController(
-            ToolkitService toolkits, ToolkitExportService exports, PositionCoverage coverage) {
+            ToolkitService toolkits,
+            ToolkitExportService exports,
+            ToolkitLatestStateService latestState,
+            PositionCoverage coverage) {
         this.toolkits = toolkits;
         this.exports = exports;
+        this.latestState = latestState;
         this.coverage = coverage;
     }
 
@@ -105,17 +113,51 @@ public class ToolkitController {
                 direction);
     }
 
+    /**
+     * Agents who can currently use a Toolkit for the selected Supervisor position and PL3.
+     *
+     * @param principal authenticated manager
+     * @param center GBS center
+     * @param supervisorPositionId supervisor position
+     * @param pl3Code process
+     * @return derived Agent list
+     */
+    @GetMapping("/scope-agents")
+    @PreAuthorize("hasRole('SUPERVISOR')")
+    public ToolkitScopeAgentsView scopeAgents(
+            @AuthenticationPrincipal RstPrincipal principal,
+            @RequestParam String center,
+            @RequestParam String supervisorPositionId,
+            @RequestParam String pl3Code) {
+        return toolkits.scopeAgents(supervisor(principal), center, supervisorPositionId, pl3Code);
+    }
+
     @GetMapping("/{id}/export")
     @PreAuthorize("hasRole('SUPERVISOR')")
     public ResponseEntity<byte[]> export(
             @AuthenticationPrincipal RstPrincipal principal,
-            @PathVariable UUID id) {
-        ExportFile file = exports.export(supervisor(principal), id);
+            @PathVariable UUID id,
+            @RequestParam(required = false) List<String> sections) {
+        ExportFile file = exports.export(supervisor(principal), id, sections);
         return ResponseEntity.ok()
                 .header(HttpHeaders.CONTENT_DISPOSITION, "attachment; filename=\"" + file.filename() + "\"")
                 .contentType(MediaType.parseMediaType(
                         "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"))
                 .body(file.body());
+    }
+
+    /**
+     * Returns Toolkit latest Associated Data, canonical volume, and related Exercises.
+     *
+     * @param principal authenticated Supervisor
+     * @param id Toolkit id
+     * @return latest-state view
+     */
+    @GetMapping("/{id}/latest-state")
+    @PreAuthorize("hasRole('SUPERVISOR')")
+    public ToolkitLatestStateView latestState(
+            @AuthenticationPrincipal RstPrincipal principal, @PathVariable UUID id) {
+        return latestState.get(supervisor(principal), id);
     }
 
     @GetMapping("/{id}")

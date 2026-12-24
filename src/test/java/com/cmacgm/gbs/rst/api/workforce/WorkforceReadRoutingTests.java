@@ -206,6 +206,37 @@ class WorkforceReadRoutingTests {
     }
 
     @Test
+    void toolkitScopeAgentsUseMyHrReportingWhenTheCenterIsMyHr() {
+        when(centerSources.sourceMode("GBS INDIA")).thenReturn(CenterSource.MYHR_SKPI);
+        when(processes.existsActiveShared("GBS INDIA", "PL3-A")).thenReturn(true);
+        when(seats.findActiveMyHrByPositionId("POS-SUP")).thenReturn(List.of(
+                OrgSeat.create(SNAPSHOT, "SUP001", "POS-SUP", "SUPERVISOR")));
+        when(people.existsActiveMyHrInCenter("SUP001", "GBS INDIA")).thenReturn(true);
+        when(people.findMyHrAgentsReportingTo("POS-SUP", "GBS INDIA")).thenReturn(List.of(
+                new com.cmacgm.gbs.rst.api.workforce.ScopeAgent("AGT001", "Agent One", "POS-AGT")));
+
+        var view = workforce.toolkitScopeAgents("POS-SUP", "PL3-A", "GBS INDIA");
+
+        assertThat(view.sourceMode()).isEqualTo(CenterSource.MYHR_SKPI);
+        assertThat(view.processInScope()).isTrue();
+        assertThat(view.agents()).extracting(agent -> agent.ccgid()).containsExactly("AGT001");
+        verify(timesheet, never()).agentsReportingTo(anyString(), anyString());
+    }
+
+    @Test
+    void toolkitScopeAgentsStayEmptyWhenTheProcessLeftScope() {
+        when(centerSources.sourceMode("GBS INDIA")).thenReturn(CenterSource.MYHR_SKPI);
+        when(processes.existsActiveShared("GBS INDIA", "PL3-A")).thenReturn(false);
+
+        var view = workforce.toolkitScopeAgents("POS-SUP", "PL3-A", "GBS INDIA");
+
+        assertThat(view.processInScope()).isFalse();
+        assertThat(view.emptyReason()).isEqualTo("PROCESS_OUT_OF_SCOPE");
+        assertThat(view.agents()).isEmpty();
+        verify(people, never()).findMyHrAgentsReportingTo(anyString(), anyString());
+    }
+
+    @Test
     void dailySeatInATimesheetCenterStaysAvailable() {
         when(timesheet.findActiveProductSeat("CHN001")).thenReturn(Optional.of(
                 new ProductSeat(Set.of("AGENT"), "GBS CHINA", "Daily Agent", "daily@dev.local")));

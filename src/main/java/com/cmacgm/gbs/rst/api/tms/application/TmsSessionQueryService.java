@@ -22,6 +22,7 @@ import com.cmacgm.gbs.rst.api.audit.domain.AuditEntityType;
 import com.cmacgm.gbs.rst.api.common.error.ApiException;
 import com.cmacgm.gbs.rst.api.delegation.application.PositionCoverage;
 import com.cmacgm.gbs.rst.api.common.paging.PageResponse;
+import com.cmacgm.gbs.rst.api.workforce.SourceCopy;
 import com.cmacgm.gbs.rst.api.workforce.WorkforceRead;
 import com.cmacgm.gbs.rst.api.timesheet.application.TimesheetReadService.TeamAgent;
 import com.cmacgm.gbs.rst.api.tms.api.dto.TmsSessionResponse;
@@ -448,7 +449,7 @@ public class TmsSessionQueryService {
             throw new ApiException(
                     HttpStatus.FORBIDDEN,
                     "toolkit-out-of-scope",
-                    "The Toolkit is outside the current Timesheet scope.");
+                    SourceCopy.toolkitOutOfScope());
         }
 
         String filterAgentCcgid = null;

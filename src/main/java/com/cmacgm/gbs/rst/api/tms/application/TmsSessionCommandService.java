@@ -27,6 +27,7 @@ import com.cmacgm.gbs.rst.api.tms.api.dto.UpdateTmsSessionRequest;
 import com.cmacgm.gbs.rst.api.tms.domain.TmsSession;
 import com.cmacgm.gbs.rst.api.tms.domain.TmsSessionStatus;
 import com.cmacgm.gbs.rst.api.tms.persistence.TmsSessionRepository;
+import com.cmacgm.gbs.rst.api.workforce.SourceCopy;
 import com.cmacgm.gbs.rst.api.workforce.WorkforceRead;
 import com.cmacgm.gbs.rst.api.toolkit.domain.Toolkit;
 import com.cmacgm.gbs.rst.api.toolkit.domain.ToolkitSubtask;
@@ -76,7 +77,7 @@ public class TmsSessionCommandService {
             throw new ApiException(
                     HttpStatus.FORBIDDEN,
                     "toolkit-out-of-scope",
-                    "The Agent is not currently assigned to the Toolkit scope by Timesheet.");
+                    SourceCopy.agentNotAssigned());
         }
         var subtask = resolveSubtask(toolkit, request.subtaskId(), true);
         requireWholeVolume(request.processedVolume());

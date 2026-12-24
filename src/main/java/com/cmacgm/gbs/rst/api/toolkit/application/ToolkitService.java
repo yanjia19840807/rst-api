@@ -32,6 +32,7 @@ import com.cmacgm.gbs.rst.api.toolkit.api.dto.SharedKpiSelectionRequest;
 import com.cmacgm.gbs.rst.api.toolkit.api.dto.ToolkitListView;
 import com.cmacgm.gbs.rst.api.toolkit.api.dto.ToolkitPl3Option;
 import com.cmacgm.gbs.rst.api.toolkit.api.dto.ToolkitResponse;
+import com.cmacgm.gbs.rst.api.toolkit.api.dto.ToolkitScopeAgentsView;
 import com.cmacgm.gbs.rst.api.toolkit.domain.ToolkitSharedKpiSelection;
 import com.cmacgm.gbs.rst.api.toolkit.api.dto.ToolkitResponse.SessionImpact;
 import com.cmacgm.gbs.rst.api.toolkit.api.dto.UpdateToolkitRequest;
@@ -170,6 +171,41 @@ public class ToolkitService {
                 CommaTokens.distinctSorted(kpiValues(scoped, ToolkitSharedKpiSelection::getCustomerCountry)));
     }
 
+    /**
+     * Agents who can currently use a Toolkit for this Supervisor position and PL3.
+     *
+     * @param ccgid supervisor
+     * @param center GBS center
+     * @param supervisorPositionId supervisor position
+     * @param pl3Code process
+     * @return derived Agent list
+     */
+    @Transactional(readOnly = true)
+    public ToolkitScopeAgentsView scopeAgents(
+            String ccgid, String center, String supervisorPositionId, String pl3Code) {
+        if (center == null || center.isBlank()
+                || supervisorPositionId == null || supervisorPositionId.isBlank()
+                || pl3Code == null || pl3Code.isBlank()) {
+            throw new ApiException(
+                    HttpStatus.UNPROCESSABLE_ENTITY,
+                    "toolkit-scope-incomplete",
+                    "Center, Supervisor position, and PL3 are required.");
+        }
+        String positionId = supervisorPositionId.trim();
+        boolean holds = workforce.heldPositionIds(ccgid).stream().anyMatch(positionId::equals);
+        String covered = coveredSupervisorPosition();
+        if (!holds && (covered == null || !covered.equals(positionId))) {
+            throw forbidden("toolkit-out-of-scope",
+                    "The requested Supervisor position is outside the current scope.");
+        }
+        var agents = workforce.toolkitScopeAgents(positionId, pl3Code.trim(), center.trim());
+        return new ToolkitScopeAgentsView(
+                agents.sourceMode(),
+                agents.processInScope(),
+                agents.emptyReason(),
+                agents.agents());
+    }
+
     @Transactional(readOnly = true)
     public ToolkitResponse detail(String ccgid, UUID id) {
         Toolkit toolkit = toolkits.findExistingById(id)
@@ -180,7 +216,7 @@ public class ToolkitService {
                 ccgid, toolkit.getSupervisorPositionId(), toolkit.getPrimaryPl3Code(), toolkit.getCenter());
         if (!supervisor && !agent) {
             throw forbidden("toolkit-out-of-scope",
-                    "The Toolkit is outside the current Timesheet scope.");
+                    "The Toolkit is outside the current Center scope.");
         }
         return toAlignedResponse(toolkit, 0, true);
     }
@@ -416,8 +452,13 @@ public class ToolkitService {
                 .map(selection -> new TimesheetAlignment.Key(
                         selection.getCarrier(), selection.getSite(), selection.getCustomerCountry()))
                 .toList();
-        TimesheetAlignmentView alignment = TimesheetAlignmentView.from(workforce.align(
-                toolkit.getCenter(), toolkit.getSupervisorPositionId(), toolkit.getPrimaryPl3Code(), keys));
+        TimesheetAlignmentView alignment = TimesheetAlignmentView.from(
+                workforce.align(
+                        toolkit.getCenter(),
+                        toolkit.getSupervisorPositionId(),
+                        toolkit.getPrimaryPl3Code(),
+                        keys),
+                workforce.sourceMode(toolkit.getCenter()));
         SessionImpact toolkitImpact = new SessionImpact(
                 (int) tmsSessions.countByToolkit_IdAndEnabled(toolkit.getId(), true),
                 (int) tmsSessions.countByToolkit_IdAndEnabled(toolkit.getId(), false));

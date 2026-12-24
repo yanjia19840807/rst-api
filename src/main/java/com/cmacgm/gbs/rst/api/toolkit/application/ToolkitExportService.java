@@ -9,7 +9,9 @@ import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 import java.time.format.DateTimeFormatter;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Set;
 import java.util.UUID;
 
 import com.cmacgm.gbs.rst.api.common.error.ApiException;
@@ -42,6 +44,18 @@ public class ToolkitExportService {
 
     private static final DateTimeFormatter ISO_INSTANT = DateTimeFormatter.ISO_INSTANT;
 
+    static final List<String> ALL_SECTIONS = List.of(
+            "toolkit",
+            "subtasks",
+            "sharedKpi",
+            "teamSetup",
+            "support",
+            "calendar",
+            "tms",
+            "monthlyVolume",
+            "dailyVolume",
+            "slotVolume");
+
     private final ToolkitService toolkits;
     private final ToolkitAssociatedDataService associatedData;
     private final ToolkitVolumeService volumes;
@@ -63,22 +77,52 @@ public class ToolkitExportService {
 
     /**
      * Exports one workbook for a managed Toolkit.
+     * {@code sections} selects sheets; {@code null} exports every section.
      */
     @Transactional(readOnly = true)
     public ExportFile export(String ccgid, UUID toolkitId) {
+        return export(ccgid, toolkitId, null);
+    }
+
+    /**
+     * Exports selected Toolkit sheets. Unknown or empty {@code sections} are rejected.
+     */
+    @Transactional(readOnly = true)
+    public ExportFile export(String ccgid, UUID toolkitId, List<String> sections) {
         Toolkit toolkit = toolkits.requireManaged(ccgid, toolkitId);
+        Set<String> selected = resolveSections(sections);
         try (Workbook workbook = new XSSFWorkbook(); ByteArrayOutputStream out = new ByteArrayOutputStream()) {
-            writeToolkit(workbook, toolkit);
-            writeSubtasks(workbook, toolkit);
-            writeSharedKpi(workbook, toolkit);
-            writeTeamSetup(workbook, associatedData.findTeamSetup(toolkitId).orElse(null));
-            writeSupport(workbook, associatedData.listSupport(toolkitId));
-            writeCalendar(workbook, associatedData.listHolidays(toolkitId));
-            writeTms(workbook, tmsSessions.findByToolkit_IdAndStatusOrderByStartedAtAsc(
-                    toolkitId, TmsSessionStatus.COMPLETED));
-            writeMonthly(workbook, volumes.listMonthly(toolkitId));
-            writeDaily(workbook, volumes.listDaily(toolkitId));
-            writeSlot(workbook, volumes.listSlot(toolkitId));
+            if (selected.contains("toolkit")) {
+                writeToolkit(workbook, toolkit);
+            }
+            if (selected.contains("subtasks")) {
+                writeSubtasks(workbook, toolkit);
+            }
+            if (selected.contains("sharedKpi")) {
+                writeSharedKpi(workbook, toolkit);
+            }
+            if (selected.contains("teamSetup")) {
+                writeTeamSetup(workbook, associatedData.findTeamSetup(toolkitId).orElse(null));
+            }
+            if (selected.contains("support")) {
+                writeSupport(workbook, associatedData.listSupport(toolkitId));
+            }
+            if (selected.contains("calendar")) {
+                writeCalendar(workbook, associatedData.listHolidays(toolkitId));
+            }
+            if (selected.contains("tms")) {
+                writeTms(workbook, tmsSessions.findByToolkit_IdAndStatusOrderByStartedAtAsc(
+                        toolkitId, TmsSessionStatus.COMPLETED));
+            }
+            if (selected.contains("monthlyVolume")) {
+                writeMonthly(workbook, volumes.listMonthly(toolkitId));
+            }
+            if (selected.contains("dailyVolume")) {
+                writeDaily(workbook, volumes.listDaily(toolkitId));
+            }
+            if (selected.contains("slotVolume")) {
+                writeSlot(workbook, volumes.listSlot(toolkitId));
+            }
             workbook.write(out);
             return new ExportFile(filename(toolkit.getName(), clock.instant()), out.toByteArray());
         } catch (IOException ex) {
@@ -87,6 +131,45 @@ public class ToolkitExportService {
                     "toolkit-export-failed",
                     "Unable to export Toolkit Excel: " + ex.getMessage());
         }
+    }
+
+    static Set<String> resolveSections(List<String> sections) {
+        if (sections == null) {
+            return new LinkedHashSet<>(ALL_SECTIONS);
+        }
+        LinkedHashSet<String> selected = new LinkedHashSet<>();
+        for (String raw : sections) {
+            if (raw == null) {
+                continue;
+            }
+            for (String part : raw.split(",")) {
+                String key = part.trim();
+                if (key.isEmpty()) {
+                    continue;
+                }
+                if (!ALL_SECTIONS.contains(key)) {
+                    throw new ApiException(
+                            HttpStatus.BAD_REQUEST,
+                            "invalid-export-section",
+                            "Unknown export section: " + key);
+                }
+                selected.add(key);
+            }
+        }
+        if (selected.isEmpty()) {
+            throw new ApiException(
+                    HttpStatus.BAD_REQUEST,
+                    "invalid-export-section",
+                    "Select at least one export section.");
+        }
+        selected.add("toolkit");
+        LinkedHashSet<String> ordered = new LinkedHashSet<>();
+        for (String key : ALL_SECTIONS) {
+            if (selected.contains(key)) {
+                ordered.add(key);
+            }
+        }
+        return ordered;
     }
 
     private static void writeToolkit(Workbook workbook, Toolkit toolkit) {

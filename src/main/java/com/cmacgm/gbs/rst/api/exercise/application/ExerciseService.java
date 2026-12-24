@@ -760,8 +760,10 @@ public class ExerciseService {
                 .map(item -> new TimesheetAlignment.Key(
                         item.getCarrier(), item.getSite(), item.getCustomerCountry()))
                 .toList();
-        return TimesheetAlignmentView.from(workforce.align(
-                snapshot.getCenter(), snapshot.getSupervisorPositionId(), snapshot.getPl3Code(), keys));
+        return TimesheetAlignmentView.from(
+                workforce.align(
+                        snapshot.getCenter(), snapshot.getSupervisorPositionId(), snapshot.getPl3Code(), keys),
+                workforce.sourceMode(snapshot.getCenter()));
     }
 
     private ProcessInstance processOf(UUID exerciseId) {

@@ -53,6 +53,17 @@ public interface RstExerciseRepository extends JpaRepository<RstExercise, UUID> 
     boolean existsByToolkitId(UUID toolkitId);
 
     /**
+     * Lists non-deleted Exercises for one Toolkit owned by a Supervisor, newest first.
+     *
+     * @param toolkitId Toolkit id
+     * @param ownerCcgid owner Supervisor ccgid
+     * @return exercises
+     */
+    @EntityGraph(attributePaths = {"toolkitSnapshot"})
+    List<RstExercise> findByToolkitIdAndOwnerCcgidAndDeletedFalseOrderByCreatedAtDescIdAsc(
+            UUID toolkitId, String ownerCcgid);
+
+    /**
      * APPROVED Exercises for RST Repository, with Toolkit snapshot and Shared KPI lines.
      *
      * @return approved exercises

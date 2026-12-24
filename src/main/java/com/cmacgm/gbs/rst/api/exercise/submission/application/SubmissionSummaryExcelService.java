@@ -39,6 +39,7 @@ import com.cmacgm.gbs.rst.api.exercise.scenario.application.SlotSimulationServic
 import com.cmacgm.gbs.rst.api.exercise.submission.api.dto.SubmittedDetailsView;
 import com.cmacgm.gbs.rst.api.exercise.submission.api.dto.ValidationFinding;
 import com.cmacgm.gbs.rst.api.timesheet.api.dto.TimesheetAlignmentView;
+import com.cmacgm.gbs.rst.api.workforce.SourceCopy;
 import com.cmacgm.gbs.rst.api.workflow.api.dto.ActionView;
 import org.apache.poi.ss.usermodel.Workbook;
 import org.apache.poi.xssf.usermodel.XSSFWorkbook;
@@ -166,12 +167,12 @@ public class SubmissionSummaryExcelService {
         add(rows, "Current Step", currentStep(exercise.requiredRole()));
         add(rows, "Current Reviewer", actor(exercise.currentReviewerBy(), exercise.currentReviewer()));
         add(rows, "Frozen Delivery HC", decimal(exercise.deliveryHc()));
-        add(rows, "Current Monthly Timesheet HC",
+        add(rows, SourceCopy.currentHcLabel(),
                 alignment == null ? "" : decimal(alignment.currentDeliveryHc()));
-        add(rows, "Timesheet Sync Date",
+        add(rows, SourceCopy.syncDateLabel(),
                 alignment == null ? date(exercise.snapshot().timesheetSyncDate())
                         : date(alignment.currentMonthlySyncDate()));
-        add(rows, "Timesheet Alignment", alignmentLabel(alignment));
+        add(rows, SourceCopy.alignmentLabel(), alignmentLabel(alignment));
         add(rows, "Actual size (HC)", decimal(team == null ? null : team.totalAgents()));
         add(rows, "Right size (HC)", decimal(exercise.rightSizingHc()));
         add(rows, "Production support (FTE)", decimal(exercise.productionSupport()));

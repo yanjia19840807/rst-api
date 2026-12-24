@@ -70,6 +70,12 @@ public class MeController {
             occupantName = occupant == null ? null : occupant.name();
         }
         return CurrentUserResponse.from(
-                principal, overrideEnabled, jobRole, positionIds, coveredRoles, occupantName);
+                principal,
+                overrideEnabled,
+                jobRole,
+                positionIds,
+                coveredRoles,
+                occupantName,
+                workforce.sourceMode(principal.center()));
     }
 }

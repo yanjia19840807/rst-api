@@ -64,6 +64,18 @@ public class WorkforceRead {
     }
 
     /**
+     * @param center GBS center
+     * @return TIMESHEET or MYHR_SKPI for the Center's current source
+     */
+    public String sourceMode(String center) {
+        String canonical = RstCenters.canonicalize(center);
+        if (canonical == null) {
+            return CenterSource.TIMESHEET;
+        }
+        return centerSources.sourceMode(canonical);
+    }
+
+    /**
      * @param ccgid identity
      * @return occupied product seat from the Center's current source
      */
@@ -522,6 +534,46 @@ public class WorkforceRead {
             return myHr.positionHasScope(positionId, pl3Code, center);
         }
         return timesheet.positionHasScope(positionId, pl3Code, center);
+    }
+
+    /**
+     * Agents who can currently use a Toolkit for this Supervisor position and PL3.
+     * Timesheet centers use Daily reporting plus Monthly scope. MyHR centers use
+     * MyHR reporting plus SKPI process presence.
+     *
+     * @param supervisorPositionId toolkit supervisor position
+     * @param pl3Code process
+     * @param center GBS center
+     * @return source mode, whether the process is still in scope, and the agents
+     */
+    public ToolkitScopeAgents toolkitScopeAgents(
+            String supervisorPositionId, String pl3Code, String center) {
+        String canonical = RstCenters.canonicalize(center);
+        String sourceMode = canonical == null
+                ? CenterSource.TIMESHEET
+                : centerSources.sourceMode(canonical);
+        boolean processInScope = canonical != null
+                && positionHasScope(supervisorPositionId, pl3Code, canonical);
+        List<ScopeAgent> agents = List.of();
+        if (processInScope) {
+            agents = myHrCenter(canonical)
+                    ? myHr.agentsReportingTo(supervisorPositionId, canonical)
+                    : timesheet.agentsReportingTo(supervisorPositionId, canonical);
+        }
+        String emptyReason = null;
+        if (!processInScope) {
+            emptyReason = "PROCESS_OUT_OF_SCOPE";
+        } else if (agents.isEmpty()) {
+            emptyReason = "NO_AGENTS";
+        }
+        return new ToolkitScopeAgents(sourceMode, processInScope, emptyReason, agents);
+    }
+
+    public record ToolkitScopeAgents(
+            String sourceMode,
+            boolean processInScope,
+            String emptyReason,
+            List<ScopeAgent> agents) {
     }
 
     /**

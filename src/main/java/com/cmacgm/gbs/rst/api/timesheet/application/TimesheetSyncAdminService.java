@@ -160,7 +160,7 @@ public class TimesheetSyncAdminService {
     @Transactional(readOnly = true)
     public FileDownload downloadSource(UUID id, RstPrincipal principal) {
         SourceSnapshot run = syncRuns.findById(id)
-                .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "NOT_FOUND", "Timesheet sync run not found."));
+                .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "NOT_FOUND", "Source data run not found."));
         SourceDataAccess.requireOwnSnapshot(principal, run.getKind(), run.getCenter());
         String itemId = run.getSourceDriveItemId();
         if (itemId == null || itemId.isBlank()) {
@@ -185,7 +185,7 @@ public class TimesheetSyncAdminService {
     @Transactional(readOnly = true)
     public RunDetail run(UUID id, int page, int pageSize, RstPrincipal principal) {
         SourceSnapshot run = syncRuns.findById(id)
-                .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "NOT_FOUND", "Timesheet sync run not found."));
+                .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "NOT_FOUND", "Source data run not found."));
         SourceDataAccess.requireOwnSnapshot(principal, run.getKind(), run.getCenter());
         int safePageSize = Math.min(100, Math.max(1, pageSize));
         int safePage = Math.max(1, page);
@@ -202,12 +202,22 @@ public class TimesheetSyncAdminService {
                 run.getId(),
                 run.getErrorCode(),
                 run.getErrorMessage() == null || run.getErrorMessage().isBlank()
-                        ? "Timesheet sync failed."
+                        ? failedRunMessage(run.getKind())
                         : run.getErrorMessage(),
                 null,
                 null,
                 null,
                 null);
+    }
+
+    private static String failedRunMessage(String kind) {
+        if ("MYHR".equals(kind)) {
+            return "MyHR sync failed.";
+        }
+        if ("SHARED_KPI".equals(kind)) {
+            return "SKPI sync failed.";
+        }
+        return "Timesheet sync failed.";
     }
 
     /**

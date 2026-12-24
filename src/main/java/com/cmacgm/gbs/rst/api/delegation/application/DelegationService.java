@@ -25,6 +25,7 @@ import com.cmacgm.gbs.rst.api.delegation.persistence.DelegationRepository;
 import com.cmacgm.gbs.rst.api.security.RstPrincipal;
 import com.cmacgm.gbs.rst.api.security.RstRoles;
 import com.cmacgm.gbs.rst.api.workforce.LoginPositions;
+import com.cmacgm.gbs.rst.api.workforce.SourceCopy;
 import com.cmacgm.gbs.rst.api.workforce.WorkforceRead;
 import com.cmacgm.gbs.rst.api.timesheet.application.TimesheetReadService;
 import com.cmacgm.gbs.rst.api.timesheet.domain.OrgPerson;
@@ -216,14 +217,14 @@ public class DelegationService {
                     "delegation-chain-forbidden",
                     "You cannot delegate a position while you are a delegate for someone else.");
         }
+        String center = requireCenter(principal);
         List<String> roles = workforce.roleTypesOfPosition(positionId);
         if (roles.isEmpty()) {
             throw new ApiException(
                     HttpStatus.UNPROCESSABLE_ENTITY,
                     "delegation-position-missing",
-                    "That position is not in the ACTIVE Daily snapshot.");
+                    SourceCopy.positionNotInSnapshot());
         }
-        String center = requireCenter(principal);
         var occupant = workforce.occupant(positionId);
         String occupantCcgid = occupant != null && occupant.ccgid() != null && !occupant.ccgid().isBlank()
                 ? occupant.ccgid()
@@ -255,7 +256,7 @@ public class DelegationService {
                     .orElseThrow(() -> new ApiException(
                             HttpStatus.UNPROCESSABLE_ENTITY,
                             "delegate-not-found",
-                            "The selected person is not in the active Timesheet snapshot."));
+                            SourceCopy.personNotInSnapshot()));
             if (!workforce.personInCenter(delegateCcgid, center)) {
                 throw new ApiException(
                         HttpStatus.UNPROCESSABLE_ENTITY,

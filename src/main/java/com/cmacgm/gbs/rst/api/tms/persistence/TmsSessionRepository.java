@@ -25,8 +25,6 @@ public interface TmsSessionRepository
 
     boolean existsByToolkit_Id(UUID toolkitId);
 
-    long countByToolkit_IdAndStatus(UUID toolkitId, TmsSessionStatus status);
-
     long countByToolkit_IdAndEnabled(UUID toolkitId, boolean enabled);
 
     long countByToolkitSubtask_IdAndStatus(UUID toolkitSubtaskId, TmsSessionStatus status);

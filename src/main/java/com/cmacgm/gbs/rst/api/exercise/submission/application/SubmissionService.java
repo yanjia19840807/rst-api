@@ -596,8 +596,10 @@ public class SubmissionService {
             return TimesheetAlignmentView.from(
                     TimesheetAlignment.evaluate(false, null, keys, Map.of()));
         }
-        return TimesheetAlignmentView.from(workforce.align(
-                snapshot.getCenter(), snapshot.getSupervisorPositionId(), snapshot.getPl3Code(), keys));
+        return TimesheetAlignmentView.from(
+                workforce.align(
+                        snapshot.getCenter(), snapshot.getSupervisorPositionId(), snapshot.getPl3Code(), keys),
+                workforce.sourceMode(snapshot.getCenter()));
     }
 
     private static boolean remarksRequired(List<ValidationFinding> findings) {
