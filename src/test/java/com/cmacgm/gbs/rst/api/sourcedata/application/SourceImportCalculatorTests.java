@@ -113,7 +113,7 @@ class SourceImportCalculatorTests {
                         org.assertj.core.groups.Tuple.tuple("TWO", "SUPERVISOR"));
         assertThat(result.parents()).extracting(
                         edge -> edge.getPositionId() + ":" + edge.getRoleType() + ">" + edge.getParentPositionId())
-                .containsExactlyInAnyOrder("A1:AGENT>SUP", "SUP:SUPERVISOR>SR");
+                .containsExactlyInAnyOrder("A1:AGENT>SUP", "SUP:SUPERVISOR>SR", "A3:AGENT>TWO");
         assertThat(result.issues()).extracting(SourceIssue::getMessage)
                 .contains(
                         "Parent position SUP has no occupant in a MyHR + SKPI center.",
@@ -121,6 +121,36 @@ class SourceImportCalculatorTests {
                         "Parent position CHN has no occupant in a MyHR + SKPI center.",
                         "Parent position OLD has no occupant in a MyHR + SKPI center.",
                         "Parent position TWO has more than one occupant.");
+    }
+
+    @Test
+    void myHrTreatsCcgidsThatDifferOnlyInCaseAsOnePerson() {
+        MyHrOrgCalculator.Result result = myHr.compute(RUN, List.of(
+                person(2, "P1", "s1", "Active", "IND-India", "A1", "0", LocalDate.of(2026, 1, 1)),
+                person(3, "P1", "S1", "Active", "IND-India", "A2", "0", LocalDate.of(2026, 3, 1)),
+                person(4, "P2", "s2", "Active", "IND-India", "SUP", "1", LocalDate.of(2026, 3, 1))),
+                List.of(
+                        new PositionRow(2, "A1", "A", "SUP"),
+                        new PositionRow(3, "A2", "A", "SUP"),
+                        new PositionRow(4, "SUP", "A", null)),
+                MYHR,
+                NOW);
+
+        assertThat(result.people()).extracting(OrgPerson::getCcgid).containsExactly("S1", "S2");
+        assertThat(result.seats()).extracting(OrgSeat::getCcgid, OrgSeat::getPositionId)
+                .containsExactlyInAnyOrder(
+                        org.assertj.core.groups.Tuple.tuple("S1", "A2"),
+                        org.assertj.core.groups.Tuple.tuple("S2", "SUP"));
+    }
+
+    @Test
+    void skpiSyncDateIsTheLastDayOfThePeriod() {
+        LocalDate fallback = LocalDate.of(2026, 12, 25);
+
+        assertThat(SharedKpiCalculator.syncDate("202611", fallback)).isEqualTo(LocalDate.of(2026, 11, 30));
+        assertThat(SharedKpiCalculator.syncDate("202802", fallback)).isEqualTo(LocalDate.of(2028, 2, 29));
+        assertThat(SharedKpiCalculator.syncDate("202613", fallback)).isEqualTo(fallback);
+        assertThat(SharedKpiCalculator.syncDate(null, fallback)).isEqualTo(fallback);
     }
 
     @Test

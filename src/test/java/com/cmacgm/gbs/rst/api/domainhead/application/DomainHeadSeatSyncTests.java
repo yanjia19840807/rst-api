@@ -384,6 +384,32 @@ class DomainHeadSeatSyncTests {
     }
 
     @Test
+    void rebuildDropsTheMyHrOccupantLeftOnTheDailySnapshot() {
+        timesheet();
+        reportedRows.add(OrgReportedDomainHead.create(SNAPSHOT, "S00659762", "787932"));
+        dhSeats.add(OrgSeat.create(SNAPSHOT, "S00659762", "787932", "DOMAIN_HEAD"));
+        dhSeats.add(OrgSeat.create(SNAPSHOT, "S0000MYHR", "P100", "DOMAIN_HEAD"));
+        when(assignees.findByKeyCenterOrderBySortOrderAsc(CHINA)).thenReturn(List.of(
+                CenterDomainHeadAssignee.create(CHINA, "FINANCE", "P100", 0)));
+        // Timesheet occupancy: the Supervisor on P100, plus anyone whose Domain Head seat is there.
+        when(workforce.boundCcgids(CHINA, "P100")).thenAnswer(invocation -> {
+            List<String> people = new ArrayList<>(List.of("S000DAILY"));
+            dhSeats.stream()
+                    .filter(seat -> "P100".equals(seat.getPositionId()))
+                    .forEach(seat -> people.add(seat.getCcgid()));
+            return people;
+        });
+
+        sync.rebuildAfterSwitch(CHINA);
+
+        assertThat(seatPairs()).containsExactly(
+                org.assertj.core.groups.Tuple.tuple("S00659762", "787932"),
+                org.assertj.core.groups.Tuple.tuple("S000DAILY", "P100"));
+        assertThat(reportedPairs()).containsExactly(org.assertj.core.groups.Tuple.tuple("S00659762", "787932"));
+        verify(lthSeats).syncCenter(CHINA);
+    }
+
+    @Test
     void doesNothingWhenTheSnapshotOrCenterIsMissing() {
         when(centerSources.sourceMode(CHINA)).thenReturn(CenterSource.TIMESHEET);
         when(snapshots.findByKindAndStatusAndCenter("DAILY", "ACTIVE", CHINA)).thenReturn(Optional.empty());
@@ -392,6 +418,7 @@ class DomainHeadSeatSyncTests {
         sync.syncCenter(CHINA);
         sync.syncFromDaily("  ");
         sync.syncCenter(null);
+        sync.rebuildAfterSwitch(CHINA);
 
         verifyNoInteractions(seats);
         verifyNoInteractions(reported);

@@ -81,9 +81,13 @@ public class DelegationService {
                     "delegation-not-own-position",
                     "You have no position to delegate.");
         }
+        List<String> delegable = withRoles(positions);
+        if (delegable.isEmpty()) {
+            throw positionWithoutRole();
+        }
         return coverPositions(
                 principal,
-                positions,
+                delegable,
                 request.delegateCcgids(),
                 request.validFrom(),
                 request.validUntil(),
@@ -94,7 +98,8 @@ public class DelegationService {
      * Covers the selected position and every other in-scope position held by the same occupant.
      * Supervisor sees every role under them. Sr Manager sees Supervisor and Agent roles under them.
      * Domain Head and LTH see every position in their Center, including Agent. A position that
-     * is also that person's employee seat is still included.
+     * is also that person's employee seat is still included. A position with no role
+     * cannot be selected and is left out of the bundle.
      *
      * @param principal grantor
      * @param request selected position and delegates
@@ -103,16 +108,20 @@ public class DelegationService {
     @Transactional
     public List<DelegationView> assign(RstPrincipal principal, AssignDelegationRequest request) {
         requireAssigner(principal);
-        List<String> positions = assignablePositionsForSelection(principal, request.positionId().trim());
+        String selected = request.positionId().trim();
+        List<String> positions = assignablePositionsForSelection(principal, selected);
         if (positions.isEmpty()) {
             throw new ApiException(
                     HttpStatus.FORBIDDEN,
                     "delegation-position-out-of-scope",
                     "You can only assign a position in your delegation scope.");
         }
+        if (workforce.roleTypesOfPosition(selected).isEmpty()) {
+            throw positionWithoutRole();
+        }
         return coverPositions(
                 principal,
-                positions,
+                withRoles(positions),
                 request.delegateCcgids(),
                 request.validFrom(),
                 request.validUntil(),
@@ -120,7 +129,7 @@ public class DelegationService {
     }
 
     /**
-     * Positions the caller occupies, with their open coverage.
+     * Positions the caller occupies and may delegate, with their open coverage.
      *
      * @param principal caller
      * @return rows
@@ -128,7 +137,7 @@ public class DelegationService {
     @Transactional
     public List<PositionAssignmentView> seats(RstPrincipal principal) {
         requireSignedIn(principal);
-        return positionViews(ownPositionIds(principal), !loginIsAgentOnly(principal));
+        return positionViews(withRoles(ownPositionIds(principal)), !loginIsAgentOnly(principal));
     }
 
     /**
@@ -202,6 +211,27 @@ public class DelegationService {
         return List.copyOf(ids);
     }
 
+    /**
+     * MyHR keeps positions whose role could not be derived. A delegate receives the
+     * position's roles, so such a position has nothing to delegate.
+     */
+    private List<String> withRoles(List<String> positionIds) {
+        if (positionIds.isEmpty()) {
+            return List.of();
+        }
+        var roles = workforce.roleTypesByPosition(positionIds);
+        return positionIds.stream()
+                .filter(positionId -> !roles.getOrDefault(positionId, List.of()).isEmpty())
+                .toList();
+    }
+
+    private static ApiException positionWithoutRole() {
+        return new ApiException(
+                HttpStatus.UNPROCESSABLE_ENTITY,
+                "delegation-position-without-role",
+                "This position has no role to delegate.");
+    }
+
     private List<DelegationView> coverPosition(
             RstPrincipal principal,
             String positionId,
@@ -220,10 +250,7 @@ public class DelegationService {
         String center = requireCenter(principal);
         List<String> roles = workforce.roleTypesOfPosition(positionId);
         if (roles.isEmpty()) {
-            throw new ApiException(
-                    HttpStatus.UNPROCESSABLE_ENTITY,
-                    "delegation-position-missing",
-                    SourceCopy.positionNotInSnapshot());
+            throw positionWithoutRole();
         }
         var occupant = workforce.occupant(positionId);
         String occupantCcgid = occupant != null && occupant.ccgid() != null && !occupant.ccgid().isBlank()
@@ -299,7 +326,8 @@ public class DelegationService {
     }
 
     /**
-     * Positions this grantor may assign, with their open coverage.
+     * Positions this grantor may assign, with their open coverage. A position with no
+     * role is listed only while it has open coverage, so that coverage can be revoked.
      *
      * @param principal grantor
      * @return rows
@@ -307,7 +335,9 @@ public class DelegationService {
     @Transactional
     public List<PositionAssignmentView> assignments(RstPrincipal principal) {
         requireGrantor(principal);
-        return positionViews(assignablePositionIds(principal), false);
+        return positionViews(assignablePositionIds(principal), false).stream()
+                .filter(row -> !row.roles().isEmpty() || !row.delegations().isEmpty())
+                .toList();
     }
 
     /**

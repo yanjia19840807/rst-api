@@ -430,11 +430,4 @@ public interface OrgSeatRepository
             @Param("snapshotId") UUID snapshotId,
             @Param("center") String center,
             @Param("positionId") String positionId);
-
-    /**
-     * @param snapshotId snapshot
-     * @return every seat on that snapshot
-     */
-    @Query("select o from OrgSeat o where o.id.syncRunId = :snapshotId")
-    List<OrgSeat> findBySnapshotId(@Param("snapshotId") UUID snapshotId);
 }

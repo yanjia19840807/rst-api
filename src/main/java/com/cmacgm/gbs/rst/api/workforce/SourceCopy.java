@@ -24,10 +24,6 @@ public final class SourceCopy {
         return "The selected person is not in the current organization data.";
     }
 
-    public static String positionNotInSnapshot() {
-        return "That position is not in the current organization data.";
-    }
-
     public static String currentHcLabel() {
         return "Current Delivery HC";
     }

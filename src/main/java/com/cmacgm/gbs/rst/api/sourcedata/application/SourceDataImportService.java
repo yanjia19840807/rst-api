@@ -36,18 +36,12 @@ import com.cmacgm.gbs.rst.api.country.CountryStandards;
 import com.cmacgm.gbs.rst.api.security.RstCenters;
 import com.cmacgm.gbs.rst.api.sourcedata.application.SharedKpiCalculator.SiteRef;
 import com.cmacgm.gbs.rst.api.sourcedata.application.SharedKpiWorkbookParser.KpiRow;
-import com.cmacgm.gbs.rst.api.sourcedata.domain.CenterDeliveryHc;
 import com.cmacgm.gbs.rst.api.sourcedata.domain.CenterSource;
 import com.cmacgm.gbs.rst.api.sourcedata.domain.GbsSiteCode;
 import com.cmacgm.gbs.rst.api.sourcedata.persistence.CenterDeliveryHcRepository;
 import com.cmacgm.gbs.rst.api.sourcedata.persistence.GbsSiteCodeRepository;
 import com.cmacgm.gbs.rst.api.timesheet.application.GbsProcessCatalogSource;
 import com.cmacgm.gbs.rst.api.timesheet.application.TimesheetSourceResolver;
-import com.cmacgm.gbs.rst.api.timesheet.domain.OrgPerson;
-import com.cmacgm.gbs.rst.api.timesheet.domain.OrgPosition;
-import com.cmacgm.gbs.rst.api.timesheet.domain.OrgPositionParent;
-import com.cmacgm.gbs.rst.api.timesheet.domain.OrgSeat;
-import com.cmacgm.gbs.rst.api.timesheet.domain.ProcessScope;
 import com.cmacgm.gbs.rst.api.timesheet.domain.SourceIssue;
 import com.cmacgm.gbs.rst.api.timesheet.domain.SourceSnapshot;
 import com.cmacgm.gbs.rst.api.timesheet.domain.TimesheetSyncErrorCode;
@@ -63,6 +57,8 @@ import com.cmacgm.gbs.rst.api.timesheet.persistence.SourceSnapshotRepository;
  * Imports one global MyHR or SKPI file. A successful MyHR file becomes the
  * current snapshot. A successful SKPI file becomes current when its period is
  * the same or later than the current one; an earlier period stays in history.
+ * Every import covers the centers on MyHR + SKPI plus those pending a switch to
+ * it, because one snapshot holds all of them.
  * Row defects are stored and do not block a file that has one period.
  */
 @Service
@@ -209,13 +205,9 @@ public class SourceDataImportService {
     }
 
     private ImportResult importMyHr(StoredFile stored, byte[] bytes) {
-        return importMyHr(stored, bytes, centers.centersWith(CenterSource.MYHR_SKPI));
-    }
-
-    private ImportResult importMyHr(StoredFile stored, byte[] bytes, Set<String> applyCenters) {
         String kind = "MYHR";
         guard(kind);
-        Set<String> apply = applyCenters == null ? centers.centersWith(CenterSource.MYHR_SKPI) : applyCenters;
+        Set<String> apply = centers.readableCenters(CenterSource.MYHR_SKPI);
         MyHrWorkbookParser.Parsed parsed = parse(kind, stored, () -> myHrParser.parse(new ByteArrayInputStream(bytes)));
         LocalDate syncDate = MyHrOrgCalculator.syncDate(parsed.people(), LocalDate.now(clock));
         SourceSnapshot run = start(kind, syncDate, null, stored);
@@ -229,18 +221,13 @@ public class SourceDataImportService {
             if (!computed.activate()) {
                 reject(run, computed.issues());
             }
-            List<OrgPerson> storedPeople = new ArrayList<>(computed.people());
-            List<OrgPosition> storedPositions = new ArrayList<>(computed.positions());
-            List<OrgPositionParent> storedParents = new ArrayList<>(computed.parents());
-            List<OrgSeat> storedSeats = new ArrayList<>(computed.seats());
-            carryOrg(run.getId(), apply, storedPeople, storedPositions, storedParents, storedSeats);
             saveIssues(computed.issues());
-            people.saveAll(storedPeople);
-            positions.saveAll(storedPositions);
-            parents.saveAll(storedParents);
-            seats.saveAll(storedSeats);
+            people.saveAll(computed.people());
+            positions.saveAll(computed.positions());
+            parents.saveAll(computed.parents());
+            seats.saveAll(computed.seats());
             ImportResult result = activate(
-                    run, storedPeople.size(), hash(bytes), computed.issues().size(), false, apply);
+                    run, computed.people().size(), hash(bytes), computed.issues().size(), false, apply);
             noteMyHrSynced(apply, result);
             return result;
         } catch (ApiException ex) {
@@ -263,10 +250,6 @@ public class SourceDataImportService {
     }
 
     private ImportResult importSharedKpi(StoredFile stored, byte[] bytes) {
-        return importSharedKpi(stored, bytes, centers.centersWith(CenterSource.MYHR_SKPI));
-    }
-
-    private ImportResult importSharedKpi(StoredFile stored, byte[] bytes, Set<String> applyCenters) {
         String kind = "SHARED_KPI";
         guard(kind);
         List<SharedKpiWorkbookParser.KpiRow> rows = parse(
@@ -289,7 +272,7 @@ public class SourceDataImportService {
         try {
             List<SourceIssue> countryIssues = new ArrayList<>();
             List<KpiRow> mapped = mapCountries(run.getId(), rows, countryMap, countryIssues);
-            Set<String> apply = applyCenters == null ? centers.centersWith(CenterSource.MYHR_SKPI) : applyCenters;
+            Set<String> apply = centers.readableCenters(CenterSource.MYHR_SKPI);
             SharedKpiCalculator.Result computed = skpiCalculator.compute(
                     run.getId(),
                     mapped,
@@ -301,14 +284,11 @@ public class SourceDataImportService {
             if (!computed.activate()) {
                 reject(run, computed.issues());
             }
-            List<ProcessScope> storedProcesses = new ArrayList<>(computed.processes());
-            List<CenterDeliveryHc> storedLines = new ArrayList<>(computed.lines());
-            carryKpi(run.getId(), apply, storedProcesses, storedLines);
             saveIssues(computed.issues());
-            processes.saveAll(storedProcesses);
-            deliveryHc.saveAll(storedLines);
+            processes.saveAll(computed.processes());
+            deliveryHc.saveAll(computed.lines());
             ImportResult result = activate(
-                    run, storedLines.size(), hash(bytes), computed.issues().size(), true, null);
+                    run, computed.lines().size(), hash(bytes), computed.issues().size(), true, null);
             noteSkpiSynced(apply, result);
             return result;
         } catch (ApiException ex) {
@@ -327,10 +307,6 @@ public class SourceDataImportService {
      * @return the new snapshot
      */
     public ImportResult recomputeActive(String kind) {
-        return recomputeActive(kind, null);
-    }
-
-    private ImportResult recomputeActive(String kind, Set<String> applyCenters) {
         String normalized = sourceKind(kind);
         SourceSnapshot active = snapshots.findByKindAndStatusAndCenter(normalized, "ACTIVE", GLOBAL)
                 .orElseThrow(() -> new ApiException(
@@ -350,21 +326,27 @@ public class SourceDataImportService {
                 : active.getSourceFileName();
         StoredFile stored = new StoredFile(name, driveId, active.getSourceEtag());
         if ("MYHR".equals(normalized)) {
-            return importMyHr(stored, bytes, applyCenters);
+            return importMyHr(stored, bytes);
         }
-        return importSharedKpi(stored, bytes, applyCenters);
+        return importSharedKpi(stored, bytes);
     }
 
     /**
      * Starts a recompute of the selected ACTIVE files. Returns while the work
-     * continues. One missing file does not stop the other kind.
+     * continues. One missing file does not stop the other kind. Both files are
+     * global, so every center on MyHR + SKPI or pending a switch to it is rebuilt.
      *
      * @param kinds MYHR, SHARED_KPI, or both
      * @return running status
      */
-    public SharePointSyncStatus startSharePointSync(List<String> kinds, List<String> requestedCenters) {
+    public SharePointSyncStatus startSharePointSync(List<String> kinds) {
         List<String> selected = sourceKinds(kinds);
-        Set<String> apply = centers.requireSyncCenters(CenterSource.MYHR_SKPI, requestedCenters);
+        if (centers.readableCenters(CenterSource.MYHR_SKPI).isEmpty()) {
+            throw new ApiException(
+                    HttpStatus.CONFLICT,
+                    TimesheetSyncErrorCode.UNKNOWN_CENTER.code(),
+                    "No center uses MyHR + SKPI or is pending a switch to it.");
+        }
         if (!sharePointSyncRunning.compareAndSet(false, true)) {
             throw new ApiException(
                     HttpStatus.CONFLICT,
@@ -374,7 +356,7 @@ public class SourceDataImportService {
         Authentication authentication = SecurityContextHolder.getContext().getAuthentication();
         try {
             Thread.ofVirtual().name("source-sharepoint-sync").start(
-                    () -> runSharePointSync(authentication, selected, apply));
+                    () -> runSharePointSync(authentication, selected));
         } catch (RuntimeException ex) {
             sharePointSyncRunning.set(false);
             throw ex;
@@ -389,15 +371,15 @@ public class SourceDataImportService {
         return new SharePointSyncStatus(sharePointSyncRunning.get());
     }
 
-    private void runSharePointSync(Authentication authentication, List<String> kinds, Set<String> applyCenters) {
+    private void runSharePointSync(Authentication authentication, List<String> kinds) {
         SecurityContext context = SecurityContextHolder.createEmptyContext();
         context.setAuthentication(authentication);
         SecurityContextHolder.setContext(context);
-        log.info("Manual SharePoint MyHR and SKPI sync starting: kinds={} centers={}", kinds, applyCenters);
+        log.info("Manual SharePoint MyHR and SKPI sync starting: kinds={}", kinds);
         try {
             for (String kind : kinds) {
                 try {
-                    recomputeActive(kind, applyCenters);
+                    recomputeActive(kind);
                 } catch (RuntimeException ex) {
                     log.error("Manual SharePoint MyHR and SKPI sync failed: kind={} {}", kind, ex.getMessage(), ex);
                 }
@@ -545,54 +527,12 @@ public class SourceDataImportService {
         return run;
     }
 
-    private void carryOrg(
-            UUID snapshotId,
-            Set<String> replaced,
-            List<OrgPerson> storedPeople,
-            List<OrgPosition> storedPositions,
-            List<OrgPositionParent> storedParents,
-            List<OrgSeat> storedSeats) {
-        snapshots.findByKindAndStatusAndCenter("MYHR", "ACTIVE", GLOBAL)
-                .filter(previous -> !previous.getId().equals(snapshotId))
-                .ifPresent(previous -> SourceSnapshotCarry.addKeptOrg(
-                        snapshotId,
-                        replaced,
-                        centers.readableCenters(CenterSource.MYHR_SKPI),
-                        people.findBySnapshotId(previous.getId()),
-                        seats.findBySnapshotId(previous.getId()),
-                        positions.findBySnapshotId(previous.getId()),
-                        parents.findBySnapshotId(previous.getId()),
-                        storedPeople,
-                        storedSeats,
-                        storedPositions,
-                        storedParents));
-    }
-
-    private void carryKpi(
-            UUID snapshotId,
-            Set<String> replaced,
-            List<ProcessScope> storedProcesses,
-            List<CenterDeliveryHc> storedLines) {
-        snapshots.findByKindAndStatusAndCenter("SHARED_KPI", "ACTIVE", GLOBAL)
-                .filter(previous -> !previous.getId().equals(snapshotId))
-                .ifPresent(previous -> SourceSnapshotCarry.addKeptKpi(
-                        snapshotId,
-                        replaced,
-                        centers.readableCenters(CenterSource.MYHR_SKPI),
-                        processes.findBySnapshotId(previous.getId()),
-                        deliveryHc.findBySnapshotId(previous.getId()),
-                        storedProcesses,
-                        storedLines));
-    }
-
     private void noteMyHrSynced(Set<String> apply, ImportResult result) {
         if (result == null || !"ACTIVE".equals(result.status())) {
             return;
         }
         for (String center : apply) {
-            if (centers.noteKindSynced(center, CenterSource.MYHR_SKPI, true) && domainHeadSeats != null) {
-                domainHeadSeats.syncCenter(center);
-            }
+            centers.noteKindSynced(center, CenterSource.MYHR_SKPI, true);
         }
     }
 
@@ -601,9 +541,7 @@ public class SourceDataImportService {
             return;
         }
         for (String center : apply) {
-            if (centers.noteKindSynced(center, CenterSource.MYHR_SKPI, false) && domainHeadSeats != null) {
-                domainHeadSeats.syncCenter(center);
-            }
+            centers.noteKindSynced(center, CenterSource.MYHR_SKPI, false);
         }
     }
 

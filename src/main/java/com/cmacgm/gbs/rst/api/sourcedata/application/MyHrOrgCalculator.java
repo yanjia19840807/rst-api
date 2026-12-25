@@ -29,7 +29,8 @@ import com.cmacgm.gbs.rst.api.timesheet.domain.TimesheetSyncErrorCode;
  * An active parent with no occupant is still stored, with its chain role and
  * parent edge, so a Domain Head or Local Transformation Head can assign a delegate.
  * The missing-occupant issue stays. A parent occupied only outside a MyHR center,
- * an inactive parent, or a parent with more than one occupant does not get that edge.
+ * or an inactive parent, does not get that edge. A parent with more than one occupant
+ * keeps the edge, because it joins positions and not people; the issue is still recorded.
  *
  * <p>Agent, Supervisor, and Sr Manager stay on the same two-level walk. Every other
  * active position in a MyHR center is stored with an empty role, and its occupant
@@ -189,7 +190,7 @@ public class MyHrOrgCalculator {
             List<PersonRow> people, UUID runId, List<SourceIssue> issues, Instant now) {
         Map<String, PersonRow> latest = new LinkedHashMap<>();
         for (PersonRow row : people) {
-            String ccgid = SourceValues.fit(row.username(), 32);
+            String ccgid = SourceValues.upper(row.username(), 32);
             if (ccgid == null) {
                 issues.add(SourceIssue.error(
                         runId,
@@ -447,10 +448,9 @@ public class MyHrOrgCalculator {
                     null,
                     seat.sourceRow,
                     now));
-            return;
         }
-        String parentCcgid = occupants.getFirst().ccgid;
-        if (!seats.containsKey(seatKey(parentCcgid, parent, parentRole))) {
+        if (occupants.stream().noneMatch(
+                occupant -> seats.containsKey(seatKey(occupant.ccgid, parent, parentRole)))) {
             return;
         }
         remember(runId, edges, seen, seat, parent, parentRole);
@@ -789,7 +789,7 @@ public class MyHrOrgCalculator {
             this.row = row;
             this.center = center;
             this.positionCode = positionCode;
-            this.ccgid = SourceValues.fit(row.username(), 32);
+            this.ccgid = SourceValues.upper(row.username(), 32);
         }
     }
 

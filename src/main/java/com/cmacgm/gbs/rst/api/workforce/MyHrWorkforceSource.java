@@ -820,14 +820,15 @@ public class MyHrWorkforceSource {
 
     /**
      * @param center GBS center
+     * @param supervisorPositionId supervisor position; it may be vacant but must still exist
      * @param pl3Code process
      * @param keys persisted keys
      * @return alignment against the Center's current SKPI lines
      */
-    public TimesheetAlignment align(String center, String pl3Code, List<TimesheetAlignment.Key> keys) {
+    public TimesheetAlignment align(
+            String center, String supervisorPositionId, String pl3Code, List<TimesheetAlignment.Key> keys) {
         String canonical = canonical(center);
-        boolean scopePresent = canonical != null && pl3Code != null
-                && processes.existsActiveShared(canonical, pl3Code);
+        boolean scopePresent = positionHasScope(supervisorPositionId, pl3Code, center);
         Map<TimesheetAlignment.Key, BigDecimal> current = new LinkedHashMap<>();
         if (scopePresent) {
             for (CenterDeliveryHc row : deliveryHc.findActiveByCenterAndPl3(canonical, pl3Code)) {

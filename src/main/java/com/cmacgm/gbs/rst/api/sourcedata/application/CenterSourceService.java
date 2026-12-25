@@ -152,13 +152,14 @@ public class CenterSourceService {
     }
 
     /**
-     * Records one synced kind of a pending switch. Both kinds flip {@code source_mode}.
-     * A center that is not pending this mode is left unchanged.
+     * Records one synced kind of a pending switch. The center keeps its current source
+     * until {@link #completeSwitch(String)}. A center that is not pending this mode is
+     * left unchanged.
      *
      * @param center GBS center
      * @param mode TIMESHEET or MYHR_SKPI
      * @param orgKind Daily or MyHR when true; Monthly or SKPI when false
-     * @return true when this call flipped the center onto {@code mode}
+     * @return true when both kinds have synced and the switch can be confirmed
      */
     @Transactional
     public boolean noteKindSynced(String center, String mode, boolean orgKind) {
@@ -175,19 +176,43 @@ public class CenterSourceService {
         } else {
             row.setPendingKpiReady(true);
         }
-        boolean flipped = false;
-        if (row.isPendingOrgReady() && row.isPendingKpiReady()) {
-            row.setSourceMode(row.getPendingSourceMode());
-            row.clearPending();
-            flipped = true;
-        }
         sources.save(row);
-        return flipped;
+        return row.readyToSwitch();
+    }
+
+    /**
+     * Moves a center onto its pending source. Both kinds of that source must have synced.
+     *
+     * @param center GBS center
+     * @return saved row
+     */
+    @Transactional
+    public CenterSource completeSwitch(String center) {
+        CenterSource row = requireReady(center);
+        row.setSourceMode(row.getPendingSourceMode());
+        row.clearPending();
+        return sources.save(row);
+    }
+
+    /**
+     * @param center GBS center
+     * @return the row of a center whose pending source is ready
+     */
+    public CenterSource requireReady(String center) {
+        CenterSource row = require(center);
+        if (!row.readyToSwitch()) {
+            throw new ApiException(
+                    HttpStatus.CONFLICT,
+                    "source-switch-not-ready",
+                    row.getCenter() + " has no switch that is ready. Both files of the new source must sync first.");
+        }
+        return row;
     }
 
     /**
      * Records a pending switch. The current mode keeps being read until both kinds
-     * of the new source sync. Choosing the current mode cancels a pending switch.
+     * of the new source sync and an ADMIN confirms the switch. Choosing the current
+     * mode cancels a pending switch.
      *
      * @param center GBS center
      * @param mode TIMESHEET or MYHR_SKPI

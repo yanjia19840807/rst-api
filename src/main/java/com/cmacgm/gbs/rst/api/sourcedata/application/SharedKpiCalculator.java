@@ -4,6 +4,7 @@ import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.time.Instant;
 import java.time.LocalDate;
+import java.time.YearMonth;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -115,7 +116,7 @@ public class SharedKpiCalculator {
     }
 
     /**
-     * First day of {@code YYYYMM}, or {@code fallback}.
+     * Last day of {@code YYYYMM}, the same as Timesheet Monthly, or {@code fallback}.
      *
      * @param period period
      * @param fallback when the period is absent
@@ -130,7 +131,7 @@ public class SharedKpiCalculator {
         if (month < 1 || month > 12) {
             return fallback;
         }
-        return LocalDate.of(year, month, 1);
+        return YearMonth.of(year, month).atEndOfMonth();
     }
 
     /**

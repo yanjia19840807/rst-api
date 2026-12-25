@@ -4,6 +4,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
@@ -193,11 +194,12 @@ public class DomainHeadConfigService {
     private void saveDomain(String center, SaveDomainHeadsRequest.Mapping mapping) {
         String domain = requireText(mapping.domain(), "domain");
         List<String> next = normalizeIds(mapping.positionIds());
-        List<String> previous = storedIds(center, domain);
-        CenterDomainHead existing = mappings.findByKeyCenterAndKeyDomain(center, domain).orElse(null);
+        List<CenterDomainHeadAssignee> stored = storedFor(center, domain);
+        List<String> previous = distinctIds(stored);
+        CenterDomainHead existing = storedMapping(center, domain);
         if (next.isEmpty()) {
             if (existing != null && !previous.isEmpty()) {
-                replaceAssignees(center, domain, List.of());
+                replaceAssignees(stored, center, existing.getDomain(), List.of());
                 audit(existing, AuditAction.DELETE);
             }
             return;
@@ -215,7 +217,7 @@ public class DomainHeadConfigService {
         } else {
             audit(existing, previous.isEmpty() ? AuditAction.CREATE : AuditAction.UPDATE);
         }
-        replaceAssignees(center, domain, next);
+        replaceAssignees(stored, center, existing == null ? domain : existing.getDomain(), next);
     }
 
     /**
@@ -240,7 +242,8 @@ public class DomainHeadConfigService {
     }
 
     /**
-     * Live Domain Head candidates for Center × Domain, in selection order.
+     * Live Domain Head candidates for Center × Domain, in selection order. Monthly and
+     * SKPI spell the same Domain with different case, so the spelling is ignored.
      *
      * @param center GBS center
      * @param domain GBS domain
@@ -252,8 +255,8 @@ public class DomainHeadConfigService {
             return List.of();
         }
         List<WorkflowRouter.RoutedStep> live = new ArrayList<>();
-        for (CenterDomainHeadAssignee row : assignees.findByKeyCenterAndKeyDomainOrderBySortOrderAsc(center, domain)) {
-            DomainHeadAssigneeView view = toAssignee(center, row.getPositionId());
+        for (String positionId : distinctIds(storedFor(center, domain))) {
+            DomainHeadAssigneeView view = toAssignee(center, positionId);
             if (!STATUS_CONFIGURED.equals(view.status())) {
                 continue;
             }
@@ -427,13 +430,17 @@ public class DomainHeadConfigService {
     }
 
     private List<DomainHeadRowView> domainRows(String center, List<String> domains) {
-        Map<String, List<String>> idsByDomain = new LinkedHashMap<>();
+        Map<String, List<CenterDomainHeadAssignee>> storedByDomain = new LinkedHashMap<>();
         for (CenterDomainHeadAssignee row : assignees.findByKeyCenterOrderBySortOrderAsc(center)) {
-            idsByDomain.computeIfAbsent(row.getDomain(), ignored -> new ArrayList<>()).add(row.getPositionId());
+            storedByDomain.computeIfAbsent(domainKey(row.getDomain()), ignored -> new ArrayList<>()).add(row);
         }
+        Set<String> shown = new LinkedHashSet<>();
         List<DomainHeadRowView> rows = new ArrayList<>();
         for (String domain : domains) {
-            rows.add(toDomainRow(center, domain, idsByDomain.getOrDefault(domain, List.of())));
+            String key = domainKey(domain);
+            if (shown.add(key)) {
+                rows.add(toDomainRow(center, domain, distinctIds(storedByDomain.getOrDefault(key, List.of()))));
+            }
         }
         return rows;
     }
@@ -487,14 +494,51 @@ public class DomainHeadConfigService {
         return anyLive ? STATUS_CONFIGURED : STATUS_STALE;
     }
 
-    private List<String> storedIds(String center, String domain) {
-        return assignees.findByKeyCenterAndKeyDomainOrderBySortOrderAsc(center, domain).stream()
-                .map(CenterDomainHeadAssignee::getPositionId)
+    private List<CenterDomainHeadAssignee> storedFor(String center, String domain) {
+        String key = domainKey(domain);
+        return assignees.findByKeyCenterOrderBySortOrderAsc(center).stream()
+                .filter(row -> key.equals(domainKey(row.getDomain())))
                 .toList();
     }
 
-    private void replaceAssignees(String center, String domain, List<String> positionIds) {
-        assignees.deleteByKeyCenterAndKeyDomain(center, domain);
+    /**
+     * Row that owns this Domain's candidates. The same spelling wins when a Center
+     * already has the Domain stored twice.
+     */
+    private CenterDomainHead storedMapping(String center, String domain) {
+        String key = domainKey(domain);
+        CenterDomainHead match = null;
+        for (CenterDomainHead row : mappings.findByKeyCenter(center)) {
+            if (domain.equals(row.getDomain())) {
+                return row;
+            }
+            if (match == null && key.equals(domainKey(row.getDomain()))) {
+                match = row;
+            }
+        }
+        return match;
+    }
+
+    private static List<String> distinctIds(List<CenterDomainHeadAssignee> rows) {
+        return rows.stream()
+                .map(CenterDomainHeadAssignee::getPositionId)
+                .distinct()
+                .toList();
+    }
+
+    /**
+     * Key that treats two spellings of one Domain as equal.
+     *
+     * @param domain Domain from Monthly, SKPI, or Center Roles
+     * @return comparison key
+     */
+    public static String domainKey(String domain) {
+        return domain == null ? "" : domain.trim().replaceAll("\\s+", " ").toUpperCase(Locale.ROOT);
+    }
+
+    private void replaceAssignees(
+            List<CenterDomainHeadAssignee> stored, String center, String domain, List<String> positionIds) {
+        assignees.deleteAll(stored);
         assignees.flush();
         int order = 0;
         for (String positionId : positionIds) {

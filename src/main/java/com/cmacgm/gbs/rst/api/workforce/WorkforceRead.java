@@ -715,7 +715,7 @@ public class WorkforceRead {
 
     /**
      * @param center GBS center
-     * @param supervisorPositionId supervisor position; ignored for a MyHR center
+     * @param supervisorPositionId supervisor position
      * @param pl3Code process
      * @param keys persisted keys
      * @return alignment against the current Delivery HC
@@ -723,7 +723,7 @@ public class WorkforceRead {
     public TimesheetAlignment align(
             String center, String supervisorPositionId, String pl3Code, List<TimesheetAlignment.Key> keys) {
         if (myHrCenter(center)) {
-            return myHr.align(center, pl3Code, keys);
+            return myHr.align(center, supervisorPositionId, pl3Code, keys);
         }
         return timesheet.align(center, supervisorPositionId, pl3Code, keys);
     }

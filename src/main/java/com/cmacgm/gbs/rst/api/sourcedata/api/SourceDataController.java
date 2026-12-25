@@ -42,6 +42,7 @@ import com.cmacgm.gbs.rst.api.sourcedata.application.ReferentialBrowseService.Pr
 import com.cmacgm.gbs.rst.api.sourcedata.application.ReferentialBrowseService.ReferentialSnapshot;
 import com.cmacgm.gbs.rst.api.sourcedata.application.SourceDataImportService;
 import com.cmacgm.gbs.rst.api.sourcedata.application.SourceDataImportService.ImportResult;
+import com.cmacgm.gbs.rst.api.sourcedata.application.SourceSwitchService;
 import com.cmacgm.gbs.rst.api.sourcedata.domain.CenterSource;
 import com.cmacgm.gbs.rst.api.sourcedata.domain.GbsSiteCode;
 import com.cmacgm.gbs.rst.api.timesheet.application.TimesheetSyncAdminService;
@@ -62,6 +63,7 @@ public class SourceDataController {
     private final CurrentDataService currentData;
     private final TimesheetSyncAdminService snapshots;
     private final ReferentialBrowseService referential;
+    private final SourceSwitchService switches;
 
     /**
      * @param imports file import
@@ -70,6 +72,7 @@ public class SourceDataController {
      * @param currentData mapped current data
      * @param snapshots original file download
      * @param referential GBS Process, REF Customer Country, and Country Mapping
+     * @param switches preview and confirmation of a pending switch
      */
     public SourceDataController(
             SourceDataImportService imports,
@@ -77,13 +80,15 @@ public class SourceDataController {
             GbsSiteCodeService siteCodes,
             CurrentDataService currentData,
             TimesheetSyncAdminService snapshots,
-            ReferentialBrowseService referential) {
+            ReferentialBrowseService referential,
+            SourceSwitchService switches) {
         this.imports = imports;
         this.centers = centers;
         this.siteCodes = siteCodes;
         this.currentData = currentData;
         this.snapshots = snapshots;
         this.referential = referential;
+        this.switches = switches;
     }
 
     /**
@@ -116,6 +121,52 @@ public class SourceDataController {
     }
 
     /**
+     * What the pending switch of this Center would change. Reads only.
+     *
+     * @param center GBS center whose new source is ready
+     * @return changes by topic
+     */
+    @GetMapping("/centers/{center}/switch-preview")
+    public SourceSwitchService.Preview switchPreview(
+            @AuthenticationPrincipal RstPrincipal principal, @PathVariable String center) {
+        SourceDataAccess.requireGlobal(principal);
+        return switches.preview(center);
+    }
+
+    /**
+     * @param center GBS center whose new source is ready
+     * @return every change as a workbook
+     */
+    @GetMapping("/centers/{center}/switch-preview/export")
+    public ResponseEntity<byte[]> exportSwitchPreview(
+            @AuthenticationPrincipal RstPrincipal principal, @PathVariable String center) {
+        SourceDataAccess.requireGlobal(principal);
+        byte[] content = switches.export(center);
+        return ResponseEntity.ok()
+                .header(HttpHeaders.CONTENT_DISPOSITION, "attachment; filename=\"source-switch-preview.xlsx\"")
+                .contentType(MediaType.parseMediaType(
+                        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"))
+                .body(content);
+    }
+
+    /**
+     * Confirms the previewed switch.
+     *
+     * @param center GBS center whose new source is ready
+     * @param request token of the preview
+     * @return saved mode
+     */
+    @PostMapping("/centers/{center}/switch")
+    public CenterView confirmSwitch(
+            @AuthenticationPrincipal RstPrincipal principal,
+            @PathVariable String center,
+            @RequestBody SwitchRequest request) {
+        SourceDataAccess.requireGlobal(principal);
+        return CenterView.from(switches.confirm(
+                center, request == null ? null : request.token(), principal == null ? null : principal.realCcgid()));
+    }
+
+    /**
      * @param file MyHR workbook
      * @return active snapshot
      */
@@ -138,7 +189,8 @@ public class SourceDataController {
     }
 
     /**
-     * Recomputes the selected ACTIVE MyHR and SKPI files. Returns while the work continues.
+     * Recomputes the selected ACTIVE MyHR and SKPI files for every center on that
+     * source or pending a switch to it. Returns while the work continues.
      *
      * @param request MYHR, SHARED_KPI, or both
      * @return running status
@@ -148,9 +200,7 @@ public class SourceDataController {
     public SourceDataImportService.SharePointSyncStatus startSharePoint(
             @AuthenticationPrincipal RstPrincipal principal, @RequestBody SharePointSyncRequest request) {
         SourceDataAccess.requireGlobal(principal);
-        return imports.startSharePointSync(
-                request == null ? null : request.kinds(),
-                request == null ? null : request.centers());
+        return imports.startSharePointSync(request == null ? null : request.kinds());
     }
 
     /**
@@ -395,9 +445,12 @@ public class SourceDataController {
      * @param center canonical center
      * @param mode TIMESHEET or MYHR_SKPI
      */
-    public record CenterView(String center, String mode, String pendingMode) {
+    public record CenterView(
+            String center, String mode, String pendingMode, boolean pendingOrgReady, boolean pendingKpiReady) {
         static CenterView from(CenterSource row) {
-            return new CenterView(row.getCenter(), row.getSourceMode(), row.getPendingSourceMode());
+            return new CenterView(
+                    row.getCenter(), row.getSourceMode(), row.getPendingSourceMode(),
+                    row.isPendingOrgReady(), row.isPendingKpiReady());
         }
     }
 
@@ -408,9 +461,15 @@ public class SourceDataController {
     }
 
     /**
+     * @param token token of the preview being confirmed
+     */
+    public record SwitchRequest(String token) {
+    }
+
+    /**
      * @param kinds MYHR, SHARED_KPI, or both
      */
-    public record SharePointSyncRequest(List<String> kinds, List<String> centers) {
+    public record SharePointSyncRequest(List<String> kinds) {
     }
 
     /**

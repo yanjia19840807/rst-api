@@ -54,7 +54,8 @@ public class CenterSource {
     }
 
     /**
-     * Records a switch that stays unread until both kinds of that source sync.
+     * Records a switch that stays unread until both kinds of that source sync and an
+     * ADMIN confirms it.
      * Saving the same pending mode again keeps the kinds already synced.
      *
      * @param mode TIMESHEET or MYHR_SKPI
@@ -66,6 +67,13 @@ public class CenterSource {
         pendingSourceMode = mode;
         pendingOrgReady = false;
         pendingKpiReady = false;
+    }
+
+    /**
+     * @return true when both kinds of the pending source have synced and an ADMIN may switch
+     */
+    public boolean readyToSwitch() {
+        return pendingSourceMode != null && pendingOrgReady && pendingKpiReady;
     }
 
     /**

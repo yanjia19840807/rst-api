@@ -658,15 +658,16 @@ public class SubmissionSummaryExcelService {
         };
     }
 
-    private static String alignmentLabel(TimesheetAlignmentView alignment) {
+    static String alignmentLabel(TimesheetAlignmentView alignment) {
         if (alignment == null) {
             return "";
         }
-        if (alignment.structuralDrift()) {
-            return "Structural drift";
-        }
+        // Out of scope is also structural drift, so the narrower case is checked first.
         if (alignment.outOfScope()) {
             return "Out of scope";
+        }
+        if (alignment.structuralDrift()) {
+            return "Structural drift";
         }
         return "Aligned";
     }

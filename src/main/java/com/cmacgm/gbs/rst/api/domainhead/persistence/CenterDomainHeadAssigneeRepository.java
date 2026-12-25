@@ -18,21 +18,4 @@ public interface CenterDomainHeadAssigneeRepository
      * @return candidates
      */
     List<CenterDomainHeadAssignee> findByKeyCenterOrderBySortOrderAsc(String center);
-
-    /**
-     * Candidates for one Center × Domain, in selection order.
-     *
-     * @param center GBS center
-     * @param domain GBS domain
-     * @return candidates
-     */
-    List<CenterDomainHeadAssignee> findByKeyCenterAndKeyDomainOrderBySortOrderAsc(String center, String domain);
-
-    /**
-     * Removes every candidate for one Center × Domain.
-     *
-     * @param center GBS center
-     * @param domain GBS domain
-     */
-    void deleteByKeyCenterAndKeyDomain(String center, String domain);
 }

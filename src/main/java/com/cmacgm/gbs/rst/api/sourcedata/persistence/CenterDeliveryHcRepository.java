@@ -1,7 +1,6 @@
 package com.cmacgm.gbs.rst.api.sourcedata.persistence;
 
 import java.util.List;
-import java.util.UUID;
 
 import com.cmacgm.gbs.rst.api.sourcedata.domain.CenterDeliveryHc;
 
@@ -128,11 +127,4 @@ public interface CenterDeliveryHcRepository extends JpaRepository<CenterDelivery
             order by h.id.customerCountry
             """)
     List<String> findActiveCountries(@Param("center") String center, @Param("pl3Code") String pl3Code);
-
-    /**
-     * @param snapshotId snapshot
-     * @return every Delivery HC line on that snapshot
-     */
-    @Query("select h from CenterDeliveryHc h where h.id.syncRunId = :snapshotId")
-    List<CenterDeliveryHc> findBySnapshotId(@Param("snapshotId") UUID snapshotId);
 }

@@ -46,7 +46,7 @@ class CenterSourceServiceTests {
     }
 
     @Test
-    void updateKeepsTheCurrentModeUntilBothKindsSync() {
+    void updateKeepsTheCurrentModeUntilTheSwitchIsConfirmed() {
         CenterSource saved = service.update("GBS CHINA", CenterSource.MYHR_SKPI);
 
         assertThat(saved.getSourceMode()).isEqualTo(CenterSource.TIMESHEET);
@@ -54,7 +54,14 @@ class CenterSourceServiceTests {
         assertThat(service.sourceMode("GBS CHINA")).isEqualTo(CenterSource.TIMESHEET);
         assertThat(service.noteKindSynced("GBS CHINA", CenterSource.MYHR_SKPI, true)).isFalse();
         assertThat(saved.getSourceMode()).isEqualTo(CenterSource.TIMESHEET);
+        assertThatThrownBy(() -> service.completeSwitch("GBS CHINA"))
+                .isInstanceOf(ApiException.class)
+                .hasMessageContaining("Both files of the new source must sync first.");
         assertThat(service.noteKindSynced("GBS CHINA", CenterSource.MYHR_SKPI, false)).isTrue();
+        assertThat(saved.getSourceMode()).isEqualTo(CenterSource.TIMESHEET);
+
+        service.completeSwitch("GBS CHINA");
+
         assertThat(saved.getSourceMode()).isEqualTo(CenterSource.MYHR_SKPI);
         assertThat(saved.getPendingSourceMode()).isNull();
     }

@@ -360,15 +360,23 @@ public class TimesheetSyncAdminService {
         }
     }
 
+    /**
+     * Marks one ACTIVE Daily or Monthly as ready for a pending switch onto Timesheet.
+     * The Center keeps its current source until an ADMIN confirms the switch.
+     *
+     * @param centers pending switches
+     * @param result sync result
+     */
+    public static void noteSynced(CenterSourceService centers, TimesheetSyncService.SyncResult result) {
+        if ("ACTIVE".equals(result.status())) {
+            centers.noteKindSynced(result.center(), CenterSource.TIMESHEET, "DAILY".equals(result.kind()));
+        }
+    }
+
     private void runSharePointKind(String kind, String actor, Set<String> centers) {
         try {
             List<TimesheetSyncService.SyncResult> results = syncService.syncFromSharePoint(kind, true, centers);
-            boolean orgKind = "DAILY".equals(kind);
-            for (TimesheetSyncService.SyncResult result : results) {
-                if ("ACTIVE".equals(result.status())) {
-                    centerSources.noteKindSynced(result.center(), CenterSource.TIMESHEET, orgKind);
-                }
-            }
+            results.forEach(result -> noteSynced(centerSources, result));
         } catch (RuntimeException ex) {
             log.error(
                     "Manual SharePoint Timesheet sync failed: kind={} actor={} {}",
@@ -381,6 +389,7 @@ public class TimesheetSyncAdminService {
 
     /**
      * Stores the file on SharePoint Manual/Timesheet and syncs immediately.
+     * An ACTIVE result also makes that kind ready for a pending switch onto Timesheet.
      * The signed-in user is recorded on the sync audit event.
      *
      * @param file upload
@@ -410,9 +419,9 @@ public class TimesheetSyncAdminService {
                     "source-mode-mismatch",
                     "This Center uses MyHR and SKPI. Timesheet Monthly is not imported.");
         }
+        TimesheetSyncService.SyncResult result;
         try {
-            TimesheetSyncService.SyncResult result = syncService.syncUploaded(name, file.getBytes());
-            return toHeader(syncRuns.findById(result.id()).orElseThrow());
+            result = syncService.syncUploaded(name, file.getBytes());
         } catch (ApiException ex) {
             throw ex;
         } catch (Exception ex) {
@@ -421,6 +430,8 @@ public class TimesheetSyncAdminService {
                     TimesheetSyncErrorCode.SOURCE_UNAVAILABLE.code(),
                     "Unable to read uploaded Timesheet file.");
         }
+        noteSynced(centerSources, result);
+        return toHeader(syncRuns.findById(result.id()).orElseThrow());
     }
 
     private List<RunHeader> snapshots(String kind, String onlyCenter) {

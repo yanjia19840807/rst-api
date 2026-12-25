@@ -2,7 +2,6 @@ package com.cmacgm.gbs.rst.api.domainhead.persistence;
 
 import java.util.Collection;
 import java.util.List;
-import java.util.Optional;
 import java.util.UUID;
 
 import com.cmacgm.gbs.rst.api.domainhead.domain.CenterDomainHead;
@@ -16,13 +15,12 @@ import org.springframework.data.repository.query.Param;
 public interface CenterDomainHeadRepository extends JpaRepository<CenterDomainHead, CenterDomainHead.Id> {
 
     /**
-     * Mapping for one Center × Domain.
+     * Every Domain mapping of one Center.
      *
      * @param center GBS center
-     * @param domain GBS domain
-     * @return mapping
+     * @return mappings
      */
-    Optional<CenterDomainHead> findByKeyCenterAndKeyDomain(String center, String domain);
+    List<CenterDomainHead> findByKeyCenter(String center);
 
     /**
      * @param ids stable audit ids

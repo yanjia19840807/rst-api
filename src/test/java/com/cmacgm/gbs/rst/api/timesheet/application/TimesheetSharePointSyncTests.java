@@ -3,6 +3,7 @@ package com.cmacgm.gbs.rst.api.timesheet.application;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.lenient;
@@ -11,18 +12,27 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import java.time.Clock;
+import java.time.Instant;
+import java.time.LocalDate;
 import java.util.List;
+import java.util.Optional;
 import java.util.Set;
+import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 
+import com.cmacgm.gbs.rst.api.audit.application.AuditRecorder;
 import com.cmacgm.gbs.rst.api.common.error.ApiException;
 import com.cmacgm.gbs.rst.api.security.RstPrincipal;
 import com.cmacgm.gbs.rst.api.security.RstRoles;
 import com.cmacgm.gbs.rst.api.sourcedata.application.CenterSourceService;
+import com.cmacgm.gbs.rst.api.sourcedata.domain.CenterSource;
+import com.cmacgm.gbs.rst.api.timesheet.domain.SourceSnapshot;
 import com.cmacgm.gbs.rst.api.timesheet.domain.TimesheetSyncErrorCode;
+import com.cmacgm.gbs.rst.api.timesheet.persistence.SourceSnapshotRepository;
 import org.springframework.http.HttpStatus;
+import org.springframework.mock.web.MockMultipartFile;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -41,12 +51,18 @@ class TimesheetSharePointSyncTests {
     @Mock
     private CenterSourceService centerSources;
 
+    @Mock
+    private SourceSnapshotRepository syncRuns;
+
+    @Mock
+    private AuditRecorder audits;
+
     private TimesheetSyncAdminService admin;
 
     @BeforeEach
     void setUp() {
         admin = new TimesheetSyncAdminService(
-                null, null, null, syncService, null, null, Clock.systemUTC(), centerSources);
+                syncRuns, null, null, syncService, audits, null, Clock.systemUTC(), centerSources);
         lenient().when(centerSources.requireSyncCenters(any(), any())).thenAnswer(invocation -> {
             List<String> requested = invocation.getArgument(1);
             if (requested == null || requested.isEmpty()) {
@@ -142,6 +158,47 @@ class TimesheetSharePointSyncTests {
                 principal(RstRoles.ADMIN), List.of("DAILY"), List.of()))
                 .isInstanceOf(ApiException.class)
                 .hasMessageContaining("Select at least one center.");
+    }
+
+    @Test
+    void sharePointResultsCountTowardAPendingSwitch() throws Exception {
+        TimesheetSyncService.SyncResult result = result("DAILY");
+        when(syncService.syncFromSharePoint("DAILY", true, Set.of("GBS CHINA"))).thenReturn(List.of(result));
+        RstPrincipal adminUser = principal(RstRoles.ADMIN);
+
+        admin.startSharePointSync(adminUser, List.of("DAILY"), List.of("GBS CHINA"));
+
+        waitUntilStopped(adminUser);
+        verify(centerSources).noteKindSynced("GBS CHINA", CenterSource.TIMESHEET, true);
+    }
+
+    @Test
+    void anUploadCountsTowardAPendingSwitch() {
+        TimesheetSyncService.SyncResult result = result("MONTHLY");
+        when(syncService.syncUploaded(anyString(), any())).thenReturn(result);
+        when(syncRuns.findById(result.id())).thenReturn(Optional.of(
+                SourceSnapshot.startLoading("MONTHLY", result.syncDate(), (short) 1, Instant.EPOCH)));
+
+        admin.upload(new MockMultipartFile("file", "monthly.xlsx", null, new byte[] {1}), principal(RstRoles.ADMIN));
+
+        verify(centerSources).noteKindSynced("GBS CHINA", CenterSource.TIMESHEET, false);
+    }
+
+    @Test
+    void aFailedUploadDoesNotCountTowardAPendingSwitch() {
+        when(syncService.syncUploaded(anyString(), any())).thenThrow(new ApiException(
+                HttpStatus.CONFLICT, TimesheetSyncErrorCode.EMPTY_FILE.code(), "No rows."));
+
+        assertThatThrownBy(() -> admin.upload(
+                new MockMultipartFile("file", "monthly.xlsx", null, new byte[] {1}), principal(RstRoles.ADMIN)))
+                .hasMessageContaining("No rows.");
+
+        verify(centerSources, never()).noteKindSynced(any(), any(), anyBoolean());
+    }
+
+    private static TimesheetSyncService.SyncResult result(String kind) {
+        return new TimesheetSyncService.SyncResult(
+                UUID.randomUUID(), kind, LocalDate.of(2026, 11, 30), (short) 1, "ACTIVE", 1, "hash", "GBS CHINA");
     }
 
     private void waitUntilStopped(RstPrincipal principal) throws InterruptedException {

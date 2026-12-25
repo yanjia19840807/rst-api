@@ -71,4 +71,12 @@ public interface DelegationRepository extends JpaRepository<Delegation, UUID> {
             order by d.createdAt desc
             """)
     List<Delegation> findBySubjectPositionIdIn(@Param("positionIds") List<String> positionIds);
+
+    /**
+     * Position coverage in the given statuses.
+     *
+     * @param statuses status filter
+     * @return rows that cover a position
+     */
+    List<Delegation> findByStatusInAndSubjectPositionIdIsNotNull(List<DelegationStatus> statuses);
 }

@@ -21,6 +21,7 @@ import com.cmacgm.gbs.rst.api.sourcedata.application.CenterSourceService;
 import com.cmacgm.gbs.rst.api.sourcedata.domain.CenterDeliveryHc;
 import com.cmacgm.gbs.rst.api.sourcedata.domain.CenterSource;
 import com.cmacgm.gbs.rst.api.sourcedata.persistence.CenterDeliveryHcRepository;
+import com.cmacgm.gbs.rst.api.timesheet.application.TimesheetAlignment;
 import com.cmacgm.gbs.rst.api.timesheet.application.TimesheetReadService;
 import com.cmacgm.gbs.rst.api.timesheet.application.TimesheetReadService.ProductSeat;
 import com.cmacgm.gbs.rst.api.timesheet.application.TimesheetReadService.Occupant;
@@ -45,6 +46,9 @@ import org.mockito.junit.jupiter.MockitoExtension;
 class WorkforceReadRoutingTests {
 
     private static final UUID SNAPSHOT = UUID.fromString("00000000-0000-0000-0000-000000000001");
+
+    private static final List<TimesheetAlignment.Key> KPI_KEYS =
+            List.of(new TimesheetAlignment.Key("CMA", "INMAA", "IN"));
 
     @Mock
     private SourceSnapshotRepository snapshots;
@@ -264,6 +268,45 @@ class WorkforceReadRoutingTests {
         assertThat(myHr.positionHasScope("POS-SUP", "PL3-A", "GBS INDIA")).isTrue();
         verify(seats, never()).findActiveMyHrByPositionId("POS-SUP");
         verify(people, never()).findActiveMyHrByPositionId("POS-SUP");
+    }
+
+    @Test
+    void alignmentAcceptsAVacantSupervisorPosition() {
+        stubAlignmentScope(OrgPosition.create(SNAPSHOT, "POS-SUP", "SUPERVISOR", "GBS INDIA"));
+        when(deliveryHc.findActiveByCenterAndPl3("GBS INDIA", "PL3-A")).thenReturn(List.of(
+                CenterDeliveryHc.create(SNAPSHOT, "GBS INDIA", "PL3-A", "CMA", "INMAA", "IN", new BigDecimal("4"))));
+
+        var alignment = workforce.align("GBS INDIA", "POS-SUP", "PL3-A", KPI_KEYS);
+
+        assertThat(alignment.structuralDrift()).isFalse();
+        assertThat(alignment.currentDeliveryHc()).isEqualByComparingTo("4");
+    }
+
+    @Test
+    void alignmentIsOutOfScopeWhenTheSupervisorPositionIsGone() {
+        stubAlignmentScope();
+
+        assertThat(workforce.align("GBS INDIA", "POS-SUP", "PL3-A", KPI_KEYS).outOfScope()).isTrue();
+    }
+
+    @Test
+    void alignmentIsOutOfScopeWhenThePositionIsNoLongerASupervisor() {
+        stubAlignmentScope(OrgPosition.create(SNAPSHOT, "POS-SUP", "AGENT", "GBS INDIA"));
+
+        assertThat(workforce.align("GBS INDIA", "POS-SUP", "PL3-A", KPI_KEYS).outOfScope()).isTrue();
+    }
+
+    @Test
+    void alignmentIsOutOfScopeWhenTheSupervisorPositionMovedToAnotherCenter() {
+        stubAlignmentScope(OrgPosition.create(SNAPSHOT, "POS-SUP", "SUPERVISOR", "GBS LEBANON"));
+
+        assertThat(workforce.align("GBS INDIA", "POS-SUP", "PL3-A", KPI_KEYS).outOfScope()).isTrue();
+    }
+
+    private void stubAlignmentScope(OrgPosition... supervisorPositions) {
+        when(centerSources.sourceMode("GBS INDIA")).thenReturn(CenterSource.MYHR_SKPI);
+        when(processes.existsActiveShared("GBS INDIA", "PL3-A")).thenReturn(true);
+        when(positions.findActiveMyHrByPositionId("POS-SUP")).thenReturn(List.of(supervisorPositions));
     }
 
     @Test

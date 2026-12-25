@@ -159,6 +159,31 @@ public class DomainHeadSeatSync {
         writeMerged(target);
     }
 
+    /**
+     * Rebuilds the seats of a Center that has just changed source. A Daily snapshot
+     * activated before the switch was merged with MyHR occupants, and a Domain Head seat
+     * counts as occupancy, so those seats go back to the file rows before Center Role is
+     * merged again. Does nothing when the snapshot does not exist yet.
+     *
+     * @param center GBS center
+     */
+    @Transactional
+    public void rebuildAfterSwitch(String center) {
+        SnapshotTarget target = target(center);
+        if (target == null) {
+            return;
+        }
+        if (!target.myHr()) {
+            seats.deleteDomainHeadSeats(target.snapshotId());
+            Map<String, Set<String>> file = new LinkedHashMap<>();
+            for (OrgReportedDomainHead row : reported.findBySnapshotId(target.snapshotId())) {
+                add(file, row.getPositionId(), row.getCcgid());
+            }
+            saveSeats(target, file);
+        }
+        writeMerged(target);
+    }
+
     private void replaceReported(UUID snapshotId, List<OrgSeat> fileSeats) {
         Map<String, Set<String>> file = new LinkedHashMap<>();
         for (OrgSeat seat : fileSeats) {
@@ -193,6 +218,11 @@ public class DomainHeadSeatSync {
         } else {
             seats.deleteDomainHeadSeats(target.snapshotId());
         }
+        saveSeats(target, desired);
+        lthSeats.syncCenter(target.center());
+    }
+
+    private void saveSeats(SnapshotTarget target, Map<String, Set<String>> desired) {
         for (Map.Entry<String, Set<String>> entry : desired.entrySet()) {
             ensurePosition(target.snapshotId(), entry.getKey(), target.center());
         }
@@ -203,7 +233,6 @@ public class DomainHeadSeatSync {
                 seats.save(OrgSeat.create(target.snapshotId(), ccgid, entry.getKey(), ROLE));
             }
         }
-        lthSeats.syncCenter(target.center());
     }
 
     private void add(Map<String, Set<String>> desired, String positionId, String ccgid) {
