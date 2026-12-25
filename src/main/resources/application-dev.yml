@@ -17,6 +17,8 @@ app:
     dev-identity:
       override-enabled: false
       url-override-enabled: false
+  database:
+    restore-enabled: ${DATABASE_RESTORE_ENABLED:true}
 
 decorator:
   datasource:

@@ -6,6 +6,7 @@
 # PROCESS_REMOTE
 # MAIL_ENABLED
 # FORECAST_ENABLED FORECAST_API_KEY
+# DATABASE_RESTORE_ENABLED DATABASE_ENVIRONMENT
 spring:
   application:
     name: rst-api
@@ -80,6 +81,11 @@ app:
       client-secret: ${AZURE_CLIENT_SECRET:}
     dev-identity:
       url-override-enabled: false
+  # Restore on the Database page replaces every row. dev, uat, and pre turn it on.
+  database:
+    restore-enabled: false
+    # Blank uses LOCAL for a database on this computer, otherwise the SSO environment.
+    environment: ${DATABASE_ENVIRONMENT:}
 
 timesheet:
   sharepoint:

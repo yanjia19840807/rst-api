@@ -11,5 +11,6 @@ public enum AuditEntityType {
     CENTER_LTH,
     CENTER_DOMAIN_HEAD,
     SUPPORT_CATEGORY,
-    DELEGATION
+    DELEGATION,
+    DATABASE
 }

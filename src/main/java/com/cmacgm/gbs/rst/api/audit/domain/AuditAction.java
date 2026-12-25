@@ -16,5 +16,7 @@ public enum AuditAction {
     DISCARD,
     APPROVE,
     RETURN,
-    REVOKE
+    REVOKE,
+    RESTORE,
+    UNDO
 }

@@ -8,6 +8,7 @@ import org.slf4j.LoggerFactory;
 import org.springframework.context.ApplicationContext;
 import org.springframework.scheduling.quartz.QuartzJobBean;
 
+import com.cmacgm.gbs.rst.api.admin.database.RestoreStore;
 import com.cmacgm.gbs.rst.api.sourcedata.application.CenterSourceService;
 import com.cmacgm.gbs.rst.api.sourcedata.domain.CenterSource;
 import com.cmacgm.gbs.rst.api.timesheet.application.TimesheetSyncAdminService;
@@ -26,6 +27,10 @@ public class TimesheetSyncJob extends QuartzJobBean {
         String kind = context.getMergedJobDataMap().getString("kind");
         try {
             ApplicationContext app = (ApplicationContext) context.getScheduler().getContext().get("applicationContext");
+            if (app.getBean(RestoreStore.class).running()) {
+                log.warn("Timesheet Quartz sync skipped during a database restore: kind={}", kind);
+                return;
+            }
             TimesheetSyncService syncService = app.getBean(TimesheetSyncService.class);
             CenterSourceService centerSources = app.getBean(CenterSourceService.class);
             log.info("Timesheet Quartz sync starting: kind={}", kind);

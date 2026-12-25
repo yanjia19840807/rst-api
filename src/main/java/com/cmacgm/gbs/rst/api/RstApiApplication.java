@@ -1,5 +1,6 @@
 package com.cmacgm.gbs.rst.api;
 
+import com.cmacgm.gbs.rst.api.admin.database.DatabaseProperties;
 import com.cmacgm.gbs.rst.api.country.CountryProperties;
 import com.cmacgm.gbs.rst.api.forecast.ForecastProperties;
 import com.cmacgm.gbs.rst.api.graph.MicrosoftGraphProperties;
@@ -21,7 +22,8 @@ import org.springframework.boot.context.properties.EnableConfigurationProperties
 		ProcessProperties.class,
 		TimesheetSyncProperties.class,
 		MailProperties.class,
-		DevIdentityProperties.class
+		DevIdentityProperties.class,
+		DatabaseProperties.class
 })
 public class RstApiApplication {
 

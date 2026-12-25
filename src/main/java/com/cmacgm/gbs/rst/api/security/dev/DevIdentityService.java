@@ -40,6 +40,13 @@ public class DevIdentityService {
     }
 
     /**
+     * Forgets resolved identities after the database was replaced.
+     */
+    public void clear() {
+        cache.clear();
+    }
+
+    /**
      * Login roles for a dev CCGID with no SSO names. Same composition as SSO {@code USER}.
      *
      * @param ccgid identity

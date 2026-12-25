@@ -11,6 +11,8 @@ app:
       redirect-uri: https://rightsizingtool-pre.cma-cgm.com/api/sso/callback
     dev-identity:
       url-override-enabled: false
+  database:
+    restore-enabled: ${DATABASE_RESTORE_ENABLED:true}
 
 server:
   servlet:
