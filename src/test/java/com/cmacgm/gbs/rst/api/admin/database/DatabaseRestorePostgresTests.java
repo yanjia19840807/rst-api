@@ -68,8 +68,11 @@ class DatabaseRestorePostgresTests {
         flyway("latest").migrate();
         execute("GRANT SELECT ON support_category TO PUBLIC");
         addAudit("before");
+        addAudit("other-environment", "DATABASE");
         byte[] backup = backup(BackupKind.DATA);
+        execute("DELETE FROM audit_event WHERE subject_ccgid = 'other-environment'");
         addAudit("after");
+        addAudit("download", "DATABASE");
 
         DatabaseRestoreService service = service("latest");
         DatabaseRestoreService.Inspection inspection = service.inspect(new ByteArrayInputStream(backup));
@@ -81,8 +84,10 @@ class DatabaseRestorePostgresTests {
         assertThat(run(service, backup).state()).isEqualTo("COMPLETED");
         assertThat(count("SELECT count(*) FROM audit_event WHERE subject_ccgid = 'before'")).isOne();
         assertThat(count("SELECT count(*) FROM audit_event WHERE subject_ccgid = 'after'")).isZero();
-        assertThat(count("SELECT count(*) FROM audit_event WHERE entity_type = 'DATABASE' AND action = 'RESTORE'"))
+        assertThat(count("SELECT count(*) FROM audit_event WHERE entity_type = 'DATABASE' AND action = 'RESTORE' "
+                + "AND object_name = 'backup.sql.gz' AND detail ->> 'note' LIKE 'Backup from LOCAL taken at %'"))
                 .isOne();
+        assertThat(count("SELECT count(*) FROM audit_event WHERE subject_ccgid = 'download'")).isOne();
         assertThat(count("SELECT count(*) FROM information_schema.role_table_grants "
                 + "WHERE table_schema = 'public' AND table_name = 'support_category' AND grantee = 'PUBLIC'")).isOne();
         assertThat(flyway("latest").info().pending()).isEmpty();
@@ -91,6 +96,10 @@ class DatabaseRestorePostgresTests {
         assertThat(service.overview().undoable()).isNotNull();
         assertThat(service.undo("LOCAL", ADMIN).state()).isEqualTo("COMPLETED");
         assertThat(count("SELECT count(*) FROM audit_event WHERE subject_ccgid = 'after'")).isOne();
+        assertThat(count("SELECT count(*) FROM audit_event WHERE subject_ccgid = 'download'")).isOne();
+        assertThat(count("SELECT count(*) FROM audit_event WHERE subject_ccgid = 'other-environment'")).isZero();
+        assertThat(count("SELECT count(*) FROM audit_event WHERE entity_type = 'DATABASE' "
+                + "AND action IN ('RESTORE', 'UNDO')")).isEqualTo(2);
         assertThat(service.overview().undoable()).isNull();
         assertThatThrownBy(() -> service.undo("LOCAL", ADMIN)).hasMessageContaining("no restore to undo");
     }
@@ -237,8 +246,12 @@ class DatabaseRestorePostgresTests {
     }
 
     private void addAudit(String subject) throws SQLException {
+        addAudit(subject, "TOOLKIT");
+    }
+
+    private void addAudit(String subject, String type) throws SQLException {
         execute("INSERT INTO audit_event (id, entity_type, entity_id, action, subject_ccgid, actor_ccgid, occurred_at) "
-                + "VALUES (gen_random_uuid(), 'TOOLKIT', gen_random_uuid(), 'CREATE', '" + subject + "', 'S1', now())");
+                + "VALUES (gen_random_uuid(), '" + type + "', gen_random_uuid(), 'CREATE', '" + subject + "', 'S1', now())");
     }
 
     private void execute(String sql) throws SQLException {

@@ -17,9 +17,10 @@ import java.util.UUID;
 import java.util.function.Function;
 
 import com.cmacgm.gbs.rst.api.audit.api.dto.AuditActorView;
+import com.cmacgm.gbs.rst.api.audit.application.AuditObject;
 import com.cmacgm.gbs.rst.api.audit.application.AuditRecorder;
 import com.cmacgm.gbs.rst.api.audit.domain.AuditAction;
-import com.cmacgm.gbs.rst.api.audit.domain.AuditEntityType;
+import com.cmacgm.gbs.rst.api.audit.domain.AuditDetail;
 import com.cmacgm.gbs.rst.api.exercise.associateddata.application.ExerciseVolumeTrainingService;
 import com.cmacgm.gbs.rst.api.toolkit.application.ToolkitAssociatedDataService;
 import com.cmacgm.gbs.rst.api.exercise.associateddata.domain.ExerciseTeamSetup;
@@ -381,7 +382,7 @@ public class ApprovalService {
         Handler handler = actors.handlerFor(principal);
         Instant now = clock.instant();
         loaded.workflow().approve(actor, request.comments(), requestId, now);
-        stampDecision(loaded, actor, AuditAction.APPROVE, handler);
+        stampDecision(loaded, actor, AuditAction.APPROVE, handler, null);
 
         List<String> nextApprovers = List.of();
         boolean notifyLth = false;
@@ -415,6 +416,14 @@ public class ApprovalService {
                         loaded.exercise(), principal.ccgid(), now);
                 RstExercise exercise = loaded.exercise();
                 exercise.markApproved(now);
+                audits.recordHandler(
+                        AuditObject.toolkit(
+                                exercise.getToolkitId(), exercise.getToolkitSnapshot().getToolkitName()),
+                        AuditAction.UPDATE,
+                        handler,
+                        actor.getPositionId(),
+                        AuditDetail.ofNote("Volume and Associated Data were updated from approved Exercise "
+                                + exercise.getExerciseCode() + "."));
                 notifyOwnerApproved = true;
             }
         }
@@ -472,7 +481,7 @@ public class ApprovalService {
         Handler handler = actors.handlerFor(principal);
         Instant now = clock.instant();
         loaded.workflow().returnToSupervisor(actor, request.comments(), requestId, now);
-        stampDecision(loaded, actor, AuditAction.RETURN, handler);
+        stampDecision(loaded, actor, AuditAction.RETURN, handler, request.comments());
         reopenExercise(loaded, principal.ccgid(), now);
         persist(loaded);
         mail.notifyOwner(
@@ -495,13 +504,14 @@ public class ApprovalService {
         return toDetail(loaded, principal);
     }
 
-    private void stampDecision(Loaded loaded, TaskActor actor, AuditAction action, Handler handler) {
+    private void stampDecision(
+            Loaded loaded, TaskActor actor, AuditAction action, Handler handler, String comments) {
         var event = audits.recordHandler(
-                AuditEntityType.EXERCISE,
-                loaded.exercise().getId(),
+                AuditObject.exercise(loaded.exercise()),
                 action,
                 handler,
-                actor.getPositionId());
+                actor.getPositionId(),
+                AuditDetail.ofNote(comments));
         actor.setLatestAuditEventId(event.getId());
         loaded.exercise().setLatestAuditEventId(event.getId());
     }

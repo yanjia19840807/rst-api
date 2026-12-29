@@ -95,13 +95,13 @@ public class ScenarioCommitService {
                     "Only a live scenario can be saved.");
         }
 
-        scenarioService.update(
+        ScenarioView saved = scenarioService.save(
                 ownerCcgid,
                 exerciseId,
                 scenarioId,
-                new UpdateScenarioRequest(request.name(), request.description(), request.rightSizingHc()));
-        ScenarioView saved = scenarioService.replaceShifts(
-                ownerCcgid, exerciseId, scenarioId, request.shifts() != null ? request.shifts() : List.of());
+                new UpdateScenarioRequest(request.name(), request.description(), request.rightSizingHc()),
+                request.shifts() != null ? request.shifts() : List.of(),
+                resultsNote(request.results()));
 
         clearScenarioResults(scenarioId);
 
@@ -139,6 +139,20 @@ public class ScenarioCommitService {
         }
 
         return saved;
+    }
+
+    private static String resultsNote(CommitResults results) {
+        if (results == null) {
+            return "saved without results.";
+        }
+        List<String> saved = new ArrayList<>(List.of("Monthly"));
+        if (results.daily() != null) {
+            saved.add("Daily");
+        }
+        if (results.slot() != null) {
+            saved.add("Slot");
+        }
+        return "saved with " + String.join(", ", saved) + " results.";
     }
 
     private void clearScenarioResults(UUID scenarioId) {

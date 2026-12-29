@@ -55,6 +55,15 @@ public class CenterSourceService {
 
     /**
      * @param center GBS center
+     * @return configured row, or null when the center is unknown or not configured
+     */
+    public CenterSource find(String center) {
+        String canonical = RstCenters.canonicalize(center);
+        return canonical == null ? null : sources.findById(canonical).orElse(null);
+    }
+
+    /**
+     * @param center GBS center
      * @return TIMESHEET when the center is unknown or configured that way
      */
     public String sourceMode(String center) {

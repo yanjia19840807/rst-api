@@ -88,6 +88,8 @@ class SourceDataImportServiceTests {
         });
         when(snapshots.findById(any())).thenAnswer(invocation ->
                 Optional.ofNullable(runs.get(invocation.<UUID>getArgument(0))));
+        when(snapshots.lockById(any())).thenAnswer(invocation ->
+                Optional.ofNullable(runs.get(invocation.<UUID>getArgument(0))));
         when(positions.saveAll(any())).thenAnswer(invocation -> {
             invocation.<Iterable<OrgPosition>>getArgument(0).forEach(storedPositions::add);
             return List.of();
@@ -137,6 +139,28 @@ class SourceDataImportServiceTests {
                 countries,
                 domainHeadSeats,
                 graph);
+    }
+
+    @Test
+    void aReplacedImportIsNotActivated() {
+        when(myHrParser.parse(any())).thenReturn(new MyHrWorkbookParser.Parsed(
+                List.of(person(2, "I1", "IND-India", "IND-A1", "0")),
+                List.of(new PositionRow(2, "IND-A1", "A", null, "India"))));
+        // Another upload replaces this one just before it is activated.
+        when(snapshots.lockById(any())).thenAnswer(invocation -> {
+            SourceSnapshot run = runs.get(invocation.<UUID>getArgument(0));
+            run.markFailed("SUPERSEDED", "Replaced by a newer sync.", CLOCK.instant());
+            return Optional.of(run);
+        });
+
+        assertThatThrownBy(() -> service.importMyHr("MyHR.xlsx", new byte[] {1}))
+                .isInstanceOf(ApiException.class)
+                .hasMessage("Replaced by a newer sync.");
+
+        assertThat(storedPositions).isEmpty();
+        assertThat(runs.values()).singleElement()
+                .matches(run -> "FAILED".equals(run.getStatus()) && "SUPERSEDED".equals(run.getErrorCode()));
+        verify(snapshots, never()).archiveOtherActive(any(), any(), any(), any());
     }
 
     @Test

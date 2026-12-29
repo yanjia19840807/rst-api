@@ -29,6 +29,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 
 import com.cmacgm.gbs.rst.api.audit.application.AuditRecorder;
 import com.cmacgm.gbs.rst.api.common.error.ApiException;
+import com.cmacgm.gbs.rst.api.common.logging.RequestId;
 import com.cmacgm.gbs.rst.api.graph.MicrosoftGraphService;
 import com.cmacgm.gbs.rst.api.domainhead.application.DomainHeadSeatSync;
 import com.cmacgm.gbs.rst.api.country.CountryMap;
@@ -206,7 +207,6 @@ public class SourceDataImportService {
 
     private ImportResult importMyHr(StoredFile stored, byte[] bytes) {
         String kind = "MYHR";
-        guard(kind);
         Set<String> apply = centers.readableCenters(CenterSource.MYHR_SKPI);
         MyHrWorkbookParser.Parsed parsed = parse(kind, stored, () -> myHrParser.parse(new ByteArrayInputStream(bytes)));
         LocalDate syncDate = MyHrOrgCalculator.syncDate(parsed.people(), LocalDate.now(clock));
@@ -222,12 +222,13 @@ public class SourceDataImportService {
                 reject(run, computed.issues());
             }
             saveIssues(computed.issues());
-            people.saveAll(computed.people());
-            positions.saveAll(computed.positions());
-            parents.saveAll(computed.parents());
-            seats.saveAll(computed.seats());
             ImportResult result = activate(
-                    run, computed.people().size(), hash(bytes), computed.issues().size(), false, apply);
+                    run, computed.people().size(), hash(bytes), computed.issues().size(), false, apply, () -> {
+                        people.saveAll(computed.people());
+                        positions.saveAll(computed.positions());
+                        parents.saveAll(computed.parents());
+                        seats.saveAll(computed.seats());
+                    });
             noteMyHrSynced(apply, result);
             return result;
         } catch (ApiException ex) {
@@ -251,7 +252,6 @@ public class SourceDataImportService {
 
     private ImportResult importSharedKpi(StoredFile stored, byte[] bytes) {
         String kind = "SHARED_KPI";
-        guard(kind);
         List<SharedKpiWorkbookParser.KpiRow> rows = parse(
                 kind, stored, () -> skpiParser.parse(new ByteArrayInputStream(bytes)));
         String periodError = SharedKpiCalculator.periodError(rows);
@@ -285,10 +285,11 @@ public class SourceDataImportService {
                 reject(run, computed.issues());
             }
             saveIssues(computed.issues());
-            processes.saveAll(computed.processes());
-            deliveryHc.saveAll(computed.lines());
             ImportResult result = activate(
-                    run, computed.lines().size(), hash(bytes), computed.issues().size(), true, null);
+                    run, computed.lines().size(), hash(bytes), computed.issues().size(), true, null, () -> {
+                        processes.saveAll(computed.processes());
+                        deliveryHc.saveAll(computed.lines());
+                    });
             noteSkpiSynced(apply, result);
             return result;
         } catch (ApiException ex) {
@@ -356,7 +357,7 @@ public class SourceDataImportService {
         Authentication authentication = SecurityContextHolder.getContext().getAuthentication();
         try {
             Thread.ofVirtual().name("source-sharepoint-sync").start(
-                    () -> runSharePointSync(authentication, selected));
+                    RequestId.carry(() -> runSharePointSync(authentication, selected)));
         } catch (RuntimeException ex) {
             sharePointSyncRunning.set(false);
             throw ex;
@@ -487,15 +488,6 @@ public class SourceDataImportService {
         return sites;
     }
 
-    private void guard(String kind) {
-        if (snapshots.findByKindAndStatusAndCenter(kind, "LOADING", GLOBAL).isPresent()) {
-            throw new ApiException(
-                    HttpStatus.CONFLICT,
-                    TimesheetSyncErrorCode.SYNC_IN_PROGRESS.code(),
-                    "A " + kind + " import is already running.");
-        }
-    }
-
     private StoredFile store(String module, String fileName, byte[] bytes) {
         TimesheetSourceResolver.Source stored = sources.storeManualModule(module, safeName(fileName), bytes);
         String name = stored.fileName() == null || stored.fileName().isBlank() ? safeName(fileName) : stored.fileName();
@@ -515,16 +507,44 @@ public class SourceDataImportService {
         }
     }
 
+    /**
+     * Creates the run and closes every unfinished one it replaces. SKPI replaces only
+     * the same period, because each period is a file of its own.
+     */
     private SourceSnapshot start(String kind, LocalDate syncDate, String period, StoredFile stored) {
         Instant now = clock.instant();
         SourceSnapshot run = SourceSnapshot.startLoading(kind, syncDate, nextAttempt(kind, syncDate), now);
         run.setCenter(GLOBAL);
         run.setPeriod(period);
         run.setSource(stored.driveItemId(), stored.etag(), "MANUAL", stored.fileName());
-        snapshots.saveAndFlush(run);
-        run.setLatestAuditEventId(audits.recordSync(run.getId()).getId());
-        snapshots.save(run);
+        transactionTemplate.executeWithoutResult(status -> {
+            failOtherLoading(run);
+            snapshots.saveAndFlush(run);
+            run.setLatestAuditEventId(audits.recordSync(run).getId());
+            snapshots.save(run);
+        });
         return run;
+    }
+
+    private void failOtherLoading(SourceSnapshot run) {
+        int replaced = snapshots.failOtherLoading(
+                run.getKind(),
+                GLOBAL,
+                run.getPeriod() == null ? "" : run.getPeriod(),
+                run.getId(),
+                TimesheetSyncErrorCode.SUPERSEDED.code(),
+                TimesheetSyncErrorCode.SUPERSEDED_MESSAGE,
+                clock.instant());
+        if (replaced > 0) {
+            log.warn("Source {} replaced {} unfinished import: id={}", run.getKind(), replaced, run.getId());
+        }
+    }
+
+    private static ApiException superseded() {
+        return new ApiException(
+                HttpStatus.CONFLICT,
+                TimesheetSyncErrorCode.SUPERSEDED.code(),
+                TimesheetSyncErrorCode.SUPERSEDED_MESSAGE);
     }
 
     private void noteMyHrSynced(Set<String> apply, ImportResult result) {
@@ -550,19 +570,31 @@ public class SourceDataImportService {
         SourceIssue first = rowIssues.isEmpty() ? null : rowIssues.getFirst();
         String code = first == null ? TimesheetSyncErrorCode.EMPTY_FILE.code() : first.getCode();
         String message = first == null ? "No rows remained after filtering." : first.getMessage();
-        markFailed(run.getId(), code, message);
+        if (!markFailed(run.getId(), code, message)) {
+            throw superseded();
+        }
         throw new ApiException(HttpStatus.CONFLICT, code, message);
     }
 
+    /**
+     * Stores the computed rows and finishes the run in one transaction. An import
+     * replaced by a newer one stops here and leaves no rows behind.
+     */
     private ImportResult activate(
             SourceSnapshot run,
             int rowCount,
             String dataHash,
             int issueCount,
             boolean byPeriod,
-            Set<String> myHrSeatCenters) {
+            Set<String> myHrSeatCenters,
+            Runnable persistRows) {
         transactionTemplate.executeWithoutResult(status -> {
             Instant now = clock.instant();
+            if (!"LOADING".equals(lock(run.getId()).getStatus())) {
+                throw superseded();
+            }
+            persistRows.run();
+            failOtherLoading(run);
             if (byPeriod && !replacesActive(run)) {
                 SourceSnapshot current = reload(run.getId());
                 current.markKept(rowCount, dataHash, now);
@@ -596,12 +628,19 @@ public class SourceDataImportService {
                 issueCount);
     }
 
+    private SourceSnapshot lock(UUID runId) {
+        return snapshots.lockById(runId).orElseThrow(SourceDataImportService::disappeared);
+    }
+
     private SourceSnapshot reload(UUID runId) {
-        return snapshots.findById(runId)
-                .orElseThrow(() -> new ApiException(
-                        HttpStatus.CONFLICT,
-                        TimesheetSyncErrorCode.COUNT_MISMATCH.code(),
-                        "Import disappeared before activation."));
+        return snapshots.findById(runId).orElseThrow(SourceDataImportService::disappeared);
+    }
+
+    private static ApiException disappeared() {
+        return new ApiException(
+                HttpStatus.CONFLICT,
+                TimesheetSyncErrorCode.COUNT_MISMATCH.code(),
+                "Import disappeared before activation.");
     }
 
     private boolean replacesActive(SourceSnapshot incoming) {
@@ -624,7 +663,7 @@ public class SourceDataImportService {
         run.setSource(stored.driveItemId(), stored.etag(), "MANUAL", stored.fileName());
         run.markFailed(code, sanitize(message), now);
         snapshots.save(run);
-        run.setLatestAuditEventId(audits.recordSync(run.getId()).getId());
+        run.setLatestAuditEventId(audits.recordSync(run).getId());
         snapshots.save(run);
         issues.save(SourceIssue.error(run.getId(), code, sanitize(message), null, null, null, null, null, now));
     }
@@ -632,15 +671,24 @@ public class SourceDataImportService {
     private ImportResult failUnexpected(String kind, SourceSnapshot run, RuntimeException ex) {
         log.error("Source {} import failed: id={}", kind, run.getId(), ex);
         String message = "Import failed unexpectedly.";
-        markFailed(run.getId(), TimesheetSyncErrorCode.COUNT_MISMATCH.code(), message);
+        if (!markFailed(run.getId(), TimesheetSyncErrorCode.COUNT_MISMATCH.code(), message)) {
+            throw superseded();
+        }
         throw new ApiException(HttpStatus.CONFLICT, TimesheetSyncErrorCode.COUNT_MISMATCH.code(), message);
     }
 
-    private void markFailed(UUID runId, String code, String message) {
-        transactionTemplate.executeWithoutResult(status -> snapshots.findById(runId).ifPresent(run -> {
-            run.markFailed(code, sanitize(message), clock.instant());
-            snapshots.save(run);
-        }));
+    /**
+     * @return false when a newer import already replaced the run, so its reason is kept
+     */
+    private boolean markFailed(UUID runId, String code, String message) {
+        return Boolean.TRUE.equals(transactionTemplate.execute(status -> snapshots.lockById(runId)
+                .filter(run -> "LOADING".equals(run.getStatus()))
+                .map(run -> {
+                    run.markFailed(code, sanitize(message), clock.instant());
+                    snapshots.save(run);
+                    return true;
+                })
+                .orElse(false)));
     }
 
     private short nextAttempt(String kind, LocalDate syncDate) {

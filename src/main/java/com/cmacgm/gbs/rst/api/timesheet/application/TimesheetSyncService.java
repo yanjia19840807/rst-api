@@ -267,12 +267,6 @@ public class TimesheetSyncService {
     private SyncResult syncFromSource(
             String kind, Source source, boolean recompute, boolean alert, CountryMap countryMap) {
         String center = resolveCenter(source);
-        if (syncRuns.findByKindAndStatusAndCenter(kind, "LOADING", center).isPresent()) {
-            throw new ApiException(
-                    HttpStatus.CONFLICT,
-                    TimesheetSyncErrorCode.SYNC_IN_PROGRESS.code(),
-                    "A " + kind + " Timesheet sync is already running for " + displayCenter(center) + ".");
-        }
         var active = syncRuns.findByKindAndStatusAndCenter(kind, "ACTIVE", center);
         if (!recompute
                 && !isManual(source)
@@ -349,8 +343,7 @@ public class TimesheetSyncService {
                 kind, previewDate, nextAttemptNo(kind, center, previewDate), now);
         run.setSource(source.driveItemId(), source.etag(), source.sourceType(), source.fileName());
         run.setCenter(resolveCenter(source));
-        syncRuns.saveAndFlush(run);
-        attachAudit(run);
+        start(run);
         try {
             if ("DAILY".equals(kind)) {
                 TimesheetDailyCalculator.Result computed = dailyCalculator.compute(
@@ -389,7 +382,10 @@ public class TimesheetSyncService {
             if (!(ex instanceof ApiException)) {
                 log.error("Timesheet {} persist failed unexpectedly: id={}", kind, run.getId(), ex);
             }
-            markFailed(run.getId(), code, message);
+            if (!markFailed(run.getId(), code, message)) {
+                log.info("Timesheet {} {} stopped, a newer sync replaced it: id={}", kind, center, run.getId());
+                throw superseded();
+            }
             try {
                 persistRunIssueIfMissing(run.getId(), code, message, now);
             } catch (RuntimeException persistIssue) {
@@ -457,14 +453,12 @@ public class TimesheetSyncService {
                 .filter(issue -> !TimesheetRowValidator.isAdvisory(issue, run.getKind()))
                 .toList();
         if (!blocking.isEmpty()) {
-            markFailed(run.getId(), blocking.getFirst().getCode(), blocking.getFirst().getMessage());
             throw new ApiException(
                     HttpStatus.CONFLICT,
                     blocking.getFirst().getCode(),
                     blocking.getFirst().getMessage());
         }
-        persistRows.run();
-        activate(run.getId(), run.getKind(), run.getCenter(), rowCount, dataHash);
+        activate(run.getId(), run.getKind(), run.getCenter(), rowCount, dataHash, persistRows);
         SourceSnapshot active = syncRuns.findById(run.getId()).orElseThrow();
         log.info(
                 "Timesheet {} {} activated: id={} syncDate={} rows={}",
@@ -484,14 +478,59 @@ public class TimesheetSyncService {
                 active.getCenter());
     }
 
-    private void activate(UUID runId, String kind, String center, int rowCount, String dataHash) {
+    /**
+     * Creates the run and closes every unfinished one it replaces. A run left behind
+     * by a restart would otherwise look busy forever.
+     */
+    private void start(SourceSnapshot run) {
+        transactionTemplate.executeWithoutResult(status -> {
+            failOtherLoading(run);
+            syncRuns.saveAndFlush(run);
+            attachAudit(run);
+        });
+    }
+
+    private void failOtherLoading(SourceSnapshot run) {
+        int replaced = syncRuns.failOtherLoading(
+                run.getKind(),
+                run.getCenter(),
+                "",
+                run.getId(),
+                TimesheetSyncErrorCode.SUPERSEDED.code(),
+                TimesheetSyncErrorCode.SUPERSEDED_MESSAGE,
+                clock.instant());
+        if (replaced > 0) {
+            log.warn("Timesheet {} {} replaced {} unfinished sync: id={}",
+                    run.getKind(), run.getCenter(), replaced, run.getId());
+        }
+    }
+
+    private static ApiException superseded() {
+        return new ApiException(
+                HttpStatus.CONFLICT,
+                TimesheetSyncErrorCode.SUPERSEDED.code(),
+                TimesheetSyncErrorCode.SUPERSEDED_MESSAGE);
+    }
+
+    /**
+     * Stores the computed rows and makes the run current in one transaction. A run
+     * replaced by a newer sync stops here, so it cannot overwrite newer data and
+     * leaves no rows behind.
+     */
+    private void activate(
+            UUID runId, String kind, String center, int rowCount, String dataHash, Runnable persistRows) {
         transactionTemplate.executeWithoutResult(status -> {
             Instant now = clock.instant();
-            SourceSnapshot run = syncRuns.findById(runId)
+            SourceSnapshot run = syncRuns.lockById(runId)
                     .orElseThrow(() -> new ApiException(
                             HttpStatus.CONFLICT,
                             TimesheetSyncErrorCode.COUNT_MISMATCH.code(),
                             "Sync run disappeared before activation."));
+            if (!"LOADING".equals(run.getStatus())) {
+                throw superseded();
+            }
+            persistRows.run();
+            failOtherLoading(run);
             syncRuns.archiveOtherActive(kind, center, run.getId(), now);
             run.markActive(rowCount, dataHash, now);
             syncRuns.saveAndFlush(run);
@@ -547,7 +586,7 @@ public class TimesheetSyncService {
     }
 
     private void attachAudit(SourceSnapshot run) {
-        run.setLatestAuditEventId(audits.recordSync(run.getId()).getId());
+        run.setLatestAuditEventId(audits.recordSync(run).getId());
         syncRuns.save(run);
     }
 
@@ -581,10 +620,6 @@ public class TimesheetSyncService {
                 .orElse("");
     }
 
-    private static String displayCenter(String center) {
-        return center == null || center.isBlank() ? "unknown Center" : center;
-    }
-
     private static boolean isManual(Source source) {
         return source != null && "MANUAL".equalsIgnoreCase(source.sourceType());
     }
@@ -607,13 +642,18 @@ public class TimesheetSyncService {
         }
     }
 
-    private void markFailed(UUID runId, String errorCode, String message) {
-        transactionTemplate.executeWithoutResult(status -> {
-            syncRuns.findById(runId).ifPresent(run -> {
-                run.markFailed(errorCode, message, clock.instant());
-                syncRuns.save(run);
-            });
-        });
+    /**
+     * @return false when a newer sync already replaced the run, so its reason is kept
+     */
+    private boolean markFailed(UUID runId, String errorCode, String message) {
+        return Boolean.TRUE.equals(transactionTemplate.execute(status -> syncRuns.lockById(runId)
+                .filter(run -> "LOADING".equals(run.getStatus()))
+                .map(run -> {
+                    run.markFailed(errorCode, message, clock.instant());
+                    syncRuns.save(run);
+                    return true;
+                })
+                .orElse(false)));
     }
 
     private short nextAttemptNo(String kind, String center, LocalDate syncDate) {

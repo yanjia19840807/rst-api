@@ -16,7 +16,6 @@ import java.util.UUID;
 
 import com.cmacgm.gbs.rst.api.audit.api.dto.AuditActorView;
 import com.cmacgm.gbs.rst.api.audit.application.AuditRecorder;
-import com.cmacgm.gbs.rst.api.audit.domain.AuditAction;
 import com.cmacgm.gbs.rst.api.audit.domain.AuditEntityType;
 import com.cmacgm.gbs.rst.api.common.error.ApiException;
 import com.cmacgm.gbs.rst.api.security.RstPrincipal;
@@ -151,11 +150,6 @@ class SupportCategoryServiceTests {
 
     private static SupportCategoryService service(List<SupportCategory> store) {
         AuditRecorder audits = Mockito.mock(AuditRecorder.class);
-        Mockito.when(audits.recordCurrent(
-                        Mockito.eq(AuditEntityType.SUPPORT_CATEGORY),
-                        Mockito.any(UUID.class),
-                        Mockito.eq(AuditAction.CREATE)))
-                .thenReturn(null);
         Mockito.when(audits.createdBy(Mockito.eq(AuditEntityType.SUPPORT_CATEGORY), Mockito.any(UUID.class)))
                 .thenReturn(AuditActorView.self("ADMIN001", "Admin"));
         Mockito.when(audits.createdBy(Mockito.eq(AuditEntityType.SUPPORT_CATEGORY), Mockito.anyCollection()))

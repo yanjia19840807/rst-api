@@ -1,23 +1,31 @@
 package com.cmacgm.gbs.rst.api.supervisor.api;
 
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.tuple;
 import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.greaterThan;
 import static org.hamcrest.Matchers.hasItem;
 import static org.hamcrest.Matchers.not;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.multipart;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import java.math.BigDecimal;
+import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 
+import com.cmacgm.gbs.rst.api.exercise.associateddata.application.ExerciseVolumeTrainingService;
 import com.cmacgm.gbs.rst.api.exercise.domain.RstExercise;
 import com.cmacgm.gbs.rst.api.exercise.persistence.RstExerciseRepository;
 import com.cmacgm.gbs.rst.api.toolkit.application.ToolkitAssociatedDataService;
@@ -30,8 +38,11 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.mock.web.MockMultipartFile;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.request.AbstractMockHttpServletRequestBuilder;
+import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 
 @SpringBootTest
 @AutoConfigureMockMvc
@@ -60,6 +71,9 @@ class SupervisorApiIntegrationTests {
     private ToolkitVolumeService toolkitVolumes;
 
     @Autowired
+    private ExerciseVolumeTrainingService volumeTraining;
+
+    @Autowired
     private RstExerciseRepository exercises;
 
     @BeforeEach
@@ -78,6 +92,7 @@ class SupervisorApiIntegrationTests {
         jdbcTemplate.update("delete from forecast_point");
         jdbcTemplate.update("delete from forecast_run");
         jdbcTemplate.update("update rst_exercise set official_scenario_id = null");
+        jdbcTemplate.update("delete from scenario_shift");
         jdbcTemplate.update("delete from scenario");
         jdbcTemplate.update("delete from cycle_time_baseline_file");
         jdbcTemplate.update("delete from cycle_time_baseline");
@@ -1793,6 +1808,224 @@ class SupervisorApiIntegrationTests {
                 .andExpect(status().is(422))
                 .andExpect(jsonPath("$.type")
                         .value("https://rst.cmacgm.com/problems/shared-kpi-selection-required"));
+    }
+
+    @Test
+    void recordsEachExerciseWriteOnceWithWhatChanged() throws Exception {
+        String toolkit = createToolkit("Audited Toolkit");
+        UUID toolkitId = UUID.fromString(JsonPath.read(toolkit, "$.id"));
+        insertCompletedTmsSession(
+                UUID.randomUUID(), "TMS-AUDIT-1", "AGENT010", toolkitId, Instant.parse("2026-08-04T02:00:00Z"));
+        insertCompletedTmsSession(
+                UUID.randomUUID(), "TMS-AUDIT-2", "AGENT010", toolkitId, Instant.parse("2026-08-04T03:00:00Z"));
+        String id = JsonPath.read(createExercise(toolkitId.toString()), "$.exercise.id");
+        String exercise = "/api/v1/exercises/" + id;
+        audited(json(put(exercise + "/tms-period"), "{\"tmsFrom\":\"2026-08-01\",\"tmsTo\":\"2026-08-31\"}"));
+
+        assertRecorded(json(put(exercise + "/team-setup"), """
+                {"agentsLt6m":1,"agents6To24m":2,"agents24To48m":0,"agentsGt48m":0,"paidLeaveDays":10,
+                 "otherLeaveDays":2,"availabilityRatio":0.8,"automationRatio":0,"maxOvertimeMinutes":0,
+                 "weekendCode":"1"}
+                """), "EXERCISE UPDATE", "Team Setup");
+        String category = JsonPath.read(
+                mockMvc.perform(json(as("ADMIN001", "ADMIN", post("/api/v1/admin/support-categories")),
+                                "{\"name\":\"Audited category\"}"))
+                        .andExpect(status().isOk()).andReturn().getResponse().getContentAsString(),
+                "$.id");
+        String support = """
+                {"categoryId":"%s","activity":"%s","frequencyCode":"MONTHLY","volume":10,
+                 "unitOfMeasure":"case","workloadPerUnitMinutes":5}
+                """;
+        assertRecorded(json(post(exercise + "/production-support"), support.formatted(category, "Reporting")),
+                "EXERCISE UPDATE", "Reporting");
+        String item = JsonPath.<List<String>>read(read(exercise + "/production-support"), "$..id").get(0);
+        assertRecorded(json(put(exercise + "/production-support/" + item), support.formatted(category, "Checks")),
+                "EXERCISE UPDATE", "Checks");
+        assertRecorded(json(put(exercise + "/calendar"), """
+                {"holidays":[{"holidayDate":"2026-09-10","holidayName":"Founders","holidayType":"HOLIDAY"}]}
+                """), "EXERCISE UPDATE", "Calendar saved: 1 holiday.");
+        assertRecorded(json(put(exercise + "/volumes/monthly"), """
+                [{"month":"2026-07","actualVolume":110}]
+                """), "EXERCISE UPDATE", "Monthly Volume saved: ");
+        assertRecorded(json(put(exercise + "/volumes/daily"), """
+                [{"volumeDate":"2026-07-01","actualVolume":11}]
+                """), "EXERCISE UPDATE", "Daily Volume saved: ");
+        audited(json(put(exercise + "/slot-period"), "{\"slotStartDate\":\"2026-09-07\",\"slotWeeks\":1}"));
+        String slots = read(exercise + "/volumes/slot").replace("\"actualVolume\":null", "\"actualVolume\":4");
+        assertRecorded(json(put(exercise + "/volumes/slot"), slots),
+                "EXERCISE UPDATE", "Per-slot Volume saved: ");
+        for (String part : List.of("production-support", "calendar", "volumes/monthly", "volumes/daily", "volumes/slot")) {
+            byte[] file = mockMvc.perform(get(exercise + "/" + part + "/export").header("X-Dev-Role", "SUPERVISOR"))
+                    .andExpect(status().isOk()).andReturn().getResponse().getContentAsByteArray();
+            assertRecorded(
+                    multipart(exercise + "/" + part + "/import")
+                            .file(new MockMultipartFile("file", "audited.xlsx", null, file)),
+                    "EXERCISE UPDATE", "audited.xlsx");
+        }
+
+        assertRecorded(delete(exercise + "/production-support/" + item), "EXERCISE UPDATE", "Checks");
+        assertRecorded(json(patch(exercise + "/cycle-time/sessions/TMS-AUDIT-1"), "{\"included\":false}"),
+                "EXERCISE UPDATE", "TMS-AUDIT-1");
+        String supportFile = mockMvc.perform(multipart(exercise + "/cycle-time/support-files")
+                        .file(new MockMultipartFile(
+                                "file", "evidence.pdf", "application/pdf", "evidence".getBytes()))
+                        .header("X-Dev-Role", "SUPERVISOR"))
+                .andExpect(status().isCreated())
+                .andReturn()
+                .getResponse()
+                .getContentAsString();
+        String supportFileId = JsonPath.read(supportFile, "$.id");
+        assertRecorded(json(post(exercise + "/cycle-time/manual"), """
+                {"medianSeconds":90,"manualReason":"Measured on site","fileArtifactIds":["%s"]}
+                """.formatted(supportFileId)), "EXERCISE UPDATE", "Measured on site");
+
+        String scenarios = exercise + "/scenarios";
+        assertRecorded(json(post(scenarios), """
+                {"scenarioCode":"S1","name":"Base","rightSizingHc":12}
+                """), "EXERCISE UPDATE", "Base");
+        String scenario = JsonPath.<List<String>>read(read(scenarios), "$[*].id").get(0);
+        assertRecorded(json(put(scenarios + "/" + scenario), "{\"name\":\"Peak\"}"), "EXERCISE UPDATE", "Peak");
+        assertRecorded(json(put(scenarios + "/" + scenario + "/commit"), """
+                {"name":"Peak","rightSizingHc":14,
+                 "shifts":[{"shiftNo":1,"startTime":"09:00","durationMinutes":480,"headcount":14,"weekendCode":"1"}]}
+                """), "EXERCISE UPDATE", "14");
+        insertMonthlySizing(UUID.fromString(scenario), "14");
+        assertRecorded(post(scenarios + "/" + scenario + "/official"), "EXERCISE UPDATE", "Official");
+
+        insertPerson(DAILY_RUN_ID, "SRM001", "Sr Manager");
+        insertSeat(DAILY_RUN_ID, "SRM001", "POS-SRM-001", "SR_MANAGER");
+        insertPerson(DAILY_RUN_ID, "DH001", "Domain Head");
+        insertPositionNode(DAILY_RUN_ID, "POS-DH-001", "DOMAIN_HEAD");
+        insertSeat(DAILY_RUN_ID, "DH001", "POS-DH-001", "DOMAIN_HEAD");
+        insertPerson(DAILY_RUN_ID, "LTH001", "Local Head");
+        assertRecorded(json(as("ADMIN001", "ADMIN", put("/api/v1/center-roles")), """
+                {"center":"GBS INDIA","mappings":[{"domain":"Finance","positionIds":["POS-DH-001"]}]}
+                """), "CENTER_DOMAIN_HEAD CREATE", "Domain Head");
+        String submit = "{\"remarks\":\"Please review\"}";
+        assertRecorded(json(post(exercise + "/submit"), submit), "EXERCISE SUBMIT", null);
+        UUID submission = jdbcTemplate.queryForObject(
+                "select id from process_instance where exercise_id = ?", UUID.class, UUID.fromString(id));
+        String approval = "/api/v1/approvals/" + submission;
+        assertRecorded(json(as("SRM001", "SR_MANAGER", post(approval + "/return")), "{\"comments\":\"Fix HC\"}"),
+                "EXERCISE RETURN", "Fix HC");
+        assertRecorded(json(post(exercise + "/submit"), submit), "EXERCISE SUBMIT", null);
+        assertRecorded(json(as("SRM001", "SR_MANAGER", post(approval + "/approve")), "{\"comments\":\"Good\"}"),
+                "EXERCISE APPROVE", null);
+        assertRecorded(as("DH001", "DOMAIN_HEAD", post(approval + "/approve")), "EXERCISE APPROVE", null);
+        jdbcTemplate.update(
+                "update forecast_run set input_hash = ? where scenario_id = ?",
+                ToolkitVolumeService.hashPoints(
+                        volumeTraining.assembleMonthly(exercises.findById(UUID.fromString(id)).orElseThrow())),
+                UUID.fromString(scenario));
+        assertThat(audited(as("LTH001", "LOCAL_TRANSFORMATION_HEAD", post(approval + "/approve"))))
+                .extracting(row -> row.get("kind"), row -> row.get("object_name"))
+                .containsExactlyInAnyOrder(
+                        tuple("EXERCISE APPROVE", exerciseCode(id)),
+                        tuple("TOOLKIT UPDATE", "Audited Toolkit"));
+        jdbcTemplate.update("delete from scenario_shift");
+        jdbcTemplate.update("delete from center_domain_head_assignee where center = 'GBS INDIA'");
+        jdbcTemplate.update("delete from center_domain_head where center = 'GBS INDIA'");
+        jdbcTemplate.update("delete from support_category where name = 'Audited category'");
+    }
+
+    @Test
+    void recordsRemovedScenariosClearedResultsAndDeletedExercises() throws Exception {
+        String toolkit = createToolkit("Removed Toolkit");
+        String toolkitId = JsonPath.read(toolkit, "$.id");
+        String subtask = JsonPath.<List<String>>read(toolkit, "$.subtasks[*].id").get(0);
+        String subtasks = "/api/v1/toolkits/" + toolkitId + "/subtasks/" + subtask;
+        Number version = JsonPath.read(toolkit, "$.version");
+        assertRecorded(json(put(subtasks), """
+                {"name":"Auto match","description":"Match bank transactions","version":%s}
+                """.formatted(version)), "TOOLKIT_SUBTASK UPDATE", "Auto match");
+        String id = JsonPath.read(createExercise(toolkitId), "$.exercise.id");
+        String exercise = "/api/v1/exercises/" + id;
+        audited(json(post(exercise + "/scenarios"), "{\"scenarioCode\":\"S1\",\"name\":\"Base\",\"rightSizingHc\":5}"));
+        String scenario = JsonPath.<List<String>>read(read(exercise + "/scenarios"), "$[*].id").get(0);
+        assertThat(audited(post(exercise + "/committed-results/clear"))).isEmpty();
+        insertMonthlySizing(UUID.fromString(scenario), "5");
+        assertRecorded(post(exercise + "/committed-results/clear"), "EXERCISE UPDATE", "leared");
+        assertRecorded(delete(exercise + "/scenarios/" + scenario), "EXERCISE UPDATE", "Base");
+        assertRecorded(delete(exercise), "EXERCISE DELETE", null);
+    }
+
+    private void assertRecorded(AbstractMockHttpServletRequestBuilder<?> request, String kind, String text)
+            throws Exception {
+        List<Map<String, Object>> rows = audited(request);
+        assertThat(rows).extracting(row -> row.get("kind")).containsExactly(kind);
+        assertThat(rows.get(0).get("object_name")).isNotNull();
+        if (text == null) {
+            assertThat(rows.get(0).get("detail")).isNull();
+        } else {
+            assertThat(String.valueOf(rows.get(0).get("detail"))).contains(text);
+        }
+    }
+
+    /** Runs one write as the Supervisor unless a role is set, and returns the audit rows it added. */
+    private List<Map<String, Object>> audited(AbstractMockHttpServletRequestBuilder<?> request) throws Exception {
+        jdbcTemplate.update("delete from audit_event");
+        mockMvc.perform(request.with(built -> {
+            if (built.getHeader("X-Dev-Role") == null) {
+                built.addHeader("X-Dev-Role", "SUPERVISOR");
+            }
+            return built;
+        })).andExpect(status().is2xxSuccessful());
+        return jdbcTemplate.query(
+                "select entity_type, action, object_name, detail from audit_event order by occurred_at",
+                (row, index) -> {
+                    Map<String, Object> values = new HashMap<>();
+                    byte[] detail = row.getBytes("detail");
+                    values.put("kind", row.getString("entity_type") + " " + row.getString("action"));
+                    values.put("object_name", row.getString("object_name"));
+                    values.put("detail", detail == null ? null : new String(detail, StandardCharsets.UTF_8));
+                    return values;
+                });
+    }
+
+    private String read(String path) throws Exception {
+        return mockMvc.perform(get(path).header("X-Dev-Role", "SUPERVISOR"))
+                .andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
+    }
+
+    private String exerciseCode(String id) {
+        return jdbcTemplate.queryForObject(
+                "select exercise_code from rst_exercise where id = ?", String.class, UUID.fromString(id));
+    }
+
+    private static MockHttpServletRequestBuilder json(MockHttpServletRequestBuilder request, String body) {
+        return request.contentType(MediaType.APPLICATION_JSON).content(body);
+    }
+
+    private static MockHttpServletRequestBuilder as(
+            String ccgid, String role, MockHttpServletRequestBuilder request) {
+        return request.header("X-Dev-Ccgid", ccgid).header("X-Dev-Role", role);
+    }
+
+    private void insertMonthlySizing(UUID scenarioId, String rightSizingHc) {
+        UUID forecastId = UUID.randomUUID();
+        UUID runId = UUID.randomUUID();
+        jdbcTemplate.update(
+                """
+                insert into forecast_run
+                    (id, scenario_id, run_no, forecast_level, method, method_version,
+                     training_from, training_to, input_hash, status, started_at, completed_at)
+                values (?, ?, 1, 'MONTHLY', 'SARIMAX', 'v1', date '2024-10-01', date '2026-09-01', ?, 'ACCEPTED', ?, ?)
+                """,
+                forecastId, scenarioId, "d".repeat(64), NOW, NOW);
+        jdbcTemplate.update(
+                """
+                insert into simulation_run
+                    (id, scenario_id, forecast_run_id, run_type, run_no, input_hash,
+                     calculation_version, status, started_at, completed_at)
+                values (?, ?, ?, 'MONTHLY_SIZING', 1, ?, 'v1', 'ACCEPTED', ?, ?)
+                """,
+                runId, scenarioId, forecastId, "e".repeat(64), NOW, NOW);
+        jdbcTemplate.update(
+                """
+                insert into monthly_sizing_result (id, simulation_run_id, month, right_sizing_hc)
+                values (?, ?, date '2026-09-01', ?)
+                """,
+                UUID.randomUUID(), runId, new BigDecimal(rightSizingHc));
     }
 
     private String createToolkit(String name) throws Exception {

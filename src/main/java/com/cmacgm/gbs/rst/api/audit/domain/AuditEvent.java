@@ -9,6 +9,8 @@ import jakarta.persistence.EnumType;
 import jakarta.persistence.Enumerated;
 import jakarta.persistence.Id;
 import jakarta.persistence.Table;
+import org.hibernate.annotations.JdbcTypeCode;
+import org.hibernate.type.SqlTypes;
 
 /**
  * One create, update, delete, enable, disable, or submit.
@@ -17,6 +19,8 @@ import jakarta.persistence.Table;
 @Entity
 @Table(name = "audit_event")
 public class AuditEvent {
+
+    private static final int MAX_OBJECT_NAME = 400;
 
     @Id
     private UUID id;
@@ -50,7 +54,30 @@ public class AuditEvent {
     @Column(name = "occurred_at", nullable = false)
     private Instant occurredAt;
 
+    @Column(name = "object_name", length = MAX_OBJECT_NAME)
+    private String objectName;
+
+    @JdbcTypeCode(SqlTypes.JSON)
+    @Column(name = "detail", columnDefinition = "jsonb")
+    private AuditDetail detail;
+
     protected AuditEvent() {
+    }
+
+    /**
+     * Adds what the object was called and what changed, before the row is saved.
+     *
+     * @param objectName name at the time of the action
+     * @param detail what changed, or null
+     * @return this
+     */
+    public AuditEvent describe(String objectName, AuditDetail detail) {
+        String name = blankToNull(objectName);
+        this.objectName = name == null || name.length() <= MAX_OBJECT_NAME
+                ? name
+                : name.substring(0, MAX_OBJECT_NAME);
+        this.detail = detail;
+        return this;
     }
 
     /**
@@ -140,6 +167,14 @@ public class AuditEvent {
 
     public Instant getOccurredAt() {
         return occurredAt;
+    }
+
+    public String getObjectName() {
+        return objectName;
+    }
+
+    public AuditDetail getDetail() {
+        return detail;
     }
 
     private static String first(String preferred, String fallback) {

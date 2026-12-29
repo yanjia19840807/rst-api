@@ -15,8 +15,10 @@ import java.util.UUID;
 import java.util.function.Function;
 
 import com.cmacgm.gbs.rst.api.audit.api.dto.AuditActorView;
+import com.cmacgm.gbs.rst.api.audit.application.AuditObject;
 import com.cmacgm.gbs.rst.api.audit.application.AuditRecorder;
 import com.cmacgm.gbs.rst.api.audit.domain.AuditAction;
+import com.cmacgm.gbs.rst.api.audit.domain.AuditDetail;
 import com.cmacgm.gbs.rst.api.audit.domain.AuditEntityType;
 import com.cmacgm.gbs.rst.api.common.error.ApiException;
 import com.cmacgm.gbs.rst.api.common.paging.PageResponse;
@@ -260,7 +262,7 @@ public class ToolkitService {
         validateAndAddKpis(toolkit, request.sharedKpiSelections(), now);
         Toolkit saved = toolkits.saveAndFlush(toolkit);
         saved.setLatestAuditEventId(
-                audits.record(AuditEntityType.TOOLKIT, saved.getId(), AuditAction.CREATE, "SUPERVISOR").getId());
+                audits.record(AuditObject.toolkit(saved), AuditAction.CREATE, "SUPERVISOR", null).getId());
         return toAlignedResponse(toolkits.saveAndFlush(saved), 0, true);
     }
 
@@ -274,9 +276,20 @@ public class ToolkitService {
         String name = request.name().trim();
         ensureNameAvailable(toolkit.getSupervisorPositionId(), name, toolkitId);
         Instant now = clock.instant();
+        AuditDetail detail = AuditDetail.builder()
+                .change("Name", toolkit.getName(), name)
+                .change("Description", toolkit.getDescription(), request.description())
+                .change(
+                        "Combine subtask time",
+                        toolkit.isCombineSubtasksTime(),
+                        request.combineSubtasksTime())
+                .members("Shared KPI", kpiLabels(toolkit), requestedKpiLabels(request.sharedKpiSelections()))
+                .build();
         toolkit.update(name, request.description(), request.combineSubtasksTime());
-        toolkit.setLatestAuditEventId(audits.record(
-                AuditEntityType.TOOLKIT, toolkit.getId(), AuditAction.UPDATE, "SUPERVISOR").getId());
+        if (detail != null) {
+            toolkit.setLatestAuditEventId(audits.record(
+                    AuditObject.toolkit(toolkit), AuditAction.UPDATE, "SUPERVISOR", detail).getId());
+        }
         toolkit.getSharedKpiSelections().stream()
                 .filter(selection -> !selection.isDeleted())
                 .forEach(selection -> selection.softDelete(now));
@@ -293,9 +306,17 @@ public class ToolkitService {
         int displayOrder = request.displayOrder() == null
                 ? toolkit.getSubtasks().size() + 1
                 : request.displayOrder();
-        toolkit.addSubtask(request.name(), request.description(), displayOrder, now);
+        ToolkitSubtask subtask = toolkit.addSubtask(request.name(), request.description(), displayOrder, now);
+        // The subtask gets its id when it is written.
+        toolkits.flush();
         toolkit.setLatestAuditEventId(audits.record(
-                AuditEntityType.TOOLKIT, toolkit.getId(), AuditAction.UPDATE, "SUPERVISOR").getId());
+                        AuditObject.subtask(toolkit, subtask),
+                        AuditAction.CREATE,
+                        "SUPERVISOR",
+                        AuditDetail.builder()
+                                .change("Description", null, subtask.getDescription())
+                                .build())
+                .getId());
         return toAlignedResponse(toolkits.saveAndFlush(toolkit), 0, true);
     }
 
@@ -307,9 +328,16 @@ public class ToolkitService {
         int displayOrder = request.displayOrder() == null
                 ? subtask.getDisplayOrder()
                 : request.displayOrder();
+        AuditDetail detail = AuditDetail.builder()
+                .change("Name", subtask.getName(), request.name())
+                .change("Description", subtask.getDescription(), request.description())
+                .change("Order", subtask.getDisplayOrder(), displayOrder)
+                .build();
         subtask.rename(request.name(), request.description(), displayOrder);
-        toolkit.setLatestAuditEventId(audits.record(
-                AuditEntityType.TOOLKIT, toolkit.getId(), AuditAction.UPDATE, "SUPERVISOR").getId());
+        if (detail != null) {
+            toolkit.setLatestAuditEventId(audits.record(
+                    AuditObject.subtask(toolkit, subtask), AuditAction.UPDATE, "SUPERVISOR", detail).getId());
+        }
         return toAlignedResponse(toolkits.saveAndFlush(toolkit), 0, true);
     }
 
@@ -317,13 +345,13 @@ public class ToolkitService {
     public ToolkitResponse setEnabled(String ccgid, UUID toolkitId, boolean enabled) {
         Toolkit toolkit = ownedToolkit(ccgid, toolkitId);
         Instant now = clock.instant();
+        boolean changed = toolkit.isEnabled() != enabled;
         toolkit.setEnabled(enabled);
-        toolkit.setLatestAuditEventId(audits.record(
-                AuditEntityType.TOOLKIT,
-                toolkit.getId(),
-                enabled ? AuditAction.ENABLE : AuditAction.DISABLE,
-                "SUPERVISOR").getId());
         int synced = syncSessions(tmsSessions.findByToolkit_Id(toolkitId), enabled, now);
+        if (changed || synced > 0) {
+            toolkit.setLatestAuditEventId(
+                    recordEnabled(AuditObject.toolkit(toolkit), enabled, synced));
+        }
         return toAlignedResponse(toolkits.saveAndFlush(toolkit), synced, true);
     }
 
@@ -333,14 +361,46 @@ public class ToolkitService {
         Toolkit toolkit = ownedToolkit(ccgid, toolkitId);
         ToolkitSubtask subtask = requireSubtask(toolkit, subtaskId);
         Instant now = clock.instant();
+        boolean changed = subtask.isEnabled() != enabled;
         subtask.setEnabled(enabled);
-        toolkit.setLatestAuditEventId(audits.record(
-                AuditEntityType.TOOLKIT,
-                toolkit.getId(),
-                enabled ? AuditAction.ENABLE : AuditAction.DISABLE,
-                "SUPERVISOR").getId());
         int synced = syncSessions(tmsSessions.findByToolkitSubtask_Id(subtaskId), enabled, now);
+        if (changed || synced > 0) {
+            toolkit.setLatestAuditEventId(
+                    recordEnabled(AuditObject.subtask(toolkit, subtask), enabled, synced));
+        }
         return toAlignedResponse(toolkits.saveAndFlush(toolkit), synced, true);
+    }
+
+    /** TMS sessions follow the Toolkit or Subtask, so their count is part of the event. */
+    private UUID recordEnabled(AuditObject object, boolean enabled, int synced) {
+        String note = synced == 0
+                ? null
+                : synced + (synced == 1 ? " TMS session was " : " TMS sessions were ")
+                        + (enabled ? "enabled" : "disabled") + " too.";
+        return audits.record(
+                        object,
+                        enabled ? AuditAction.ENABLE : AuditAction.DISABLE,
+                        "SUPERVISOR",
+                        AuditDetail.ofNote(note))
+                .getId();
+    }
+
+    private static List<String> kpiLabels(Toolkit toolkit) {
+        return activeKpis(toolkit).stream()
+                .map(kpi -> kpiLabel(kpi.getCarrier(), kpi.getSite(), kpi.getCustomerCountry()))
+                .toList();
+    }
+
+    private static List<String> requestedKpiLabels(List<SharedKpiSelectionRequest> requested) {
+        return requested == null
+                ? List.of()
+                : requested.stream()
+                        .map(kpi -> kpiLabel(kpi.carrier(), kpi.site(), kpi.customerCountry()))
+                        .toList();
+    }
+
+    private static String kpiLabel(String carrier, String site, String customerCountry) {
+        return carrier + " / " + site + " / " + customerCountry;
     }
 
     private List<Toolkit> scopedManagedToolkits(String ccgid) {

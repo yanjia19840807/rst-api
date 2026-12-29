@@ -1,18 +1,21 @@
 package com.cmacgm.gbs.rst.api.exercise.scenario.application;
 
+import java.math.BigDecimal;
 import java.time.Clock;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
 import java.util.UUID;
+import java.util.stream.Collectors;
 
+import com.cmacgm.gbs.rst.api.audit.application.AuditObject;
+import com.cmacgm.gbs.rst.api.audit.domain.AuditDetail;
 import com.cmacgm.gbs.rst.api.common.error.ApiException;
 import com.cmacgm.gbs.rst.api.common.workingdays.WeekendCode;
 import com.cmacgm.gbs.rst.api.exercise.cycletime.persistence.CycleTimeBaselineRepository;
 import com.cmacgm.gbs.rst.api.audit.application.AuditRecorder;
 import com.cmacgm.gbs.rst.api.audit.domain.AuditAction;
-import com.cmacgm.gbs.rst.api.audit.domain.AuditEntityType;
 import com.cmacgm.gbs.rst.api.exercise.application.ExerciseAccess;
 import com.cmacgm.gbs.rst.api.exercise.domain.RstExercise;
 import com.cmacgm.gbs.rst.api.exercise.persistence.RstExerciseRepository;
@@ -99,19 +102,42 @@ public class ScenarioService {
                 request.description(),
                 request.rightSizingHc(),
                 now);
-        touch(exercise);
+        touch(exercise, AuditDetail.builder()
+                .change("Scenario", null, label(scenario))
+                .change("Right Sizing HC", null, scenario.getRightSizingHc())
+                .build());
         return toView(scenarios.save(scenario));
+    }
+
+    private void touch(RstExercise exercise, AuditDetail detail) {
+        exercise.setLatestAuditEventId(
+                audits.record(AuditObject.exercise(exercise), AuditAction.UPDATE, "SUPERVISOR", detail).getId());
+        exerciseRepository.save(exercise);
+    }
+
+    private static String label(Scenario scenario) {
+        return scenario.getScenarioCode() + " · " + scenario.getName();
+    }
+
+    private String officialLabel(RstExercise exercise) {
+        return exercise.getOfficialScenarioId() == null
+                ? null
+                : scenarios.findById(exercise.getOfficialScenarioId()).map(ScenarioService::label).orElse(null);
+    }
+
+    private static String shiftLabel(Scenario scenario) {
+        return scenario.getShifts().stream()
+                .sorted(Comparator.comparing(ScenarioShift::getShiftNo))
+                .map(shift -> "#" + shift.getShiftNo() + " " + shift.getStartTime() + ", "
+                        + shift.getDurationMinutes().stripTrailingZeros().toPlainString() + " min, "
+                        + shift.getHeadcount() + " HC, " + shift.getWeekendCode())
+                .collect(Collectors.joining("; "));
     }
 
     /**
      * Uses the requested code when free; otherwise allocates the next {@code S{n}} across all
      * historical codes for the exercise (including soft-deleted).
      */
-    private void touch(RstExercise exercise) {
-        exercise.setLatestAuditEventId(audits.record(
-                AuditEntityType.EXERCISE, exercise.getId(), AuditAction.UPDATE, "SUPERVISOR").getId());
-        exerciseRepository.save(exercise);
-    }
 
     private String resolveScenarioCode(UUID exerciseId, String requested) {
         String trimmed = requested == null ? "" : requested.trim();
@@ -163,13 +189,7 @@ public class ScenarioService {
     @Transactional
     public ScenarioView update(
             String ownerCcgid, UUID exerciseId, UUID scenarioId, UpdateScenarioRequest request) {
-        RstExercise exercise = exercises.requireOwned(ownerCcgid, exerciseId);
-        exercises.requireEditable(exercise);
-        Scenario scenario = requireScenario(exerciseId, scenarioId);
-        requireWorking(scenario);
-        scenario.updateDraft(request.name(), request.description(), request.rightSizingHc());
-        touch(exercise);
-        return toView(scenarios.save(scenario));
+        return save(ownerCcgid, exerciseId, scenarioId, request, null, null);
     }
 
     /**
@@ -190,27 +210,49 @@ public class ScenarioService {
     }
 
     /**
-     * Replaces Slot Simulation shift inputs for a live scenario.
+     * Updates the header and, when {@code shifts} is given, the Slot Simulation shift
+     * inputs. One save writes one audit event, and none when nothing changed.
+     *
+     * @param shifts new shift inputs, or null to keep the current ones
+     * @param note what else this save did, or null
      */
     @Transactional
-    public ScenarioView replaceShifts(
+    ScenarioView save(
             String ownerCcgid,
             UUID exerciseId,
             UUID scenarioId,
-            List<ShiftRequest> requests) {
+            UpdateScenarioRequest request,
+            List<ShiftRequest> shifts,
+            String note) {
         RstExercise exercise = exercises.requireOwned(ownerCcgid, exerciseId);
         exercises.requireEditable(exercise);
         Scenario scenario = requireScenario(exerciseId, scenarioId);
         requireWorking(scenario);
-        Instant now = clock.instant();
-        if (requests != null && requests.size() > Scenario.MAX_SHIFTS) {
+        if (shifts != null && shifts.size() > Scenario.MAX_SHIFTS) {
             throw new ApiException(
                     HttpStatus.UNPROCESSABLE_ENTITY,
                     "shift-limit-exceeded",
                     "A scenario can have at most " + Scenario.MAX_SHIFTS + " shifts.");
         }
-        scenario.replaceShifts(toShifts(requests, ownerCcgid, now));
-        touch(exercise);
+        String code = "Scenario " + scenario.getScenarioCode();
+        String name = scenario.getName();
+        String description = scenario.getDescription();
+        BigDecimal hc = scenario.getRightSizingHc();
+        String oldShifts = shiftLabel(scenario);
+        scenario.updateDraft(request.name(), request.description(), request.rightSizingHc());
+        if (shifts != null) {
+            scenario.replaceShifts(toShifts(shifts, ownerCcgid, clock.instant()));
+        }
+        AuditDetail detail = AuditDetail.builder()
+                .change(code + " name", name, scenario.getName())
+                .change(code + " description", description, scenario.getDescription())
+                .change(code + " Right Sizing HC", hc, scenario.getRightSizingHc())
+                .change(code + " shifts", oldShifts, shiftLabel(scenario))
+                .note(note == null ? null : code + ": " + note)
+                .build();
+        if (detail != null) {
+            touch(exercise, detail);
+        }
         return toView(scenarios.save(scenario));
     }
 
@@ -227,13 +269,14 @@ public class ScenarioService {
         exercises.requireEditable(exercise);
         Scenario scenario = requireScenario(exerciseId, scenarioId);
         requireWorking(scenario);
-        Instant now = clock.instant();
+        AuditDetail.Builder detail = AuditDetail.builder().change("Scenario", label(scenario), null);
         if (scenario.getId().equals(exercise.getOfficialScenarioId())) {
             exercise.clearOfficialScenario();
+            detail.note("It was the Official scenario.");
         }
         scenario.softDelete();
         scenarios.save(scenario);
-        touch(exercise);
+        touch(exercise, detail.build());
     }
 
     /**
@@ -262,10 +305,11 @@ public class ScenarioService {
                                 + "Apply a TMS period, or enter a manual median."));
         officialReadiness.requireReady(scenario, "Official");
 
+        AuditDetail detail = AuditDetail.builder()
+                .change("Official scenario", officialLabel(exercise), label(scenario))
+                .build();
         exercise.setOfficialScenario(scenario.getId());
-        exercise.setLatestAuditEventId(audits.record(
-                AuditEntityType.EXERCISE, exercise.getId(), AuditAction.UPDATE, "SUPERVISOR").getId());
-        exerciseRepository.save(exercise);
+        touch(exercise, detail);
         return toView(scenario);
     }
 

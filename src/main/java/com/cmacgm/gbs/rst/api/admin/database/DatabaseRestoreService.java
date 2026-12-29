@@ -20,6 +20,7 @@ import javax.sql.DataSource;
 
 import com.cmacgm.gbs.rst.api.admin.database.BackupManifest.Migration;
 import com.cmacgm.gbs.rst.api.common.error.ApiException;
+import com.cmacgm.gbs.rst.api.common.logging.RequestId;
 import com.cmacgm.gbs.rst.api.security.RstPrincipal;
 import org.flywaydb.core.Flyway;
 import org.flywaydb.core.api.MigrationInfo;
@@ -220,7 +221,7 @@ public class DatabaseRestoreService {
                     null,
                     null);
             Connection connection = begin(run);
-            Thread.ofVirtual().name("database-restore").start(() -> restore(connection, run, file));
+            Thread.ofVirtual().name("database-restore").start(RequestId.carry(() -> restore(connection, run, file)));
             started = true;
             return run;
         } finally {
@@ -264,7 +265,7 @@ public class DatabaseRestoreService {
                 null);
         try (Connection connection = begin(run)) {
             try {
-                engine(connection).undo(run.id(), run.actorCcgid(), run.actorName());
+                engine(connection).undo(run, undone);
             } catch (SQLException exception) {
                 RestoreStore.finish(connection, run.id(), RestoreStatus.FAILED, "The undo failed. Current data is unchanged.");
                 throw exception;
@@ -292,7 +293,7 @@ public class DatabaseRestoreService {
                         done));
                 engine.upgrade();
                 RestoreStore.progress(connection, run.id(), RestoreStatus.Step.SWITCH, run.tablesTotal());
-                engine.replace(run.id(), run.actorCcgid(), run.actorName());
+                engine.replace(run);
                 log.warn("Database restore {} finished in {} ms",
                         run.id(), (System.nanoTime() - started) / 1_000_000L);
             } catch (Exception exception) {

@@ -29,8 +29,13 @@ public enum TimesheetSyncErrorCode {
     SOURCE_UNAVAILABLE,
     AMBIGUOUS_SOURCE,
     SYNC_IN_PROGRESS,
+    /** A newer run of the same source started before this one finished. */
+    SUPERSEDED,
     CUTOVER_CONFLICT,
     COUNT_MISMATCH;
+
+    /** Reason stored on a {@link #SUPERSEDED} run. */
+    public static final String SUPERSEDED_MESSAGE = "Replaced by a newer sync.";
 
     /**
      * @return persisted / API code

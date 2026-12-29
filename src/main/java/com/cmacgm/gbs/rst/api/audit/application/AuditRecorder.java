@@ -13,12 +13,14 @@ import java.util.UUID;
 
 import com.cmacgm.gbs.rst.api.audit.api.dto.AuditActorView;
 import com.cmacgm.gbs.rst.api.audit.domain.AuditAction;
+import com.cmacgm.gbs.rst.api.audit.domain.AuditDetail;
 import com.cmacgm.gbs.rst.api.audit.domain.AuditEntityType;
 import com.cmacgm.gbs.rst.api.audit.domain.AuditEvent;
 import com.cmacgm.gbs.rst.api.audit.persistence.AuditEventRepository;
 import com.cmacgm.gbs.rst.api.delegation.application.PositionCoverage;
 import com.cmacgm.gbs.rst.api.security.Handler;
 import com.cmacgm.gbs.rst.api.security.RstPrincipal;
+import com.cmacgm.gbs.rst.api.timesheet.domain.SourceSnapshot;
 import com.cmacgm.gbs.rst.api.workforce.WorkforceRead;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.stereotype.Service;
@@ -29,6 +31,8 @@ import org.springframework.transaction.annotation.Transactional;
  */
 @Service
 public class AuditRecorder {
+
+    private static final String SYSTEM = "SYSTEM";
 
     private final AuditEventRepository events;
     private final PositionCoverage coverage;
@@ -53,74 +57,56 @@ public class AuditRecorder {
     }
 
     /**
-     * @param entityType aggregate
-     * @param entityId business id
-     * @param action what changed
+     * One event for a seat action. The subject is whoever holds the seat.
+     *
+     * @param object what was acted on, with its name now
+     * @param action what happened
      * @param roleType seat role used to resolve the subject person
+     * @param detail what changed, or null
      * @return saved event
      */
     @Transactional
-    public AuditEvent record(AuditEntityType entityType, UUID entityId, AuditAction action, String roleType) {
+    public AuditEvent record(AuditObject object, AuditAction action, String roleType, AuditDetail detail) {
         RstPrincipal principal = currentPrincipal();
-        String actorCcgid = principal == null ? "SYSTEM" : principal.realCcgid();
-        String actorName = principal == null ? "SYSTEM" : principal.actorDisplayName();
+        String actorCcgid = principal == null ? SYSTEM : principal.realCcgid();
+        String actorName = principal == null ? SYSTEM : principal.actorDisplayName();
         String positionId = coverage.positionId(roleType);
         String subjectCcgid = principal == null
                 ? actorCcgid
                 : coverage.subjectCcgid(principal.ccgid(), roleType);
-        String subjectName = displayName(subjectCcgid);
-        AuditEvent event = AuditEvent.record(
-                entityType,
-                entityId,
-                action,
-                subjectCcgid,
-                subjectName,
-                actorCcgid,
-                displayName(actorCcgid, actorName),
-                positionId,
-                clock.instant());
-        return events.save(event);
+        return save(object, action, detail, subjectCcgid, null, actorCcgid, actorName, positionId);
     }
 
-    /**
-     * One event for a Timesheet sync run. A scheduled run has no login, so both
-     * people are {@code SYSTEM}. A delegate keeps the signed-in user as the actor
-     * and the covered position on the event.
-     *
-     * @param runId sync run id
-     * @return saved event
-     */
     /**
      * One event for the signed-in user. A delegate stays the actor; the covered
      * position and its occupant are stored on the event. No login means {@code SYSTEM}.
      *
-     * @param entityType aggregate
-     * @param entityId business id
-     * @param action what changed
+     * @param object what was acted on, with its name now
+     * @param action what happened
+     * @param detail what changed, or null
      * @return saved event
      */
     @Transactional
-    public AuditEvent recordCurrent(AuditEntityType entityType, UUID entityId, AuditAction action) {
-        return recordCurrent(entityType, entityId, action, null);
+    public AuditEvent recordCurrent(AuditObject object, AuditAction action, AuditDetail detail) {
+        return recordCurrent(object, action, null, detail);
     }
 
     /**
-     * Like {@link #recordCurrent(AuditEntityType, UUID, AuditAction)} but allows the
-     * caller to pin a business position (for example a covered delegation seat).
+     * Like {@link #recordCurrent(AuditObject, AuditAction, AuditDetail)} but pins the
+     * business position, for example the position a delegation covers.
      *
-     * @param entityType aggregate
-     * @param entityId business id
-     * @param action what changed
-     * @param subjectPositionId optional business position; blank falls back to the
-     *        caller's delegated position when acting under coverage
+     * @param object what was acted on, with its name now
+     * @param action what happened
+     * @param subjectPositionId business position; blank uses the position on the login
+     * @param detail what changed, or null
      * @return saved event
      */
     @Transactional
     public AuditEvent recordCurrent(
-            AuditEntityType entityType, UUID entityId, AuditAction action, String subjectPositionId) {
+            AuditObject object, AuditAction action, String subjectPositionId, AuditDetail detail) {
         RstPrincipal principal = currentPrincipal();
-        String actorCcgid = principal == null ? "SYSTEM" : principal.realCcgid();
-        String actorName = principal == null ? "SYSTEM" : principal.actorDisplayName();
+        String actorCcgid = principal == null ? SYSTEM : principal.realCcgid();
+        String actorName = principal == null ? SYSTEM : principal.actorDisplayName();
         String positionId = hasText(subjectPositionId)
                 ? subjectPositionId.trim()
                 : principal == null ? null : principal.delegatedPositionId();
@@ -136,17 +122,7 @@ public class AuditRecorder {
         } else if (principal != null && principal.isDelegated()) {
             subjectCcgid = principal.ccgid();
         }
-        AuditEvent event = AuditEvent.record(
-                entityType,
-                entityId,
-                action,
-                subjectCcgid,
-                displayName(subjectCcgid),
-                actorCcgid,
-                displayName(actorCcgid, actorName),
-                positionId,
-                clock.instant());
-        return events.save(event);
+        return save(object, action, detail, subjectCcgid, null, actorCcgid, actorName, positionId);
     }
 
     /**
@@ -154,62 +130,71 @@ public class AuditRecorder {
      * position, so a review step records the seat that was decided, not only the
      * position on the login.
      *
-     * @param entityType aggregate
-     * @param entityId business id
-     * @param action what changed
+     * @param object what was acted on, with its name now
+     * @param action what happened
      * @param handler subject plus optional delegate; null means {@code SYSTEM}
      * @param subjectPositionId covered position, or null
+     * @param detail what changed, or null
      * @return saved event
      */
     @Transactional
     public AuditEvent recordHandler(
-            AuditEntityType entityType,
-            UUID entityId,
+            AuditObject object,
             AuditAction action,
             Handler handler,
-            String subjectPositionId) {
+            String subjectPositionId,
+            AuditDetail detail) {
         String subjectCcgid = handler == null || !hasText(handler.subjectCcgid())
-                ? "SYSTEM"
+                ? SYSTEM
                 : handler.subjectCcgid().trim();
         String actorCcgid = handler != null && handler.hasActor()
                 ? handler.actorCcgid().trim()
                 : subjectCcgid;
         String actorName = handler == null
-                ? "SYSTEM"
+                ? SYSTEM
                 : handler.hasActor() ? handler.actorName() : handler.subjectName();
-        String subjectName = handler == null ? "SYSTEM" : handler.subjectName();
+        String subjectName = handler == null ? SYSTEM : handler.subjectName();
+        return save(object, action, detail, subjectCcgid, subjectName, actorCcgid, actorName, subjectPositionId);
+    }
+
+    /**
+     * One event for a sync or import run. The result is not known yet, so the audit
+     * page reads it from the run. A scheduled run has no login and is {@code SYSTEM}.
+     *
+     * @param run sync run
+     * @return saved event
+     */
+    @Transactional
+    public AuditEvent recordSync(SourceSnapshot run) {
+        return recordCurrent(AuditObject.sync(run), AuditAction.CREATE, null);
+    }
+
+    private AuditEvent save(
+            AuditObject object,
+            AuditAction action,
+            AuditDetail detail,
+            String subjectCcgid,
+            String subjectName,
+            String actorCcgid,
+            String actorName,
+            String positionId) {
         AuditEvent event = AuditEvent.record(
-                entityType,
-                entityId,
+                object.type(),
+                object.id(),
                 action,
                 subjectCcgid,
                 displayName(subjectCcgid, subjectName),
                 actorCcgid,
                 displayName(actorCcgid, actorName),
-                subjectPositionId,
+                positionId,
                 clock.instant());
-        return events.save(event);
+        return events.save(event.describe(object.name(), detail));
     }
 
     private static boolean hasText(String value) {
         return value != null && !value.isBlank();
     }
 
-    /**
-     * One event for a Timesheet sync run.
-     *
-     * @param runId sync run id
-     * @return saved event
-     */
-    @Transactional
-    public AuditEvent recordSync(UUID runId) {
-        return recordCurrent(AuditEntityType.TIMESHEET_SYNC, runId, AuditAction.CREATE);
-    }
-
-    /**
-     * @param id latest event id
-     * @return display label, or null
-     */
     /**
      * @param id latest event id
      * @return when that event happened, or null
@@ -325,10 +310,6 @@ public class AuditRecorder {
                 displayName(view.subjectCcgid(), view.subjectName(), liveNames),
                 view.subjectPositionId(),
                 view.delegated());
-    }
-
-    private String displayName(String ccgid) {
-        return displayName(ccgid, null);
     }
 
     private String displayName(String ccgid, String fallback) {

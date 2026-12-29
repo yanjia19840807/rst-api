@@ -28,8 +28,12 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.multipart.MultipartFile;
 
 import com.cmacgm.gbs.rst.api.audit.api.dto.AuditActorView;
+import com.cmacgm.gbs.rst.api.audit.application.AuditObject;
 import com.cmacgm.gbs.rst.api.audit.application.AuditRecorder;
+import com.cmacgm.gbs.rst.api.audit.domain.AuditAction;
+import com.cmacgm.gbs.rst.api.audit.domain.AuditDetail;
 import com.cmacgm.gbs.rst.api.audit.domain.AuditEntityType;
+import com.cmacgm.gbs.rst.api.common.logging.RequestId;
 import com.cmacgm.gbs.rst.api.graph.MicrosoftGraphService;
 import com.cmacgm.gbs.rst.api.common.error.ApiException;
 import com.cmacgm.gbs.rst.api.common.paging.PageResponse;
@@ -249,12 +253,19 @@ public class TimesheetSyncAdminService {
         }
         SourceAlert row = alerts.findById(SourceAlert.SINGLETON_ID)
                 .orElseGet(SourceAlert::disabled);
+        AuditDetail detail = AuditDetail.builder()
+                .change("Email alerts", row.isEnabled() ? "On" : "Off", incoming.enabled() ? "On" : "Off")
+                .members("Recipients", parseRecipients(row.getRecipients()), recipients)
+                .build();
         row.replace(
                 incoming.enabled(),
                 String.join("\n", recipients),
                 clock.instant(),
                 principal == null ? "SYSTEM" : principal.ccgid());
         alerts.save(row);
+        if (detail != null) {
+            audits.recordCurrent(AuditObject.syncAlert(), AuditAction.UPDATE, detail);
+        }
         return new AlertConfig(row.isEnabled(), recipients);
     }
 
@@ -283,7 +294,7 @@ public class TimesheetSyncAdminService {
         String actor = principal == null ? "SYSTEM" : principal.ccgid();
         try {
             Thread.ofVirtual().name("timesheet-sharepoint-sync").start(
-                    () -> runSharePointSync(authentication, actor, selected, centers));
+                    RequestId.carry(() -> runSharePointSync(authentication, actor, selected, centers)));
         } catch (RuntimeException ex) {
             sharePointSyncRunning.set(false);
             throw ex;

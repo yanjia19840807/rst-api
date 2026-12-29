@@ -12,6 +12,10 @@ import com.cmacgm.gbs.rst.api.admin.database.DatabaseBackupService;
 import com.cmacgm.gbs.rst.api.admin.database.DatabaseEnvironment;
 import com.cmacgm.gbs.rst.api.admin.database.DatabaseRestoreService;
 import com.cmacgm.gbs.rst.api.admin.database.RestoreStatus;
+import com.cmacgm.gbs.rst.api.audit.application.AuditObject;
+import com.cmacgm.gbs.rst.api.audit.application.AuditRecorder;
+import com.cmacgm.gbs.rst.api.audit.domain.AuditAction;
+import com.cmacgm.gbs.rst.api.audit.domain.AuditDetail;
 import com.cmacgm.gbs.rst.api.security.RstPrincipal;
 import jakarta.servlet.http.HttpServletRequest;
 import org.springframework.http.HttpHeaders;
@@ -46,22 +50,26 @@ public class DatabaseController {
     private final DatabaseRestoreService restores;
     private final DatabaseEnvironment environment;
     private final Clock clock;
+    private final AuditRecorder audits;
 
     /**
      * @param backups backup writer
      * @param restores restore runs
      * @param environment name used in the file name
      * @param clock file name time
+     * @param audits who downloaded a backup
      */
     public DatabaseController(
             DatabaseBackupService backups,
             DatabaseRestoreService restores,
             DatabaseEnvironment environment,
-            Clock clock) {
+            Clock clock,
+            AuditRecorder audits) {
         this.backups = backups;
         this.restores = restores;
         this.environment = environment;
         this.clock = clock;
+        this.audits = audits;
     }
 
     /**
@@ -94,6 +102,11 @@ public class DatabaseController {
         String filename = "rst-" + environment.name().toLowerCase(Locale.ROOT)
                 + (content == BackupKind.DATA ? "-data-" : "-schema-data-")
                 + FILE_TIME.format(clock.instant()) + ".sql.gz";
+        // The stream runs on another thread without a login, so the event is written first.
+        audits.recordCurrent(
+                AuditObject.backup(filename),
+                AuditAction.DOWNLOAD,
+                AuditDetail.ofNote(content == BackupKind.DATA ? "Data only." : "Tables and data."));
         StreamingResponseBody body = output -> backups.write(output, content, actor);
         return ResponseEntity.ok()
                 .header(HttpHeaders.CONTENT_DISPOSITION, "attachment; filename=\"" + filename + "\"")

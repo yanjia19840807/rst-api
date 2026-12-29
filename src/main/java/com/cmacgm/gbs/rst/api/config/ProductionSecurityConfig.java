@@ -64,8 +64,11 @@ public class ProductionSecurityConfig {
                 .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.IF_REQUIRED))
                 .authorizeHttpRequests(auth -> auth
                         .dispatcherTypeMatchers(DispatcherType.ERROR).permitAll()
+                        .requestMatchers("/actuator/health", "/actuator/health/**")
+                        .permitAll()
+                        .requestMatchers("/actuator", "/actuator/**")
+                        .hasRole("ADMIN")
                         .requestMatchers(
-                                "/actuator/health",
                                 "/api/sso/auth",
                                 "/api/sso/callback",
                                 "/api/sso/logout",

@@ -9,9 +9,10 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
 
+import com.cmacgm.gbs.rst.api.audit.application.AuditObject;
 import com.cmacgm.gbs.rst.api.audit.application.AuditRecorder;
 import com.cmacgm.gbs.rst.api.audit.domain.AuditAction;
-import com.cmacgm.gbs.rst.api.audit.domain.AuditEntityType;
+import com.cmacgm.gbs.rst.api.audit.domain.AuditDetail;
 import com.cmacgm.gbs.rst.api.common.error.ApiException;
 import com.cmacgm.gbs.rst.api.delegation.application.PositionCoverage;
 import com.cmacgm.gbs.rst.api.exercise.api.dto.ExerciseResponse;
@@ -127,9 +128,6 @@ public class ExerciseToolkitRefreshService {
         exercise.clearFrozenToolkitChildren();
         exercises.saveAndFlush(exercise);
         freeze.reapplyChildren(exercise, now);
-        exercise.setLatestAuditEventId(
-                audits.record(AuditEntityType.EXERCISE, exercise.getId(), AuditAction.UPDATE, "SUPERVISOR")
-                        .getId());
         exercises.saveAndFlush(exercise);
 
         List<String> notices = new ArrayList<>();
@@ -153,6 +151,12 @@ public class ExerciseToolkitRefreshService {
             notices.add(
                     "Official scenario was cleared. Re-run simulation and set Official again before Submit.");
         }
+        AuditDetail.Builder detail = AuditDetail.builder();
+        preview.diffs().forEach(diff -> detail.change(diff.field(), diff.currentValue(), diff.nextValue()));
+        notices.forEach(detail::note);
+        reloaded.setLatestAuditEventId(audits.record(
+                AuditObject.exercise(reloaded), AuditAction.UPDATE, "SUPERVISOR", detail.build()).getId());
+        exercises.saveAndFlush(reloaded);
 
         return new UpdateExercisePeriodsResult(
                 exercisesService.detail(ownerCcgid, exerciseId), notices);

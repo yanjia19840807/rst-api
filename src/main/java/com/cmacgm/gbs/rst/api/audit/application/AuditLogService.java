@@ -4,36 +4,33 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.EnumMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
+import java.util.function.Function;
+import java.util.stream.Collectors;
 
-import jakarta.persistence.EntityNotFoundException;
 import jakarta.persistence.criteria.CriteriaBuilder;
 import jakarta.persistence.criteria.Path;
 import jakarta.persistence.criteria.Predicate;
 
 import com.cmacgm.gbs.rst.api.audit.api.dto.AuditActorView;
 import com.cmacgm.gbs.rst.api.audit.api.dto.AuditEventRow;
+import com.cmacgm.gbs.rst.api.audit.domain.AuditDetail;
 import com.cmacgm.gbs.rst.api.audit.domain.AuditEntityType;
 import com.cmacgm.gbs.rst.api.audit.domain.AuditEvent;
 import com.cmacgm.gbs.rst.api.audit.persistence.AuditEventRepository;
 import com.cmacgm.gbs.rst.api.common.paging.PageResponse;
-import com.cmacgm.gbs.rst.api.delegation.domain.Delegation;
 import com.cmacgm.gbs.rst.api.delegation.persistence.DelegationRepository;
-import com.cmacgm.gbs.rst.api.domainhead.domain.CenterDomainHead;
-import com.cmacgm.gbs.rst.api.domainhead.domain.CenterLth;
 import com.cmacgm.gbs.rst.api.domainhead.persistence.CenterDomainHeadRepository;
 import com.cmacgm.gbs.rst.api.domainhead.persistence.CenterLthRepository;
-import com.cmacgm.gbs.rst.api.exercise.domain.RstExercise;
 import com.cmacgm.gbs.rst.api.exercise.persistence.RstExerciseRepository;
-import com.cmacgm.gbs.rst.api.supportcategory.domain.SupportCategory;
 import com.cmacgm.gbs.rst.api.supportcategory.persistence.SupportCategoryRepository;
 import com.cmacgm.gbs.rst.api.timesheet.domain.SourceSnapshot;
 import com.cmacgm.gbs.rst.api.timesheet.persistence.SourceSnapshotRepository;
-import com.cmacgm.gbs.rst.api.tms.domain.TmsSession;
 import com.cmacgm.gbs.rst.api.tms.persistence.TmsSessionRepository;
-import com.cmacgm.gbs.rst.api.toolkit.domain.Toolkit;
 import com.cmacgm.gbs.rst.api.toolkit.persistence.ToolkitRepository;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
@@ -117,14 +114,9 @@ public class AuditLogService {
                 query.page() - 1,
                 query.pageSize(),
                 Sort.by(Sort.Order.desc("occurredAt"), Sort.Order.desc("id"))));
-        AuditObjectLabels labels = labels(result.getContent());
-        return PageResponse.from(result, event -> new AuditEventRow(
-                event.getId(),
-                event.getOccurredAt(),
-                event.getEntityType().name(),
-                event.getAction().name(),
-                labels.label(event),
-                AuditActorView.from(event)));
+        Map<UUID, SourceSnapshot> runs = runs(result.getContent());
+        AuditObjectLabels labels = labels(unnamed(result.getContent()), runs.values());
+        return PageResponse.from(result, event -> row(event, labels, runs));
     }
 
     private Specification<AuditEvent> matching(AuditLogQuery query) {
@@ -161,107 +153,93 @@ public class AuditLogService {
         return cb.like(cb.lower(path), pattern, '\\');
     }
 
-    private AuditObjectLabels labels(List<AuditEvent> rows) {
-        Map<AuditEntityType, List<UUID>> ids = new EnumMap<>(AuditEntityType.class);
-        for (AuditEvent row : rows) {
-            ids.computeIfAbsent(row.getEntityType(), type -> new ArrayList<>()).add(row.getEntityId());
+    private AuditEventRow row(AuditEvent event, AuditObjectLabels labels, Map<UUID, SourceSnapshot> runs) {
+        return new AuditEventRow(
+                event.getId(),
+                event.getOccurredAt(),
+                event.getEntityType().name(),
+                event.getAction().name(),
+                labels.label(event),
+                actor(event),
+                event.getEntityType() == AuditEntityType.TIMESHEET_SYNC
+                        ? syncDetail(runs.get(event.getEntityId()))
+                        : event.getDetail());
+    }
+
+    /**
+     * A delegation event used to store the delegated seat as its subject. That reads as
+     * "acting for the seat", but it was the signed-in user who granted or revoked it.
+     */
+    private static AuditActorView actor(AuditEvent event) {
+        return event.getEntityType() == AuditEntityType.DELEGATION
+                ? AuditActorView.self(event.getActorCcgid(), event.getActorName())
+                : AuditActorView.from(event);
+    }
+
+    /** The event is written when the run starts, so its result is read from the run. */
+    private static AuditDetail syncDetail(SourceSnapshot run) {
+        if (run == null) {
+            return null;
         }
+        String result = switch (run.getStatus()) {
+            case "ACTIVE", "ARCHIVED" -> run.getRowCount() == null
+                    ? "Completed."
+                    : "Completed, " + run.getRowCount() + " rows.";
+            case "FAILED" -> run.getErrorMessage() == null || run.getErrorMessage().isBlank()
+                    ? "Failed."
+                    : "Failed: " + run.getErrorMessage();
+            default -> "Not finished.";
+        };
+        return AuditDetail.ofNote(AuditObject.sourceName(run.getKind()) + ": " + result);
+    }
+
+    private AuditObjectLabels labels(
+            Map<AuditEntityType, Set<UUID>> ids, Collection<SourceSnapshot> runs) {
         AuditObjectLabels labels = new AuditObjectLabels();
-        sessions(ids.get(AuditEntityType.TMS_SESSION), labels);
-        exercises(ids.get(AuditEntityType.EXERCISE), labels);
-        toolkits(ids.get(AuditEntityType.TOOLKIT), labels);
-        snapshots(ids.get(AuditEntityType.TIMESHEET_SYNC), labels);
-        centerLths(ids.get(AuditEntityType.CENTER_LTH), labels);
-        domainHeads(ids.get(AuditEntityType.CENTER_DOMAIN_HEAD), labels);
-        categories(ids.get(AuditEntityType.SUPPORT_CATEGORY), labels);
-        delegations(ids.get(AuditEntityType.DELEGATION), labels);
+        runs.forEach(run -> labels.put(AuditObject.sync(run)));
+        load(ids.get(AuditEntityType.TMS_SESSION), sessions::findAllById, AuditObject::session, labels);
+        load(ids.get(AuditEntityType.EXERCISE), exercises::findAllById, AuditObject::exercise, labels);
+        load(ids.get(AuditEntityType.TOOLKIT), toolkits::findAllById, AuditObject::toolkit, labels);
+        load(ids.get(AuditEntityType.CENTER_LTH), centerLths::findByStableIdIn, AuditObject::centerLth, labels);
+        load(
+                ids.get(AuditEntityType.CENTER_DOMAIN_HEAD),
+                domainHeads::findByStableIdIn,
+                AuditObject::domainHead,
+                labels);
+        load(ids.get(AuditEntityType.SUPPORT_CATEGORY), categories::findAllById, AuditObject::category, labels);
+        load(ids.get(AuditEntityType.DELEGATION), delegations::findAllById, AuditObject::delegation, labels);
         return labels;
     }
 
-    private void sessions(Collection<UUID> ids, AuditObjectLabels labels) {
-        if (ids == null || ids.isEmpty()) {
-            return;
-        }
-        for (TmsSession session : sessions.findAllById(ids)) {
-            labels.put(session.getId(), AuditObjectLabels.join(session.getSessionNo(), toolkitName(session)));
-        }
-    }
-
-    private static String toolkitName(TmsSession session) {
-        try {
-            Toolkit toolkit = session.getToolkit();
-            return toolkit == null ? null : toolkit.getName();
-        } catch (EntityNotFoundException ex) {
-            return null;
+    private static <T> void load(
+            Set<UUID> ids,
+            Function<Set<UUID>, ? extends Iterable<T>> find,
+            Function<T, AuditObject> describe,
+            AuditObjectLabels labels) {
+        if (ids != null) {
+            find.apply(ids).forEach(row -> labels.put(describe.apply(row)));
         }
     }
 
-    private void exercises(Collection<UUID> ids, AuditObjectLabels labels) {
-        if (ids == null || ids.isEmpty()) {
-            return;
+    /** Only rows without a stored name need a lookup. */
+    private static Map<AuditEntityType, Set<UUID>> unnamed(List<AuditEvent> rows) {
+        Map<AuditEntityType, Set<UUID>> ids = new EnumMap<>(AuditEntityType.class);
+        for (AuditEvent row : rows) {
+            if (row.getObjectName() == null) {
+                ids.computeIfAbsent(row.getEntityType(), type -> new HashSet<>()).add(row.getEntityId());
+            }
         }
-        for (RstExercise exercise : exercises.findAllById(ids)) {
-            labels.put(exercise.getId(), exercise.getExerciseCode());
-        }
+        return ids;
     }
 
-    private void toolkits(Collection<UUID> ids, AuditObjectLabels labels) {
-        if (ids == null || ids.isEmpty()) {
-            return;
-        }
-        for (Toolkit toolkit : toolkits.findAllById(ids)) {
-            labels.put(toolkit.getId(), toolkit.getName());
-        }
-    }
-
-    private void snapshots(Collection<UUID> ids, AuditObjectLabels labels) {
-        if (ids == null || ids.isEmpty()) {
-            return;
-        }
-        for (SourceSnapshot snapshot : snapshots.findAllById(ids)) {
-            String file = snapshot.getSourceFileName();
-            String label = file != null && !file.isBlank()
-                    ? file
-                    : AuditObjectLabels.join(snapshot.getCenter(), snapshot.getKind());
-            labels.put(snapshot.getId(), label);
-        }
-    }
-
-    private void centerLths(Collection<UUID> ids, AuditObjectLabels labels) {
-        if (ids == null || ids.isEmpty()) {
-            return;
-        }
-        for (CenterLth row : centerLths.findByStableIdIn(ids)) {
-            labels.put(row.getId(), row.getCenter());
-        }
-    }
-
-    private void domainHeads(Collection<UUID> ids, AuditObjectLabels labels) {
-        if (ids == null || ids.isEmpty()) {
-            return;
-        }
-        for (CenterDomainHead row : domainHeads.findByStableIdIn(ids)) {
-            labels.put(row.getId(), AuditObjectLabels.join(row.getCenter(), row.getDomain()));
-        }
-    }
-
-    private void categories(Collection<UUID> ids, AuditObjectLabels labels) {
-        if (ids == null || ids.isEmpty()) {
-            return;
-        }
-        for (SupportCategory category : categories.findAllById(ids)) {
-            labels.put(category.getId(), category.getName());
-        }
-    }
-
-    private void delegations(Collection<UUID> ids, AuditObjectLabels labels) {
-        if (ids == null || ids.isEmpty()) {
-            return;
-        }
-        for (Delegation delegation : delegations.findAllById(ids)) {
-            labels.put(
-                    delegation.getId(),
-                    AuditObjectLabels.join(delegation.getSubjectPositionId(), delegation.getDelegateName()));
-        }
+    private Map<UUID, SourceSnapshot> runs(List<AuditEvent> rows) {
+        Set<UUID> ids = rows.stream()
+                .filter(row -> row.getEntityType() == AuditEntityType.TIMESHEET_SYNC)
+                .map(AuditEvent::getEntityId)
+                .collect(Collectors.toSet());
+        return ids.isEmpty()
+                ? Map.of()
+                : snapshots.findAllById(ids).stream()
+                        .collect(Collectors.toMap(SourceSnapshot::getId, Function.identity()));
     }
 }

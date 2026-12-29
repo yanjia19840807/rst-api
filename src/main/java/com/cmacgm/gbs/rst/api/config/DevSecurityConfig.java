@@ -42,7 +42,13 @@ public class DevSecurityConfig {
         return http
                 .csrf(csrf -> csrf.spa())
                 .cors(cors -> {})
-                .authorizeHttpRequests(auth -> auth.anyRequest().permitAll())
+                .authorizeHttpRequests(auth -> auth
+                        .requestMatchers("/actuator/health", "/actuator/health/**")
+                        .permitAll()
+                        .requestMatchers("/actuator", "/actuator/**")
+                        .hasRole("ADMIN")
+                        .anyRequest()
+                        .permitAll())
                 .exceptionHandling(exceptions -> exceptions
                         .authenticationEntryPoint(problemSecurityHandler)
                         .accessDeniedHandler(problemSecurityHandler))

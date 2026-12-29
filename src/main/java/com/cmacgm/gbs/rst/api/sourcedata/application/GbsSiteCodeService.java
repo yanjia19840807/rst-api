@@ -7,6 +7,10 @@ import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import com.cmacgm.gbs.rst.api.audit.application.AuditObject;
+import com.cmacgm.gbs.rst.api.audit.application.AuditRecorder;
+import com.cmacgm.gbs.rst.api.audit.domain.AuditAction;
+import com.cmacgm.gbs.rst.api.audit.domain.AuditDetail;
 import com.cmacgm.gbs.rst.api.common.error.ApiException;
 import com.cmacgm.gbs.rst.api.security.RstCenters;
 import com.cmacgm.gbs.rst.api.sourcedata.domain.GbsSiteCode;
@@ -22,12 +26,15 @@ public class GbsSiteCodeService {
     private static final Pattern SITE_CODE = Pattern.compile("[A-Z0-9]{5}");
 
     private final GbsSiteCodeRepository sites;
+    private final AuditRecorder audits;
 
     /**
      * @param sites site map
+     * @param audits who changed each mapping
      */
-    public GbsSiteCodeService(GbsSiteCodeRepository sites) {
+    public GbsSiteCodeService(GbsSiteCodeRepository sites, AuditRecorder audits) {
         this.sites = sites;
+        this.audits = audits;
     }
 
     /**
@@ -60,9 +67,21 @@ public class GbsSiteCodeService {
             throw new ApiException(
                     HttpStatus.BAD_REQUEST, TimesheetSyncErrorCode.UNKNOWN_CENTER.code(), "Unknown center.");
         }
-        GbsSiteCode row = sites.findById(office).orElseGet(() -> GbsSiteCode.create(office, code, canonical));
+        GbsSiteCode existing = sites.findById(office).orElse(null);
+        AuditDetail detail = AuditDetail.builder()
+                .change("Site code", existing == null ? null : existing.getSiteCode(), code)
+                .change("Center", existing == null ? null : existing.getCenter(), canonical)
+                .build();
+        GbsSiteCode row = existing == null ? GbsSiteCode.create(office, code, canonical) : existing;
         row.replace(code, canonical);
-        return sites.save(row);
+        GbsSiteCode saved = sites.save(row);
+        if (detail != null) {
+            audits.recordCurrent(
+                    AuditObject.siteMapping(office),
+                    existing == null ? AuditAction.CREATE : AuditAction.UPDATE,
+                    detail);
+        }
+        return saved;
     }
 
     /**
@@ -71,10 +90,18 @@ public class GbsSiteCodeService {
     @Transactional
     public void delete(String gbsSite) {
         String office = SourceValues.upper(gbsSite, 80);
-        if (office == null || !sites.existsById(office)) {
+        GbsSiteCode row = office == null ? null : sites.findById(office).orElse(null);
+        if (row == null) {
             throw new ApiException(HttpStatus.NOT_FOUND, "NOT_FOUND", "Site mapping not found.");
         }
-        sites.deleteById(office);
+        sites.delete(row);
+        audits.recordCurrent(
+                AuditObject.siteMapping(office),
+                AuditAction.DELETE,
+                AuditDetail.builder()
+                        .change("Site code", row.getSiteCode(), null)
+                        .change("Center", row.getCenter(), null)
+                        .build());
     }
 
     private static ApiException bad(String message) {

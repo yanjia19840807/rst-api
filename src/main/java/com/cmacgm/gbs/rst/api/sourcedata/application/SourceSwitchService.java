@@ -10,6 +10,10 @@ import java.util.UUID;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 
+import com.cmacgm.gbs.rst.api.audit.application.AuditObject;
+import com.cmacgm.gbs.rst.api.audit.application.AuditRecorder;
+import com.cmacgm.gbs.rst.api.audit.domain.AuditAction;
+import com.cmacgm.gbs.rst.api.audit.domain.AuditDetail;
 import com.cmacgm.gbs.rst.api.common.error.ApiException;
 import com.cmacgm.gbs.rst.api.common.excel.ExcelSheets;
 import com.cmacgm.gbs.rst.api.delegation.domain.DelegationStatus;
@@ -68,6 +72,7 @@ public class SourceSwitchService {
     private final CenterDomainHeadAssigneeRepository domainHeads;
     private final CenterLthRepository lths;
     private final DomainHeadSeatSync seats;
+    private final AuditRecorder audits;
 
     /**
      * @param centers current and pending mode
@@ -78,6 +83,7 @@ public class SourceSwitchService {
      * @param domainHeads Center Roles Domain Heads
      * @param lths Center Roles Local Transformation Head
      * @param seats configured seats rebuilt after the switch
+     * @param audits who changed the source of a Center
      */
     public SourceSwitchService(
             CenterSourceService centers,
@@ -87,7 +93,8 @@ public class SourceSwitchService {
             DelegationRepository delegations,
             CenterDomainHeadAssigneeRepository domainHeads,
             CenterLthRepository lths,
-            DomainHeadSeatSync seats) {
+            DomainHeadSeatSync seats,
+            AuditRecorder audits) {
         this.centers = centers;
         this.data = data;
         this.snapshots = snapshots;
@@ -96,6 +103,33 @@ public class SourceSwitchService {
         this.domainHeads = domainHeads;
         this.lths = lths;
         this.seats = seats;
+        this.audits = audits;
+    }
+
+    /**
+     * Sets or cancels the pending source of a Center. The current source does not change here.
+     *
+     * @param center GBS center
+     * @param mode TIMESHEET or MYHR_SKPI
+     * @return saved row
+     */
+    @Transactional
+    public CenterSource schedule(String center, String mode) {
+        CenterSource before = centers.find(center);
+        String current = before == null ? null : before.getSourceMode();
+        String pending = before == null ? null : before.getPendingSourceMode();
+        CenterSource saved = centers.update(center, mode);
+        AuditDetail detail = AuditDetail.builder()
+                .change("Source", label(current), label(saved.getSourceMode()))
+                .change("Pending source", label(pending), label(saved.getPendingSourceMode()))
+                .build();
+        if (detail != null) {
+            audits.recordCurrent(
+                    AuditObject.centerSource(saved.getCenter()),
+                    before == null ? AuditAction.CREATE : AuditAction.UPDATE,
+                    detail);
+        }
+        return saved;
     }
 
     /**
@@ -166,6 +200,13 @@ public class SourceSwitchService {
         String previous = row.getSourceMode();
         CenterSource saved = centers.completeSwitch(row.getCenter());
         seats.rebuildAfterSwitch(saved.getCenter());
+        audits.recordCurrent(
+                AuditObject.centerSource(saved.getCenter()),
+                AuditAction.UPDATE,
+                AuditDetail.builder()
+                        .change("Source", label(previous), label(saved.getSourceMode()))
+                        .note("Switch confirmed.")
+                        .build());
         log.info("Center source switched: center={} from={} to={} actor={}",
                 saved.getCenter(), previous, saved.getSourceMode(), actor);
         return saved;
@@ -314,6 +355,9 @@ public class SourceSwitchService {
     }
 
     private static String label(String mode) {
+        if (mode == null) {
+            return null;
+        }
         return CenterSource.MYHR_SKPI.equals(mode) ? "MyHR + SKPI" : "Timesheet";
     }
 

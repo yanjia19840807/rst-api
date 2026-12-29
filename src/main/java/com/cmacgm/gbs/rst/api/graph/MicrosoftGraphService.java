@@ -330,6 +330,18 @@ public class MicrosoftGraphService {
     }
 
     /**
+     * Reads only the header of a list, so its availability can be checked.
+     *
+     * @param siteWebUrl site web URL
+     * @param listNameOrId list display name or id
+     */
+    public void requireList(String siteWebUrl, String listNameOrId) {
+        String resolvedSiteId = resolveSiteId(siteWebUrl.trim());
+        invoke("get list " + listNameOrId, () ->
+                graph().sites().bySiteId(resolvedSiteId).lists().byListId(listNameOrId.trim()).get());
+    }
+
+    /**
      * Reads every list item's field bag from a SharePoint list (paginated).
      * The list id argument may be the list display name or GUID.
      *

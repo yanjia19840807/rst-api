@@ -18,9 +18,9 @@ import java.util.UUID;
 import jakarta.persistence.EntityManager;
 
 import com.cmacgm.gbs.rst.api.audit.api.dto.AuditActorView;
+import com.cmacgm.gbs.rst.api.audit.application.AuditObject;
 import com.cmacgm.gbs.rst.api.audit.application.AuditRecorder;
 import com.cmacgm.gbs.rst.api.audit.domain.AuditAction;
-import com.cmacgm.gbs.rst.api.audit.domain.AuditEntityType;
 import com.cmacgm.gbs.rst.api.common.error.ApiException;
 import com.cmacgm.gbs.rst.api.exercise.application.ExerciseAccess;
 import com.cmacgm.gbs.rst.api.exercise.domain.ExerciseSharedKpiLine;
@@ -324,7 +324,7 @@ public class SubmissionService {
 
     private void stampSubmit(RstExercise exercise, ProcessInstance workflow) {
         var event = audits.record(
-                AuditEntityType.EXERCISE, exercise.getId(), AuditAction.SUBMIT, "SUPERVISOR");
+                AuditObject.exercise(exercise), AuditAction.SUBMIT, "SUPERVISOR", null);
         exercise.setLatestAuditEventId(event.getId());
         for (int i = workflow.getTasks().size() - 1; i >= 0; i--) {
             ProcessTask task = workflow.getTasks().get(i);

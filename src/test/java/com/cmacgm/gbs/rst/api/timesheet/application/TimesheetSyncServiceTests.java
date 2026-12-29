@@ -234,7 +234,8 @@ class TimesheetSyncServiceTests {
                 proxy(SourceSnapshotRepository.class, (proxy, method, args) ->
                         switch (method.getName()) {
                             case "saveAndFlush", "save" -> store((SourceSnapshot) args[0]);
-                            case "findById" -> Optional.ofNullable(runStore.get(args[0]));
+                            case "findById", "lockById" -> Optional.ofNullable(runStore.get(args[0]));
+                            case "failOtherLoading" -> failOther(args);
                             case "findByKindAndStatus" -> runStore.values().stream()
                                     .filter(run -> run.getKind().equals(args[0]) && run.getStatus().equals(args[1]))
                                     .toList();
@@ -310,7 +311,8 @@ class TimesheetSyncServiceTests {
                 proxy(SourceSnapshotRepository.class, (proxy, method, args) ->
                         switch (method.getName()) {
                             case "saveAndFlush", "save" -> store((SourceSnapshot) args[0]);
-                            case "findById" -> Optional.ofNullable(runStore.get(args[0]));
+                            case "findById", "lockById" -> Optional.ofNullable(runStore.get(args[0]));
+                            case "failOtherLoading" -> failOther(args);
                             case "findByKindAndStatus" -> runStore.values().stream()
                                     .filter(run -> run.getKind().equals(args[0]) && run.getStatus().equals(args[1]))
                                     .toList();
@@ -432,13 +434,72 @@ class TimesheetSyncServiceTests {
     }
 
     @Test
+    void aNewSyncReplacesTheOneLeftBehindByARestart() {
+        SourceSnapshot left = unfinished("GBS INDIA");
+        SourceSnapshot otherCenter = unfinished("GBS CHINA");
+
+        TimesheetSyncService.SyncResult result = service.sync("MONTHLY").getFirst();
+
+        assertThat(result.status()).isEqualTo("ACTIVE");
+        assertThat(left.getStatus()).isEqualTo("FAILED");
+        assertThat(left.getErrorCode()).isEqualTo("SUPERSEDED");
+        assertThat(left.getErrorMessage()).isEqualTo("Replaced by a newer sync.");
+        assertThat(otherCenter.getStatus()).isEqualTo("LOADING");
+    }
+
+    @Test
+    void aSkippedSyncDoesNotStopTheRunningOne() {
+        service.sync("MONTHLY");
+        SourceSnapshot running = unfinished("GBS INDIA");
+        service = serviceWith(sourceReturning(sameFile(unread())));
+
+        service.sync("MONTHLY");
+
+        assertThat(running.getStatus()).isEqualTo("LOADING");
+    }
+
+    @Test
+    void aReplacedSyncDoesNotOverwriteTheNewerOne() {
+        AtomicInteger mails = new AtomicInteger();
+        TimesheetSyncAlertNotifier notifier = new TimesheetSyncAlertNotifier(null, null, null, null) {
+            @Override
+            public void notifyFailed(UUID runId) {
+                mails.incrementAndGet();
+            }
+        };
+        AuditRecorder audits = stubAudits();
+        List<UUID> newer = new ArrayList<>();
+        // The audit row is written when the older run starts, so the newer sync finishes in between.
+        AuditRecorder overtaken = Mockito.mock(AuditRecorder.class);
+        Mockito.when(overtaken.recordSync(Mockito.any())).thenAnswer(invocation -> {
+            newer.add(serviceWith(sourceReturning(monthlySource())).sync("MONTHLY").getFirst().id());
+            return audits.recordSync(invocation.getArgument(0));
+        });
+        TimesheetSyncService older = serviceWith(sourceReturning(monthlySource()), overtaken, notifier);
+
+        assertThatThrownBy(() -> older.sync("MONTHLY"))
+                .isInstanceOf(ApiException.class)
+                .hasMessage("Replaced by a newer sync.");
+
+        UUID current = newer.getFirst();
+        assertThat(runStore.get(current).getStatus()).isEqualTo("ACTIVE");
+        assertThat(runStore.values()).hasSize(2)
+                .filteredOn(run -> !run.getId().equals(current))
+                .allMatch(run -> "FAILED".equals(run.getStatus()) && "SUPERSEDED".equals(run.getErrorCode()));
+        assertThat(savedScopes).isNotEmpty().allMatch(row -> row.getSyncRunId().equals(current));
+        assertThat(savedKpis).isNotEmpty().allMatch(row -> row.getSyncRunId().equals(current));
+        assertThat(mails).hasValue(0);
+    }
+
+    @Test
     void validationFailureEmailsOnceAndDoesNotCreateASecondRun() {
         AtomicInteger mails = new AtomicInteger();
         List<SourceIssue> savedIssues = new ArrayList<>();
         SourceSnapshotRepository syncRuns = proxy(SourceSnapshotRepository.class, (proxy, method, args) ->
                 switch (method.getName()) {
                     case "saveAndFlush", "save" -> store((SourceSnapshot) args[0]);
-                    case "findById" -> Optional.ofNullable(runStore.get(args[0]));
+                    case "findById", "lockById" -> Optional.ofNullable(runStore.get(args[0]));
+                    case "failOtherLoading" -> failOther(args);
                     case "findByKindAndStatus" -> runStore.values().stream()
                             .filter(run -> run.getKind().equals(args[0]) && run.getStatus().equals(args[1]))
                             .toList();
@@ -556,7 +617,8 @@ class TimesheetSyncServiceTests {
                 proxy(SourceSnapshotRepository.class, (proxy, method, args) ->
                         switch (method.getName()) {
                             case "saveAndFlush", "save" -> store((SourceSnapshot) args[0]);
-                            case "findById" -> Optional.ofNullable(runStore.get(args[0]));
+                            case "findById", "lockById" -> Optional.ofNullable(runStore.get(args[0]));
+                            case "failOtherLoading" -> failOther(args);
                             case "findByKindAndStatus" -> runStore.values().stream()
                                     .filter(run -> run.getKind().equals(args[0]) && run.getStatus().equals(args[1]))
                                     .toList();
@@ -614,7 +676,7 @@ class TimesheetSyncServiceTests {
         AuditRecorder audits = Mockito.mock(AuditRecorder.class);
         Mockito.when(audits.recordSync(Mockito.any())).thenAnswer(invocation -> AuditEvent.record(
                 AuditEntityType.TIMESHEET_SYNC,
-                invocation.getArgument(0),
+                invocation.<SourceSnapshot>getArgument(0).getId(),
                 AuditAction.CREATE,
                 "SYSTEM",
                 "SYSTEM",
@@ -644,11 +706,33 @@ class TimesheetSyncServiceTests {
         return archived;
     }
 
+    private int failOther(Object[] args) {
+        int replaced = 0;
+        for (SourceSnapshot run : runStore.values()) {
+            if (args[0].equals(run.getKind())
+                    && args[1].equals(run.getCenter())
+                    && "LOADING".equals(run.getStatus())
+                    && !args[3].equals(run.getId())) {
+                run.markFailed((String) args[4], (String) args[5], (Instant) args[6]);
+                replaced++;
+            }
+        }
+        return replaced;
+    }
+
+    private SourceSnapshot unfinished(String center) {
+        SourceSnapshot run = SourceSnapshot.startLoading(
+                "MONTHLY", LocalDate.of(2026, 5, 31), (short) 1, NOW.minusSeconds(86_400));
+        run.setCenter(center);
+        return store(run);
+    }
+
     private SourceSnapshotRepository syncRunRepository() {
         return proxy(SourceSnapshotRepository.class, (proxy, method, args) ->
                 switch (method.getName()) {
                     case "saveAndFlush", "save" -> store((SourceSnapshot) args[0]);
-                    case "findById" -> Optional.ofNullable(runStore.get(args[0]));
+                    case "findById", "lockById" -> Optional.ofNullable(runStore.get(args[0]));
+                    case "failOtherLoading" -> failOther(args);
                     case "findByKindAndStatus" -> runStore.values().stream()
                             .filter(run -> run.getKind().equals(args[0]) && run.getStatus().equals(args[1]))
                             .toList();
@@ -671,6 +755,11 @@ class TimesheetSyncServiceTests {
     }
 
     private TimesheetSyncService serviceWith(TimesheetSourceResolver sources) {
+        return serviceWith(sources, stubAudits(), null);
+    }
+
+    private TimesheetSyncService serviceWith(
+            TimesheetSourceResolver sources, AuditRecorder audits, TimesheetSyncAlertNotifier notifier) {
         return new TimesheetSyncService(
                 new TimesheetReportParser(),
                 new TimesheetDailyCalculator(),
@@ -691,8 +780,8 @@ class TimesheetSyncServiceTests {
                 }),
                 noOpTransactions(),
                 Clock.fixed(NOW, ZoneOffset.UTC),
-                null,
-                stubAudits(),
+                notifier,
+                audits,
                 null);
     }
 

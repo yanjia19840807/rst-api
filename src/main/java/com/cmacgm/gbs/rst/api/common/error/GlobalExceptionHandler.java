@@ -8,6 +8,7 @@ import java.util.stream.Collectors;
 
 import jakarta.servlet.http.HttpServletRequest;
 
+import com.cmacgm.gbs.rst.api.common.logging.RequestId;
 import com.cmacgm.gbs.rst.api.tms.domain.TmsStateException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -46,6 +47,11 @@ public class GlobalExceptionHandler {
                 exception.getMessage(),
                 request);
         exception.properties().forEach(problem::setProperty);
+        if (exception.status().is5xxServerError()) {
+            log.warn("{} {} {}: {}", exception.status().value(), request.getMethod(),
+                    request.getRequestURI(), exception.getMessage());
+            identify(problem);
+        }
         return problem;
     }
 
@@ -87,12 +93,12 @@ public class GlobalExceptionHandler {
             DataIntegrityViolationException exception,
             HttpServletRequest request) {
         log.error("Data integrity {} {}", request.getMethod(), request.getRequestURI(), exception);
-        return problem(
+        return identify(problem(
                 HttpStatus.CONFLICT,
                 "data-conflict",
                 "Data conflict",
                 exposedDetail("The requested change conflicts with the current data.", exception),
-                request);
+                request));
     }
 
     /**
@@ -119,7 +125,7 @@ public class GlobalExceptionHandler {
         if (exposeStacktrace) {
             problem.setProperty("trace", stackTrace(exception));
         }
-        return problem;
+        return identify(problem);
     }
 
     @ExceptionHandler(OptimisticLockingFailureException.class)
@@ -133,6 +139,15 @@ public class GlobalExceptionHandler {
                 "Concurrent update",
                 exposedDetail("The resource changed concurrently; reload it and retry.", exception),
                 request);
+    }
+
+    /** Lets the user quote the number that finds this failure in the log. */
+    private static ProblemDetail identify(ProblemDetail problem) {
+        String requestId = RequestId.current();
+        if (requestId != null) {
+            problem.setProperty("requestId", requestId);
+        }
+        return problem;
     }
 
     /**

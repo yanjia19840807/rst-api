@@ -6,6 +6,10 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 
+import com.cmacgm.gbs.rst.api.audit.application.AuditObject;
+import com.cmacgm.gbs.rst.api.audit.application.AuditRecorder;
+import com.cmacgm.gbs.rst.api.audit.domain.AuditAction;
+import com.cmacgm.gbs.rst.api.audit.domain.AuditDetail;
 import com.cmacgm.gbs.rst.api.common.error.ApiException;
 import com.cmacgm.gbs.rst.api.mail.domain.MailPreference;
 import com.cmacgm.gbs.rst.api.mail.domain.MailType;
@@ -23,14 +27,18 @@ public class MailPreferenceService {
 
     private final MailPreferenceRepository preferences;
     private final MailAddressLookup addresses;
+    private final AuditRecorder audits;
 
     /**
      * @param preferences switches
      * @param addresses Timesheet emp_email
+     * @param audits who changed the switches
      */
-    public MailPreferenceService(MailPreferenceRepository preferences, MailAddressLookup addresses) {
+    public MailPreferenceService(
+            MailPreferenceRepository preferences, MailAddressLookup addresses, AuditRecorder audits) {
         this.preferences = preferences;
         this.addresses = addresses;
+        this.audits = audits;
     }
 
     /**
@@ -76,18 +84,25 @@ public class MailPreferenceService {
             }
             incoming.put(type.id(), item.enabled());
         }
+        Map<String, Boolean> before = saved(ccgid);
+        AuditDetail.Builder changes = AuditDetail.builder();
         for (MailType type : allowed) {
-            boolean enabled = incoming.getOrDefault(type.id(), true);
+            boolean enabled = incoming.getOrDefault(type.id(), false);
+            changes.change(type.label(), onOff(enabledIn(before, type)), onOff(enabled));
             MailPreference row = preferences.findById(new MailPreference.Pk(ccgid, type.id()))
                     .orElseGet(() -> MailPreference.of(ccgid, type.id(), enabled));
             row.setEnabled(enabled);
             preferences.save(row);
         }
+        AuditDetail detail = changes.build();
+        if (detail != null) {
+            audits.recordCurrent(AuditObject.mailPreference(ccgid), AuditAction.UPDATE, detail);
+        }
         return current(principal);
     }
 
     /**
-     * Missing row means enabled.
+     * Missing row means off: mail is opt-in.
      *
      * @param ccgid recipient
      * @param type mail type
@@ -101,8 +116,12 @@ public class MailPreferenceService {
         return enabledIn(saved(ccgid), type);
     }
 
+    private static String onOff(boolean enabled) {
+        return enabled ? "On" : "Off";
+    }
+
     private static boolean enabledIn(Map<String, Boolean> saved, MailType type) {
-        return saved.getOrDefault(type.id(), true);
+        return saved.getOrDefault(type.id(), false);
     }
 
     private Map<String, Boolean> saved(String ccgid) {

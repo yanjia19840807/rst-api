@@ -2,6 +2,7 @@ package com.cmacgm.gbs.rst.api.timesheet.application;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.Mockito.mock;
 
 import java.lang.reflect.InvocationHandler;
 import java.lang.reflect.Proxy;
@@ -12,6 +13,7 @@ import java.util.List;
 import java.util.Optional;
 import java.util.Set;
 
+import com.cmacgm.gbs.rst.api.audit.application.AuditRecorder;
 import com.cmacgm.gbs.rst.api.common.error.ApiException;
 import com.cmacgm.gbs.rst.api.security.RstPrincipal;
 import com.cmacgm.gbs.rst.api.timesheet.application.TimesheetSyncAdminService.AlertConfig;
@@ -25,6 +27,7 @@ class TimesheetSyncAlertAdminTests {
     private static final Instant NOW = Instant.parse("2026-08-28T00:00:00Z");
 
     private SourceAlert stored;
+    private final AuditRecorder audits = mock(AuditRecorder.class);
     private TimesheetSyncAdminService admin;
 
     @BeforeEach
@@ -44,7 +47,7 @@ class TimesheetSyncAlertAdminTests {
                 null,
                 alerts,
                 null,
-                null,
+                audits,
                 null,
                 Clock.fixed(NOW, ZoneOffset.UTC),
                 null);

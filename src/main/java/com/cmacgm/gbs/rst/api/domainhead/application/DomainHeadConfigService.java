@@ -9,9 +9,10 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 
+import com.cmacgm.gbs.rst.api.audit.application.AuditObject;
 import com.cmacgm.gbs.rst.api.audit.application.AuditRecorder;
 import com.cmacgm.gbs.rst.api.audit.domain.AuditAction;
-import com.cmacgm.gbs.rst.api.audit.domain.AuditEntityType;
+import com.cmacgm.gbs.rst.api.audit.domain.AuditDetail;
 import com.cmacgm.gbs.rst.api.common.error.ApiException;
 import com.cmacgm.gbs.rst.api.domainhead.api.dto.CenterPositionView;
 import com.cmacgm.gbs.rst.api.domainhead.api.dto.CenterRoleAssigneeView;
@@ -200,7 +201,7 @@ public class DomainHeadConfigService {
         if (next.isEmpty()) {
             if (existing != null && !previous.isEmpty()) {
                 replaceAssignees(stored, center, existing.getDomain(), List.of());
-                audit(existing, AuditAction.DELETE);
+                audit(existing, AuditAction.DELETE, people(center, previous), null);
             }
             return;
         }
@@ -212,10 +213,14 @@ public class DomainHeadConfigService {
         }
         if (existing == null) {
             CenterDomainHead created = CenterDomainHead.create(center, domain);
-            audit(created, AuditAction.CREATE);
+            audit(created, AuditAction.CREATE, null, people(center, next));
             mappings.saveAndFlush(created);
         } else {
-            audit(existing, previous.isEmpty() ? AuditAction.CREATE : AuditAction.UPDATE);
+            audit(
+                    existing,
+                    previous.isEmpty() ? AuditAction.CREATE : AuditAction.UPDATE,
+                    people(center, previous),
+                    people(center, next));
         }
         replaceAssignees(stored, center, existing == null ? domain : existing.getDomain(), next);
     }
@@ -566,7 +571,7 @@ public class DomainHeadConfigService {
         if (positionId == null) {
             if (existing != null && hasText(previousPosition)) {
                 existing.clear();
-                audit(existing, AuditAction.DELETE);
+                audit(existing, AuditAction.DELETE, people(center, List.of(previousPosition)), null);
                 return remountReadyLth(center, null);
             }
             return 0;
@@ -574,11 +579,15 @@ public class DomainHeadConfigService {
         requireCandidate(center, positionId);
         if (existing == null) {
             CenterLth created = CenterLth.create(center, positionId);
-            audit(created, AuditAction.CREATE);
+            audit(created, AuditAction.CREATE, null, people(center, List.of(positionId)));
             lthMappings.save(created);
         } else if (!positionId.equals(previousPosition)) {
             existing.replace(positionId);
-            audit(existing, hasText(previousPosition) ? AuditAction.UPDATE : AuditAction.CREATE);
+            audit(
+                    existing,
+                    hasText(previousPosition) ? AuditAction.UPDATE : AuditAction.CREATE,
+                    hasText(previousPosition) ? people(center, List.of(previousPosition)) : null,
+                    people(center, List.of(positionId)));
         }
         if (!Objects.equals(previousPosition, positionId)) {
             return remountReadyLth(center, positionId);
@@ -611,13 +620,30 @@ public class DomainHeadConfigService {
         return new Resolved("", row.getPositionId(), occupant.ccgid(), occupant.name(), STATUS_CONFIGURED);
     }
 
-    private void audit(CenterLth row, AuditAction action) {
-        row.setLatestAuditEventId(audits.recordCurrent(AuditEntityType.CENTER_LTH, row.getId(), action).getId());
+    private void audit(CenterLth row, AuditAction action, String from, String to) {
+        row.setLatestAuditEventId(audits.recordCurrent(
+                        AuditObject.centerLth(row), action, assigned("Local Transformation Head", from, to))
+                .getId());
     }
 
-    private void audit(CenterDomainHead row, AuditAction action) {
-        row.setLatestAuditEventId(
-                audits.recordCurrent(AuditEntityType.CENTER_DOMAIN_HEAD, row.getId(), action).getId());
+    private void audit(CenterDomainHead row, AuditAction action, String from, String to) {
+        row.setLatestAuditEventId(audits.recordCurrent(
+                        AuditObject.domainHead(row), action, assigned("Domain Head", from, to))
+                .getId());
+    }
+
+    private static AuditDetail assigned(String role, String from, String to) {
+        return AuditDetail.builder().change(role, from, to).build();
+    }
+
+    /** Positions with the person who holds each one today, because occupants change later. */
+    private String people(String center, List<String> positionIds) {
+        return AuditDetail.list(positionIds.stream()
+                .map(id -> {
+                    Occupant occupant = occupantFor(center, id);
+                    return occupant == null || !hasText(occupant.name()) ? id : occupant.name() + " (" + id + ")";
+                })
+                .toList());
     }
 
     private int remountReadyLth(String center, String positionId) {

@@ -18,5 +18,6 @@ public enum AuditAction {
     RETURN,
     REVOKE,
     RESTORE,
-    UNDO
+    UNDO,
+    DOWNLOAD
 }

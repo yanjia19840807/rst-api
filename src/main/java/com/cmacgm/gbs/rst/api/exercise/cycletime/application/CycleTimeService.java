@@ -2,6 +2,7 @@ package com.cmacgm.gbs.rst.api.exercise.cycletime.application;
 
 import java.io.IOException;
 import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.time.Clock;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -11,6 +12,10 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 
+import com.cmacgm.gbs.rst.api.audit.application.AuditObject;
+import com.cmacgm.gbs.rst.api.audit.application.AuditRecorder;
+import com.cmacgm.gbs.rst.api.audit.domain.AuditAction;
+import com.cmacgm.gbs.rst.api.audit.domain.AuditDetail;
 import com.cmacgm.gbs.rst.api.exercise.associateddata.application.ManualImportStore;
 import com.cmacgm.gbs.rst.api.exercise.associateddata.domain.FileArtifact;
 import com.cmacgm.gbs.rst.api.exercise.associateddata.persistence.FileArtifactRepository;
@@ -27,6 +32,7 @@ import com.cmacgm.gbs.rst.api.exercise.cycletime.persistence.ExerciseTmsSessionR
 import com.cmacgm.gbs.rst.api.exercise.cycletime.persistence.ExerciseTmsSessionRepository.ExerciseTmsSessionRow;
 import com.cmacgm.gbs.rst.api.exercise.application.ExerciseAccess;
 import com.cmacgm.gbs.rst.api.exercise.domain.RstExercise;
+import com.cmacgm.gbs.rst.api.exercise.persistence.RstExerciseRepository;
 import com.cmacgm.gbs.rst.api.workforce.WorkforceRead;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
@@ -59,6 +65,8 @@ public class CycleTimeService {
     private final TmsRatioCalculator tmsRatioCalculator;
     private final WorkforceRead workforce;
     private final Clock clock;
+    private final RstExerciseRepository exerciseRows;
+    private final AuditRecorder audits;
 
     /**
      * Creates the Cycle Time service.
@@ -73,7 +81,9 @@ public class CycleTimeService {
             SystemCycleTimeBaselineWriter systemCycleTime,
             TmsRatioCalculator tmsRatioCalculator,
             WorkforceRead workforce,
-            Clock clock) {
+            Clock clock,
+            RstExerciseRepository exerciseRows,
+            AuditRecorder audits) {
         this.exercises = exercises;
         this.baselines = baselines;
         this.baselineFiles = baselineFiles;
@@ -84,14 +94,17 @@ public class CycleTimeService {
         this.tmsRatioCalculator = tmsRatioCalculator;
         this.workforce = workforce;
         this.clock = clock;
+        this.exerciseRows = exerciseRows;
+        this.audits = audits;
     }
 
     /**
      * Creates an active MANUAL baseline, deactivating any previous active baseline.
      *
-     * <p>Inputs: positive median seconds and a non-blank reason; support file ids are optional.
+     * <p>Inputs: positive median seconds, a non-blank reason, and at least one support file id.
      * Intent: satisfy Official package prerequisites without SYSTEM median calculation.
-     * Failure: blank reason, non-positive median, or invalid file ids rejected with 422.
+     * Failure: blank reason, non-positive median, missing support files, or invalid file ids
+     * rejected with 422.
      *
      * @param ownerCcgid Supervisor CCGID
      * @param exerciseId Exercise id
@@ -111,16 +124,30 @@ public class CycleTimeService {
         List<UUID> fileIds = request.fileArtifactIds() == null
                 ? List.of()
                 : request.fileArtifactIds().stream().distinct().toList();
+        if (fileIds.isEmpty()) {
+            throw new ApiException(
+                    HttpStatus.UNPROCESSABLE_ENTITY,
+                    "manual-support-files-required",
+                    "Manual cycle-time baseline requires at least one support file.");
+        }
 
         Instant now = clock.instant();
+        String previous = activeLabel(exerciseId);
         deactivateActiveBaseline(exerciseId);
         CycleTimeBaseline baseline = CycleTimeBaseline.createManual(
                 exerciseId, request.medianSeconds(), request.manualReason().trim(), ownerCcgid, now);
         baselines.save(baseline);
-        if (!fileIds.isEmpty()) {
-            linkSupportFiles(baseline.getId(), exerciseId, fileIds, ownerCcgid, now);
-        }
-        return toView(baseline, exercise);
+        linkSupportFiles(baseline.getId(), exerciseId, fileIds, ownerCcgid, now);
+        // Deactivating the old baseline cleared the persistence context.
+        RstExercise reloaded = exercises.requireOwned(ownerCcgid, exerciseId);
+        BaselineView view = toView(baseline, reloaded);
+        stamp(reloaded, AuditDetail.builder()
+                .change("Cycle Time", previous, label(baseline))
+                .change("Support files", null, AuditDetail.list(
+                        view.files().stream().map(BaselineFileView::fileName).toList()))
+                .note("Reason: " + baseline.getManualReason())
+                .build());
+        return view;
     }
 
     /**
@@ -278,7 +305,9 @@ public class CycleTimeService {
                         "exercise-tms-session-not-found",
                         "TMS session is not linked to this exercise."));
 
+        AuditDetail detail = null;
         if (link.isIncluded() != request.included()) {
+            String previous = activeLabel(exerciseId);
             link.setIncluded(request.included());
             exerciseTmsSessions.save(link);
 
@@ -300,6 +329,13 @@ public class CycleTimeService {
             if (recalculateSystem) {
                 systemCycleTime.replaceSystem(exerciseId, ownerCcgid, computed.get());
             }
+            detail = AuditDetail.builder()
+                    .change(
+                            "TMS session " + sessionNo,
+                            request.included() ? "Excluded" : "Included",
+                            request.included() ? "Included" : "Excluded")
+                    .change("Cycle Time", previous, activeLabel(exerciseId))
+                    .build();
         }
 
         List<ExerciseTmsSessionRow> allRows = exerciseTmsSessions.findAllSessionRowsByExerciseId(exerciseId);
@@ -312,10 +348,29 @@ public class CycleTimeService {
                         "exercise-tms-session-not-found",
                         "TMS session is not linked to this exercise."));
 
+        if (detail != null) {
+            // Replacing the SYSTEM baseline cleared the persistence context.
+            stamp(exercises.requireOwned(ownerCcgid, exerciseId), detail);
+        }
         BaselineView baseline = baselines.findByExerciseIdAndActiveTrue(exerciseId)
                 .map(activeBaseline -> toView(activeBaseline, exercise))
                 .orElse(null);
         return new PatchTmsSessionResult(toSessionResponse(row, stats, new HashMap<>()), baseline);
+    }
+
+    private void stamp(RstExercise exercise, AuditDetail detail) {
+        exercise.setLatestAuditEventId(
+                audits.record(AuditObject.exercise(exercise), AuditAction.UPDATE, "SUPERVISOR", detail).getId());
+        exerciseRows.save(exercise);
+    }
+
+    private String activeLabel(UUID exerciseId) {
+        return baselines.findByExerciseIdAndActiveTrue(exerciseId).map(CycleTimeService::label).orElse(null);
+    }
+
+    private static String label(CycleTimeBaseline baseline) {
+        return baseline.getMedianSeconds().setScale(2, RoundingMode.HALF_UP).stripTrailingZeros().toPlainString()
+                + " s (" + ("MANUAL".equals(baseline.getBaselineType()) ? "Manual" : "System") + ")";
     }
 
     private void deactivateActiveBaseline(UUID exerciseId) {

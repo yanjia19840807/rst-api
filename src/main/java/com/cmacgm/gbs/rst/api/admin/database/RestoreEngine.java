@@ -7,6 +7,8 @@ import java.nio.file.Path;
 import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.SQLException;
+import java.time.Instant;
+import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
@@ -132,7 +134,7 @@ final class RestoreEngine {
     /**
      * Exchanges the loaded tables with {@code public} and records the run, all or nothing.
      */
-    void replace(UUID run, String actorCcgid, String actorName) throws SQLException {
+    void replace(RestoreStatus run) throws SQLException {
         transaction(() -> {
             List<String> live = lock(DatabaseSql.PUBLIC);
             for (String grant : DatabaseSql.strings(connection, GRANTS, STAGE, STAGE)) {
@@ -143,25 +145,28 @@ final class RestoreEngine {
             move(live, DatabaseSql.PUBLIC, PREVIOUS);
             move(DatabaseSql.tables(connection, STAGE), STAGE, DatabaseSql.PUBLIC);
             DatabaseSql.execute(connection, "DROP SCHEMA " + STAGE + " CASCADE");
-            audit(run, AuditAction.RESTORE, actorCcgid, actorName);
-            RestoreStore.finish(connection, run, RestoreStatus.COMPLETED, null);
+            keepDatabaseAudit(PREVIOUS, Instant.EPOCH);
+            audit(run, AuditAction.RESTORE, run.fileName(), "Backup from " + run.environment() + " taken at "
+                    + run.backupCreatedAt() + ", database version V" + run.version() + ".");
+            RestoreStore.finish(connection, run.id(), RestoreStatus.COMPLETED, null);
         });
     }
 
     /**
      * Puts the tables from before the last restore back and drops the restored ones.
      */
-    void undo(UUID run, String actorCcgid, String actorName) throws SQLException {
+    void undo(RestoreStatus run, RestoreStatus undone) throws SQLException {
         transaction(() -> {
             List<String> live = lock(DatabaseSql.PUBLIC);
             DatabaseSql.execute(connection, "DROP SCHEMA IF EXISTS " + STAGE + " CASCADE");
             DatabaseSql.execute(connection, "CREATE SCHEMA " + STAGE);
             move(live, DatabaseSql.PUBLIC, STAGE);
             move(DatabaseSql.tables(connection, PREVIOUS), PREVIOUS, DatabaseSql.PUBLIC);
+            keepDatabaseAudit(STAGE, undone.startedAt());
             DatabaseSql.execute(connection, "DROP SCHEMA " + STAGE + " CASCADE");
             DatabaseSql.execute(connection, "DROP SCHEMA " + PREVIOUS + " CASCADE");
-            audit(run, AuditAction.UNDO, actorCcgid, actorName);
-            RestoreStore.finish(connection, run, RestoreStatus.COMPLETED, null);
+            audit(run, AuditAction.UNDO, undone.fileName(), "The data from before this restore was put back.");
+            RestoreStore.finish(connection, run.id(), RestoreStatus.COMPLETED, null);
         });
     }
 
@@ -203,20 +208,43 @@ final class RestoreEngine {
         }
     }
 
+    /**
+     * The exchange replaces the audit log as well. Backup downloads, restores and undos
+     * are about the database itself, so they are copied from the replaced tables.
+     *
+     * @param since skips older events, which came with a backup of another environment
+     */
+    private void keepDatabaseAudit(String from, Instant since) throws SQLException {
+        String columns = DatabaseSql.columnList(DatabaseSql.columns(connection, from, "audit_event"));
+        try (PreparedStatement statement = connection.prepareStatement(
+                "INSERT INTO " + DatabaseSql.qualified(DatabaseSql.PUBLIC, "audit_event")
+                        + " (" + columns + ") SELECT " + columns
+                        + " FROM " + DatabaseSql.qualified(from, "audit_event")
+                        + " WHERE entity_type = ? AND occurred_at >= ? ON CONFLICT (id) DO NOTHING")) {
+            statement.setString(1, AuditEntityType.DATABASE.name());
+            statement.setObject(2, since.atOffset(ZoneOffset.UTC));
+            statement.executeUpdate();
+        }
+    }
+
     /** Written after the exchange, because the restore replaces the audit log as well. */
-    private void audit(UUID run, AuditAction action, String ccgid, String name) throws SQLException {
+    private void audit(RestoreStatus run, AuditAction action, String fileName, String note) throws SQLException {
         try (PreparedStatement statement = connection.prepareStatement("""
                 INSERT INTO public.audit_event
-                    (id, entity_type, entity_id, action, subject_ccgid, subject_name, actor_ccgid, actor_name, occurred_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, clock_timestamp())""")) {
+                    (id, entity_type, entity_id, action, subject_ccgid, subject_name, actor_ccgid, actor_name,
+                     object_name, detail, occurred_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?,
+                        jsonb_build_object('changes', '[]'::jsonb, 'note', ?::text), clock_timestamp())""")) {
             statement.setObject(1, UUID.randomUUID());
             statement.setString(2, AuditEntityType.DATABASE.name());
-            statement.setObject(3, run);
+            statement.setObject(3, run.id());
             statement.setString(4, action.name());
-            statement.setString(5, ccgid);
-            statement.setString(6, name);
-            statement.setString(7, ccgid);
-            statement.setString(8, name);
+            statement.setString(5, run.actorCcgid());
+            statement.setString(6, run.actorName());
+            statement.setString(7, run.actorCcgid());
+            statement.setString(8, run.actorName());
+            statement.setString(9, fileName);
+            statement.setString(10, note);
             statement.executeUpdate();
         }
     }

@@ -17,6 +17,10 @@ import java.util.UUID;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import com.cmacgm.gbs.rst.api.audit.application.AuditObject;
+import com.cmacgm.gbs.rst.api.audit.application.AuditRecorder;
+import com.cmacgm.gbs.rst.api.audit.domain.AuditAction;
+import com.cmacgm.gbs.rst.api.audit.domain.AuditDetail;
 import com.cmacgm.gbs.rst.api.common.error.ApiException;
 import com.cmacgm.gbs.rst.api.country.CountryStandards;
 import com.cmacgm.gbs.rst.api.geography.api.dto.GeoGroupView;
@@ -47,18 +51,21 @@ public class GeographyService {
     private final GeoClusterRepository clusters;
     private final CountryStandards standards;
     private final Clock clock;
+    private final AuditRecorder audits;
 
     public GeographyService(
             CustomerCountryRepository countries,
             GeoRegionRepository regions,
             GeoClusterRepository clusters,
             CountryStandards standards,
-            Clock clock) {
+            Clock clock,
+            AuditRecorder audits) {
         this.countries = countries;
         this.regions = regions;
         this.clusters = clusters;
         this.standards = standards;
         this.clock = clock;
+        this.audits = audits;
     }
 
     @Transactional
@@ -98,6 +105,8 @@ public class GeographyService {
         GeoRegion region = regions.findById(id)
                 .orElseThrow(() -> notFound("region-not-found", "The region was not found."));
         regions.delete(region);
+        audits.recordCurrent(
+                AuditObject.region(region), AuditAction.DELETE, removed(region.getCountries()));
     }
 
     @Transactional
@@ -114,6 +123,8 @@ public class GeographyService {
     public void deleteCluster(UUID id, RstPrincipal principal) {
         GeoCluster cluster = ownedCluster(id, owner(principal));
         clusters.delete(cluster);
+        audits.recordCurrent(
+                AuditObject.cluster(cluster), AuditAction.DELETE, removed(cluster.getCountries()));
     }
 
     /**
@@ -156,10 +167,16 @@ public class GeographyService {
                 ? GeoRegion.create(name, selected, actor, now)
                 : regions.findById(id)
                         .orElseThrow(() -> notFound("region-not-found", "The region was not found."));
+        AuditDetail detail = changed(
+                id == null ? name : region.getName(), id == null ? Set.of() : region.getCountries(), name, selected);
         if (id != null) {
             region.rename(name, selected, actor, now);
         } else {
             regions.save(region);
+        }
+        if (id == null || detail != null) {
+            audits.recordCurrent(
+                    AuditObject.region(region), id == null ? AuditAction.CREATE : AuditAction.UPDATE, detail);
         }
         return regionView(region);
     }
@@ -187,10 +204,16 @@ public class GeographyService {
         GeoCluster cluster = id == null
                 ? GeoCluster.create(ownerCcgid, name, selected, ownerCcgid, now)
                 : ownedCluster(id, ownerCcgid);
+        AuditDetail detail = changed(
+                id == null ? name : cluster.getName(), id == null ? Set.of() : cluster.getCountries(), name, selected);
         if (id != null) {
             cluster.rename(name, selected, ownerCcgid, now);
         } else {
             clusters.save(cluster);
+        }
+        if (id == null || detail != null) {
+            audits.recordCurrent(
+                    AuditObject.cluster(cluster), id == null ? AuditAction.CREATE : AuditAction.UPDATE, detail);
         }
         return clusterView(cluster);
     }
@@ -248,8 +271,10 @@ public class GeographyService {
                 }
             }
             if (!kept.equals(region.getCountries())) {
+                AuditDetail detail = refreshed(region.getCountries(), kept);
                 region.rename(region.getName(), kept, "SYSTEM", clock.instant());
                 regions.save(region);
+                audits.recordHandler(AuditObject.region(region), AuditAction.UPDATE, null, null, detail);
             }
         }
         Map<String, Set<String>> usedByOwner = new HashMap<>();
@@ -266,8 +291,10 @@ public class GeographyService {
                 }
             }
             if (!kept.equals(cluster.getCountries())) {
+                AuditDetail detail = refreshed(cluster.getCountries(), kept);
                 cluster.rename(cluster.getName(), kept, "SYSTEM", clock.instant());
                 clusters.save(cluster);
+                audits.recordHandler(AuditObject.cluster(cluster), AuditAction.UPDATE, null, null, detail);
             }
         }
         countries.flush();
@@ -276,6 +303,25 @@ public class GeographyService {
                 countries.delete(row);
             }
         }
+    }
+
+    private static AuditDetail changed(
+            String oldName, Set<String> oldCountries, String newName, Set<String> newCountries) {
+        return AuditDetail.builder()
+                .change("Name", oldName, newName)
+                .members("Countries", sorted(oldCountries), sorted(newCountries))
+                .build();
+    }
+
+    private static AuditDetail removed(Set<String> countries) {
+        return AuditDetail.builder().members("Countries", sorted(countries), List.of()).build();
+    }
+
+    private static AuditDetail refreshed(Set<String> before, Set<String> after) {
+        return AuditDetail.builder()
+                .members("Countries", sorted(before), sorted(after))
+                .note("Customer country list was refreshed.")
+                .build();
     }
 
     private static String fold(String value) {

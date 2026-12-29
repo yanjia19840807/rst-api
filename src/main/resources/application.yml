@@ -56,6 +56,11 @@ decorator:
   datasource:
     enabled: false
 
+# Every log line carries the request number. See RequestId.
+logging:
+  pattern:
+    level: "%5p [%X{requestId:-}]"
+
 management:
   endpoints:
     web:
@@ -64,6 +69,7 @@ management:
   endpoint:
     health:
       show-details: when-authorized
+      roles: ADMIN
 
 springdoc:
   swagger-ui:

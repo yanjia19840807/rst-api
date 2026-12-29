@@ -8,6 +8,7 @@ import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
 import com.cmacgm.gbs.rst.api.common.error.ApiException;
+import com.cmacgm.gbs.rst.api.common.logging.RequestId;
 import com.cmacgm.gbs.rst.api.forecast.ForecastApiModels.DailyForecastRequest;
 import com.cmacgm.gbs.rst.api.forecast.ForecastApiModels.DailyForecastResponse;
 import com.cmacgm.gbs.rst.api.forecast.ForecastApiModels.MonthlyForecastRequest;
@@ -56,6 +57,13 @@ public class ForecastClient {
         RestClient.Builder builder = RestClient.builder()
                 .baseUrl(trimTrailingSlash(properties.baseUrl()))
                 .requestFactory(requestFactory)
+                .requestInterceptor((request, body, execution) -> {
+                    String requestId = RequestId.current();
+                    if (requestId != null) {
+                        request.getHeaders().set(RequestId.HEADER, requestId);
+                    }
+                    return execution.execute(request, body);
+                })
                 .configureMessageConverters(converters -> converters
                         .withJsonConverter(new JacksonJsonHttpMessageConverter(jsonMapper)));
         String apiKey = properties.apiKey();
@@ -67,6 +75,27 @@ public class ForecastClient {
         }
         this.restClient = builder.build();
         this.exposeStacktrace = exposeStacktrace;
+    }
+
+    /**
+     * Calls GET /health.
+     *
+     * @throws ApiException when the service does not answer it successfully
+     */
+    public void checkHealth() {
+        try {
+            restClient.get().uri("/health").retrieve().toBodilessEntity();
+        } catch (RestClientResponseException ex) {
+            throw new ApiException(
+                    HttpStatus.BAD_GATEWAY,
+                    "forecast-service-error",
+                    "Forecast service answered HTTP " + ex.getStatusCode().value() + ".");
+        } catch (RestClientException ex) {
+            throw new ApiException(
+                    HttpStatus.BAD_GATEWAY,
+                    "forecast-service-unreachable",
+                    "Forecast service could not be reached.");
+        }
     }
 
     /**

@@ -51,7 +51,8 @@ SSO. There is no default Admin.
 replaces SSO.
 
 - API: `http://localhost:8080/api/v1`
-- Health: `http://localhost:8080/actuator/health`
+- Health: `http://localhost:8080/actuator/health` (public status; component details require an ADMIN session)
+- Actuator info: `http://localhost:8080/actuator/info` (ADMIN; SSO session or UAT simulated login)
 - OpenAPI: `http://localhost:8080/v3/api-docs`
 - Swagger UI: `http://localhost:8080/swagger-ui.html`
 
@@ -82,7 +83,8 @@ Host, SSO callback, `SSO_ENV`, cookie `secure`, forecast base URL
 (`http://rst-forecast-svc.rightsizingtool-{dev,uat,pre,prd}.svc.cluster.local:8000`), and the Timesheet folder
 Dev, UAT, Pre, and Prod read `4.RST/3.Production`.
 SharePoint site, library, GBS Process list, mail from-address, and sync cron are fixed in `application.yml`.
-`mail.redirect-to` is empty in the shared file. Dev, UAT, Pre, and Prod set it to `yanjiafelix@gmail.com`, so those environments send every message there and put the original recipient in the subject.
+`mail.redirect-to` is empty in every environment, so mail goes to the real recipients. Set it to send every message to one address and put the original recipient in the subject.
+Personal mail switches are off until a user turns them on. The Timesheet failure recipients saved on the Source Data page are not affected by those switches.
 
 dev / uat / pre / prod authenticate with Azure authorization-code + HttpOnly session.
 This machine uses profile `uat`. UAT also accepts a URL identity that opens the same idle session as SSO.

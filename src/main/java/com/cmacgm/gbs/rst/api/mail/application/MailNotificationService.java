@@ -12,6 +12,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 
+import com.cmacgm.gbs.rst.api.common.logging.RequestId;
 import com.cmacgm.gbs.rst.api.exercise.domain.RstExercise;
 import com.cmacgm.gbs.rst.api.graph.MicrosoftGraphService;
 import com.cmacgm.gbs.rst.api.mail.domain.MailType;
@@ -274,13 +275,13 @@ public class MailNotificationService {
         if (to == null || to.isEmpty()) {
             return;
         }
-        CompletableFuture.runAsync(() -> {
+        CompletableFuture.runAsync(RequestId.carry(() -> {
             try {
                 graph.sendMail(subject, html, to);
             } catch (RuntimeException ex) {
                 log.warn("RST mail was not sent: {}", ex.getMessage());
             }
-        });
+        }));
     }
 
     private void addIfSendable(Set<String> emails, MailType type, String ccgid) {

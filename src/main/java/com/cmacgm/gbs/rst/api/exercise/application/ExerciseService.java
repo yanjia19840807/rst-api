@@ -18,6 +18,8 @@ import java.util.UUID;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 
+import com.cmacgm.gbs.rst.api.audit.application.AuditObject;
+import com.cmacgm.gbs.rst.api.audit.domain.AuditDetail;
 import com.cmacgm.gbs.rst.api.exercise.associateddata.domain.ExerciseTeamSetup;
 import com.cmacgm.gbs.rst.api.exercise.associateddata.domain.SupportWorkloadMath;
 import com.cmacgm.gbs.rst.api.exercise.associateddata.persistence.ExerciseProductionSupportItemRepository;
@@ -181,7 +183,15 @@ public class ExerciseService {
         freeze.applyTo(exercise, now);
         exercise = exercises.saveAndFlush(exercise);
         exercise.setLatestAuditEventId(
-                audits.record(AuditEntityType.EXERCISE, exercise.getId(), AuditAction.CREATE, "SUPERVISOR").getId());
+                audits.record(
+                                AuditObject.exercise(exercise),
+                                AuditAction.CREATE,
+                                "SUPERVISOR",
+                                AuditDetail.builder()
+                                        .change("Toolkit", null, freeze.toolkit().getName())
+                                        .change("Sizing Month", null, request.sizingMonth())
+                                        .build())
+                        .getId());
         exercises.save(exercise);
         teamSetups.save(ExerciseTeamSetup.emptyShell(exerciseId, storedOwner, now));
         List<String> notices = new ArrayList<>(initialization.initialize(exercise, storedOwner));
@@ -266,9 +276,18 @@ public class ExerciseService {
                 process);
     }
 
-    private void stamp(RstExercise exercise, AuditAction action) {
+    private void stampUpdate(RstExercise exercise, AuditDetail detail) {
         exercise.setLatestAuditEventId(
-                audits.record(AuditEntityType.EXERCISE, exercise.getId(), action, "SUPERVISOR").getId());
+                audits.record(AuditObject.exercise(exercise), AuditAction.UPDATE, "SUPERVISOR", detail).getId());
+        exercises.saveAndFlush(exercise);
+    }
+
+    private static String period(LocalDate from, LocalDate to) {
+        return from == null || to == null ? null : from + " to " + to;
+    }
+
+    private static String slotPeriod(LocalDate start, Short weeks) {
+        return start == null || weeks == null ? null : start + ", " + weeks + (weeks == 1 ? " week" : " weeks");
     }
 
     /**
@@ -289,7 +308,7 @@ public class ExerciseService {
         }
         exercise.softDelete();
         exercise.setLatestAuditEventId(
-                audits.record(AuditEntityType.EXERCISE, exercise.getId(), AuditAction.DELETE, "SUPERVISOR").getId());
+                audits.record(AuditObject.exercise(exercise), AuditAction.DELETE, "SUPERVISOR", null).getId());
         exercises.save(exercise);
         if (process != null) {
             process.closeAfterExerciseDeleted();
@@ -321,8 +340,9 @@ public class ExerciseService {
         }
         boolean sizingChanged = !MonthKeys.parseMonthStart(request.sizingMonth())
                 .equals(exercise.getSizingMonth());
+        AuditDetail.Builder detail = AuditDetail.builder().change(
+                "Sizing Month", MonthKeys.formatYearMonth(exercise.getSizingMonth()), request.sizingMonth());
         exercise.updatePeriods(MonthKeys.parseMonthStart(request.sizingMonth()));
-        stamp(exercise, AuditAction.UPDATE);
         exercises.saveAndFlush(exercise);
 
         List<String> notices = new ArrayList<>();
@@ -345,6 +365,10 @@ public class ExerciseService {
             notices.add(
                     "Official scenario was cleared. Re-run simulation and set Official again before Submit.");
         }
+        if (sizingChanged) {
+            notices.forEach(detail::note);
+            stampUpdate(reloaded, detail.build());
+        }
         return new UpdateExercisePeriodsResult(
                 toResponse(reloaded, null, processOf(reloaded.getId())), notices);
     }
@@ -365,8 +389,11 @@ public class ExerciseService {
         }
         boolean tmsChanged = !request.tmsFrom().equals(exercise.getTmsFrom())
                 || !request.tmsTo().equals(exercise.getTmsTo());
+        AuditDetail.Builder detail = AuditDetail.builder().change(
+                "TMS Period",
+                period(exercise.getTmsFrom(), exercise.getTmsTo()),
+                period(request.tmsFrom(), request.tmsTo()));
         exercise.updateTmsPeriod(request.tmsFrom(), request.tmsTo());
-        stamp(exercise, AuditAction.UPDATE);
         exercises.saveAndFlush(exercise);
 
         List<String> notices = new ArrayList<>();
@@ -378,6 +405,8 @@ public class ExerciseService {
             }
         }
         RstExercise reloaded = access.requireOwned(ownerCcgid, exerciseId);
+        notices.forEach(detail::note);
+        stampUpdate(reloaded, detail.build());
         return new UpdateExercisePeriodsResult(
                 toResponse(reloaded, null, processOf(reloaded.getId())), notices);
     }
@@ -395,8 +424,9 @@ public class ExerciseService {
                     "TMS period can only be changed during Supervisor Sizing.");
         }
         boolean hadPeriod = exercise.hasTmsPeriod();
+        AuditDetail.Builder detail = AuditDetail.builder().change(
+                "TMS Period", period(exercise.getTmsFrom(), exercise.getTmsTo()), null);
         exercise.clearTmsPeriod();
-        stamp(exercise, AuditAction.UPDATE);
         exercises.saveAndFlush(exercise);
 
         List<String> notices = new ArrayList<>();
@@ -408,6 +438,8 @@ public class ExerciseService {
             }
         }
         RstExercise reloaded = access.requireOwned(ownerCcgid, exerciseId);
+        notices.forEach(detail::note);
+        stampUpdate(reloaded, detail.build());
         return new UpdateExercisePeriodsResult(
                 toResponse(reloaded, null, processOf(reloaded.getId())), notices);
     }
@@ -425,8 +457,11 @@ public class ExerciseService {
                     "exercise-not-editable",
                     "Slot Period can only be changed during Supervisor Sizing.");
         }
+        AuditDetail.Builder detail = AuditDetail.builder().change(
+                "Slot Period",
+                slotPeriod(exercise.getSlotStartDate(), exercise.getSlotWeeks()),
+                slotPeriod(request.slotStartDate(), request.slotWeeks()));
         exercise.updateSlotPeriod(request.slotStartDate(), request.slotWeeks());
-        stamp(exercise, AuditAction.UPDATE);
         exercises.saveAndFlush(exercise);
         List<ExerciseVolumeSlotInput> rows = initialization.replaceEmptySlotGrid(exercise, ownerCcgid);
         int cleared = scenarioCommits.clearSlotResultsForExercise(exerciseId);
@@ -436,6 +471,8 @@ public class ExerciseService {
             notices.add(ResultClearScope.SLOT.notice(cleared));
         }
         RstExercise reloaded = access.requireOwned(ownerCcgid, exerciseId);
+        notices.forEach(detail::note);
+        stampUpdate(reloaded, detail.build());
         List<SlotVolumeView> volumes = rows.stream()
                 .map(row -> new SlotVolumeView(
                         row.getId(),
@@ -461,8 +498,9 @@ public class ExerciseService {
                     "exercise-not-editable",
                     "Slot Period can only be changed during Supervisor Sizing.");
         }
+        AuditDetail.Builder detail = AuditDetail.builder().change(
+                "Slot Period", slotPeriod(exercise.getSlotStartDate(), exercise.getSlotWeeks()), null);
         exercise.clearSlotPeriod();
-        stamp(exercise, AuditAction.UPDATE);
         exercises.saveAndFlush(exercise);
         initialization.clearSlotGrid(exerciseId);
         int cleared = scenarioCommits.clearSlotResultsForExercise(exerciseId);
@@ -472,6 +510,8 @@ public class ExerciseService {
             notices.add(ResultClearScope.SLOT.notice(cleared));
         }
         RstExercise reloaded = access.requireOwned(ownerCcgid, exerciseId);
+        notices.stream().skip(1).forEach(detail::note);
+        stampUpdate(reloaded, detail.build());
         return new UpdateSlotPeriodResult(
                 toResponse(reloaded, null, processOf(reloaded.getId())), List.of(), notices);
     }
@@ -497,7 +537,12 @@ public class ExerciseService {
         RstExercise exercise = access.requireOwned(ownerCcgid, exerciseId);
         access.requireEditable(exercise);
         ResultClearScope resolved = scope == null ? ResultClearScope.ALL : scope;
-        return new CommittedResultsStatus(scenarioCommits.clearResults(exerciseId, resolved));
+        int cleared = scenarioCommits.clearResults(exerciseId, resolved);
+        if (cleared > 0) {
+            stampUpdate(
+                    access.requireOwned(ownerCcgid, exerciseId), AuditDetail.ofNote(resolved.notice(cleared)));
+        }
+        return new CommittedResultsStatus(cleared);
     }
 
     private static void validateTmsPeriod(LocalDate tmsFrom, LocalDate tmsTo) {

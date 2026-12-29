@@ -15,6 +15,10 @@ import java.util.Optional;
 import java.util.UUID;
 import java.util.stream.IntStream;
 
+import com.cmacgm.gbs.rst.api.audit.application.AuditObject;
+import com.cmacgm.gbs.rst.api.audit.application.AuditRecorder;
+import com.cmacgm.gbs.rst.api.audit.domain.AuditAction;
+import com.cmacgm.gbs.rst.api.audit.domain.AuditDetail;
 import com.cmacgm.gbs.rst.api.common.error.ApiException;
 import com.cmacgm.gbs.rst.api.delegation.persistence.DelegationRepository;
 import com.cmacgm.gbs.rst.api.domainhead.application.DomainHeadSeatSync;
@@ -57,6 +61,8 @@ class SourceSwitchServiceTests {
     private CenterLthRepository lths;
     @Mock
     private DomainHeadSeatSync seats;
+    @Mock
+    private AuditRecorder audits;
 
     private CenterSource row;
     private SourceSwitchService service;
@@ -71,7 +77,7 @@ class SourceSwitchServiceTests {
         lenient().when(sources.save(any())).thenAnswer(call -> call.getArgument(0));
         service = new SourceSwitchService(
                 new CenterSourceService(sources), data, snapshots, workflows, delegations,
-                domainHeads, lths, seats);
+                domainHeads, lths, seats, audits);
     }
 
     @Test
@@ -108,6 +114,27 @@ class SourceSwitchServiceTests {
         assertThat(row.getSourceMode()).isEqualTo(CenterSource.MYHR_SKPI);
         assertThat(row.getPendingSourceMode()).isNull();
         verify(seats).rebuildAfterSwitch(CENTER);
+        verify(audits).recordCurrent(
+                AuditObject.centerSource(CENTER),
+                AuditAction.UPDATE,
+                AuditDetail.builder()
+                        .change("Source", "Timesheet", "MyHR + SKPI")
+                        .note("Switch confirmed.")
+                        .build());
+    }
+
+    @Test
+    void schedulingASwitchIsRecordedOnceAndSavingTheSameChoiceIsNot() {
+        CenterSource fresh = CenterSource.create(CENTER, CenterSource.TIMESHEET);
+        when(sources.findById(CENTER)).thenReturn(Optional.of(fresh));
+
+        service.schedule(CENTER, CenterSource.MYHR_SKPI);
+        service.schedule(CENTER, CenterSource.MYHR_SKPI);
+
+        verify(audits).recordCurrent(
+                AuditObject.centerSource(CENTER),
+                AuditAction.UPDATE,
+                AuditDetail.builder().change("Pending source", null, "MyHR + SKPI").build());
     }
 
     @Test

@@ -10,8 +10,10 @@ import java.util.function.Function;
 import java.util.stream.Collectors;
 
 import com.cmacgm.gbs.rst.api.audit.api.dto.AuditActorView;
+import com.cmacgm.gbs.rst.api.audit.application.AuditObject;
 import com.cmacgm.gbs.rst.api.audit.application.AuditRecorder;
 import com.cmacgm.gbs.rst.api.audit.domain.AuditAction;
+import com.cmacgm.gbs.rst.api.audit.domain.AuditDetail;
 import com.cmacgm.gbs.rst.api.audit.domain.AuditEntityType;
 import com.cmacgm.gbs.rst.api.common.error.ApiException;
 import com.cmacgm.gbs.rst.api.security.RstPrincipal;
@@ -122,7 +124,7 @@ public class SupportCategoryService {
         String actor = actorCcgid(principal);
         SupportCategory category = SupportCategory.create(name, nextDisplayOrder(), actor, now);
         SupportCategory saved = categories.save(category);
-        audits.recordCurrent(AuditEntityType.SUPPORT_CATEGORY, saved.getId(), AuditAction.CREATE);
+        audits.recordCurrent(AuditObject.category(saved), AuditAction.CREATE, null);
         return toAdminRow(saved, audits.createdBy(AuditEntityType.SUPPORT_CATEGORY, saved.getId()));
     }
 
@@ -150,24 +152,25 @@ public class SupportCategoryService {
         }
         Instant now = clock.instant();
         String actor = actorCcgid(principal);
-        boolean changed = false;
+        int nextOrder = request.displayOrder();
+        AuditDetail detail = AuditDetail.builder()
+                .change("Name", category.getName(), name)
+                .change("Status", category.getStatus(), SupportCategory.STATUS_ACTIVE)
+                .change("Order", category.getDisplayOrder(), nextOrder)
+                .build();
         if (!name.equals(category.getName())) {
             category.rename(name, actor, now);
-            changed = true;
         }
         if (!category.isActive()) {
             category.setStatus(SupportCategory.STATUS_ACTIVE, actor, now);
-            changed = true;
         }
-        int nextOrder = request.displayOrder();
         if (nextOrder != category.getDisplayOrder()) {
             swapDisplayOrder(category, nextOrder, actor, now);
             category.reorder(nextOrder, actor, now);
-            changed = true;
         }
         SupportCategory saved = categories.save(category);
-        if (changed) {
-            audits.recordCurrent(AuditEntityType.SUPPORT_CATEGORY, saved.getId(), AuditAction.UPDATE);
+        if (detail != null) {
+            audits.recordCurrent(AuditObject.category(saved), AuditAction.UPDATE, detail);
         }
         return toAdminRow(saved, audits.createdBy(AuditEntityType.SUPPORT_CATEGORY, category.getId()));
     }
@@ -202,9 +205,10 @@ public class SupportCategoryService {
                 throw unprocessable("invalid-category-order", "Category order is out of date. Refresh and try again.");
             }
             if (category.getDisplayOrder() != order) {
+                AuditDetail detail = moved(category.getDisplayOrder(), order);
                 category.reorder(order, actor, now);
                 categories.save(category);
-                audits.recordCurrent(AuditEntityType.SUPPORT_CATEGORY, category.getId(), AuditAction.UPDATE);
+                audits.recordCurrent(AuditObject.category(category), AuditAction.UPDATE, detail);
             }
             order += 1;
         }
@@ -224,7 +228,7 @@ public class SupportCategoryService {
                         HttpStatus.NOT_FOUND, "category-not-found", "The Category was not found."));
         category.softDelete(actorCcgid(principal), clock.instant());
         categories.save(category);
-        audits.recordCurrent(AuditEntityType.SUPPORT_CATEGORY, category.getId(), AuditAction.DELETE);
+        audits.recordCurrent(AuditObject.category(category), AuditAction.DELETE, null);
     }
 
     private void swapDisplayOrder(SupportCategory moving, int targetOrder, String actor, Instant now) {
@@ -232,11 +236,16 @@ public class SupportCategoryService {
             if (other.getId().equals(moving.getId()) || other.getDisplayOrder() != targetOrder) {
                 continue;
             }
+            AuditDetail detail = moved(targetOrder, moving.getDisplayOrder());
             other.reorder(moving.getDisplayOrder(), actor, now);
             categories.save(other);
-            audits.recordCurrent(AuditEntityType.SUPPORT_CATEGORY, other.getId(), AuditAction.UPDATE);
+            audits.recordCurrent(AuditObject.category(other), AuditAction.UPDATE, detail);
             return;
         }
+    }
+
+    private static AuditDetail moved(int from, int to) {
+        return AuditDetail.builder().change("Order", from, to).build();
     }
 
     private int nextDisplayOrder() {

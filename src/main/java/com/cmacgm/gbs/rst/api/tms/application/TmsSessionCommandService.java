@@ -6,6 +6,7 @@ import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneId;
 
+import com.cmacgm.gbs.rst.api.audit.application.AuditObject;
 import com.cmacgm.gbs.rst.api.common.time.CenterZones;
 import java.time.format.DateTimeFormatter;
 import java.util.List;
@@ -95,7 +96,7 @@ public class TmsSessionCommandService {
                 now);
         TmsSession saved = insertRunning(session);
         saved.setLatestAuditEventId(
-                audits.record(AuditEntityType.TMS_SESSION, saved.getId(), AuditAction.CREATE, "AGENT").getId());
+                audits.record(AuditObject.session(saved), AuditAction.CREATE, "AGENT", null).getId());
         return toResponse(sessionRepository.saveAndFlush(saved), now);
     }
 
@@ -170,10 +171,10 @@ public class TmsSessionCommandService {
         var now = clock.instant();
         session.setEnabled(enabled, now);
         session.setLatestAuditEventId(audits.record(
-                AuditEntityType.TMS_SESSION,
-                session.getId(),
+                AuditObject.session(session),
                 enabled ? AuditAction.ENABLE : AuditAction.DISABLE,
-                "SUPERVISOR").getId());
+                "SUPERVISOR",
+                null).getId());
         return toResponse(session, now);
     }
 
@@ -332,7 +333,7 @@ public class TmsSessionCommandService {
 
     private void stamp(TmsSession session, AuditAction action) {
         session.setLatestAuditEventId(
-                audits.record(AuditEntityType.TMS_SESSION, session.getId(), action, "AGENT").getId());
+                audits.record(AuditObject.session(session), action, "AGENT", null).getId());
         sessionRepository.save(session);
     }
 

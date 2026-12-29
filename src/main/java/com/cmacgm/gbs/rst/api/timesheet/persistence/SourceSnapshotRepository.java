@@ -7,8 +7,10 @@ import java.util.Optional;
 import java.util.UUID;
 
 import com.cmacgm.gbs.rst.api.timesheet.domain.SourceSnapshot;
+import jakarta.persistence.LockModeType;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.JpaSpecificationExecutor;
+import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
@@ -88,5 +90,51 @@ public interface SourceSnapshotRepository
             @Param("kind") String kind,
             @Param("center") String center,
             @Param("runId") UUID runId,
+            @Param("completedAt") Instant completedAt);
+
+    /**
+     * Reads a run and locks it until the transaction ends, so it cannot be
+     * replaced while it is being activated or marked failed.
+     *
+     * @param id run id
+     * @return optional run
+     */
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("select r from SourceSnapshot r where r.id = :id")
+    Optional<SourceSnapshot> lockById(@Param("id") UUID id);
+
+    /**
+     * Fails every other unfinished run of the same source. A run left behind by a
+     * restart is closed this way, and one that is still working stops before it activates.
+     *
+     * @param kind DAILY, MONTHLY, MYHR, or SHARED_KPI
+     * @param center GBS center, blank for a global file
+     * @param period SKPI period, blank for the other kinds
+     * @param runId run that continues
+     * @param errorCode stable code
+     * @param errorMessage reason
+     * @param completedAt failure time
+     * @return replaced rows
+     */
+    @Modifying(clearAutomatically = true, flushAutomatically = true)
+    @Query("""
+            update SourceSnapshot r
+            set r.status = 'FAILED',
+                r.errorCode = :errorCode,
+                r.errorMessage = :errorMessage,
+                r.completedAt = :completedAt
+            where r.kind = :kind
+              and r.center = :center
+              and coalesce(r.period, '') = :period
+              and r.status = 'LOADING'
+              and r.id <> :runId
+            """)
+    int failOtherLoading(
+            @Param("kind") String kind,
+            @Param("center") String center,
+            @Param("period") String period,
+            @Param("runId") UUID runId,
+            @Param("errorCode") String errorCode,
+            @Param("errorMessage") String errorMessage,
             @Param("completedAt") Instant completedAt);
 }

@@ -5,10 +5,12 @@ import org.quartz.JobExecutionContext;
 import org.quartz.JobExecutionException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.slf4j.MDC;
 import org.springframework.context.ApplicationContext;
 import org.springframework.scheduling.quartz.QuartzJobBean;
 
 import com.cmacgm.gbs.rst.api.admin.database.RestoreStore;
+import com.cmacgm.gbs.rst.api.common.logging.RequestId;
 import com.cmacgm.gbs.rst.api.sourcedata.application.CenterSourceService;
 import com.cmacgm.gbs.rst.api.sourcedata.domain.CenterSource;
 import com.cmacgm.gbs.rst.api.timesheet.application.TimesheetSyncAdminService;
@@ -25,6 +27,8 @@ public class TimesheetSyncJob extends QuartzJobBean {
     @Override
     protected void executeInternal(JobExecutionContext context) throws JobExecutionException {
         String kind = context.getMergedJobDataMap().getString("kind");
+        // A scheduled run has no request, so it gets a number of its own.
+        MDC.put(RequestId.MDC_KEY, RequestId.create());
         try {
             ApplicationContext app = (ApplicationContext) context.getScheduler().getContext().get("applicationContext");
             if (app.getBean(RestoreStore.class).running()) {
@@ -40,6 +44,8 @@ public class TimesheetSyncJob extends QuartzJobBean {
         } catch (Exception ex) {
             log.error("Timesheet Quartz sync failed: kind={} {}", kind, ex.getMessage(), ex);
             throw new JobExecutionException(ex);
+        } finally {
+            MDC.remove(RequestId.MDC_KEY);
         }
     }
 }

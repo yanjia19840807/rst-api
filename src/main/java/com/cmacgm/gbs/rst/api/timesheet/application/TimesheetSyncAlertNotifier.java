@@ -10,6 +10,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 
+import com.cmacgm.gbs.rst.api.common.logging.RequestId;
 import com.cmacgm.gbs.rst.api.mail.application.MailNotificationService;
 import com.cmacgm.gbs.rst.api.timesheet.domain.SourceAlert;
 import com.cmacgm.gbs.rst.api.timesheet.domain.SourceSnapshot;
@@ -61,13 +62,13 @@ public class TimesheetSyncAlertNotifier {
             log.info("Timesheet fail email skipped: mail.enabled is false");
             return;
         }
-        CompletableFuture.runAsync(() -> {
+        CompletableFuture.runAsync(RequestId.carry(() -> {
             try {
                 send(runId);
             } catch (RuntimeException ex) {
                 log.warn("Timesheet fail email was not sent for {}: {}", runId, ex.getMessage());
             }
-        });
+        }));
     }
 
     private void send(UUID runId) {

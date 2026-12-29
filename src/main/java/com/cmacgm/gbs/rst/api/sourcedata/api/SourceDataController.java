@@ -117,7 +117,7 @@ public class SourceDataController {
             @PathVariable String center,
             @RequestBody ModeRequest request) {
         SourceDataAccess.requireGlobal(principal);
-        return CenterView.from(centers.update(center, request == null ? null : request.mode()));
+        return CenterView.from(switches.schedule(center, request == null ? null : request.mode()));
     }
 
     /**

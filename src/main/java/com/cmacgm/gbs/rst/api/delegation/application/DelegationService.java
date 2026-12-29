@@ -2,18 +2,22 @@ package com.cmacgm.gbs.rst.api.delegation.application;
 
 import java.time.Clock;
 import java.time.Instant;
+import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
+import java.util.TreeSet;
 import java.util.UUID;
 
+import com.cmacgm.gbs.rst.api.audit.application.AuditObject;
 import com.cmacgm.gbs.rst.api.audit.application.AuditRecorder;
 import com.cmacgm.gbs.rst.api.audit.domain.AuditAction;
-import com.cmacgm.gbs.rst.api.audit.domain.AuditEntityType;
+import com.cmacgm.gbs.rst.api.audit.domain.AuditDetail;
 import com.cmacgm.gbs.rst.api.common.error.ApiException;
 import com.cmacgm.gbs.rst.api.common.paging.PageResponse;
+import com.cmacgm.gbs.rst.api.common.time.CenterZones;
 import com.cmacgm.gbs.rst.api.delegation.api.dto.AssignDelegationRequest;
 import com.cmacgm.gbs.rst.api.delegation.api.dto.CreateDelegationRequest;
 import com.cmacgm.gbs.rst.api.delegation.api.dto.DelegationCandidateView;
@@ -41,6 +45,8 @@ public class DelegationService {
 
     private static final List<DelegationStatus> OPEN =
             List.of(DelegationStatus.PENDING, DelegationStatus.ACTIVE);
+
+    private static final DateTimeFormatter AUDIT_TIME = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm VV");
 
     private final DelegationRepository delegations;
     private final WorkforceRead workforce;
@@ -409,11 +415,36 @@ public class DelegationService {
 
     private void audit(Delegation row, AuditAction action) {
         row.setLatestAuditEventId(audits.recordCurrent(
-                        AuditEntityType.DELEGATION,
-                        row.getId(),
-                        action,
-                        row.getSubjectPositionId())
+                        AuditObject.delegation(row), action, row.getSubjectPositionId(), describe(row, action))
                 .getId());
+    }
+
+    private static AuditDetail describe(Delegation row, AuditAction action) {
+        boolean ended = action == AuditAction.REVOKE;
+        AuditDetail.Builder detail = AuditDetail.builder();
+        grantField(detail, "Delegate", person(row.getDelegateName(), row.getDelegateCcgid()), ended);
+        grantField(detail, "Acts for", person(row.getDelegatorName(), row.getDelegatorCcgid()), ended);
+        grantField(detail, "Roles", AuditDetail.list(new TreeSet<>(row.roleSet())), ended);
+        grantField(detail, "Valid from", localTime(row.getValidFrom(), row.getDelegatorCenter()), ended);
+        grantField(detail, "Valid until", localTime(row.getValidUntil(), row.getDelegatorCenter()), ended);
+        return detail.build();
+    }
+
+    private static void grantField(AuditDetail.Builder detail, String field, String value, boolean ended) {
+        detail.change(field, ended ? value : null, ended ? null : value);
+    }
+
+    private static String person(String name, String ccgid) {
+        return name == null || name.isBlank() || name.equalsIgnoreCase(ccgid) ? ccgid : name + " (" + ccgid + ")";
+    }
+
+    private static String localTime(Instant value, String center) {
+        if (value == null) {
+            return null;
+        }
+        return CenterZones.isKnown(center)
+                ? AUDIT_TIME.format(value.atZone(CenterZones.of(center)))
+                : value.toString();
     }
 
     /**

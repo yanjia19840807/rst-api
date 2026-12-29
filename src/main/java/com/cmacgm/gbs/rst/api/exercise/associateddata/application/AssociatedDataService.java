@@ -19,9 +19,10 @@ import java.util.UUID;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 
+import com.cmacgm.gbs.rst.api.audit.application.AuditObject;
 import com.cmacgm.gbs.rst.api.audit.application.AuditRecorder;
 import com.cmacgm.gbs.rst.api.audit.domain.AuditAction;
-import com.cmacgm.gbs.rst.api.audit.domain.AuditEntityType;
+import com.cmacgm.gbs.rst.api.audit.domain.AuditDetail;
 import com.cmacgm.gbs.rst.api.exercise.associateddata.domain.DataImportBatch;
 import com.cmacgm.gbs.rst.api.exercise.associateddata.domain.ExerciseHoliday;
 import com.cmacgm.gbs.rst.api.exercise.associateddata.domain.ExerciseTeamSetup;
@@ -200,7 +201,7 @@ public class AssociatedDataService {
                     HttpStatus.UNPROCESSABLE_ENTITY, "invalid-weekend-code", ex.getMessage());
         }
         teamSetups.save(setup);
-        touchExercise(exercise.getId());
+        touchExercise(exercise.getId(), "Team Setup saved.");
         return toTeamSetup(exercise, setup);
     }
 
@@ -243,7 +244,7 @@ public class AssociatedDataService {
                 request.volume(), request.unitOfMeasure(), request.workloadPerUnitMinutes(),
                 request.comments(), ownerCcgid, now);
         supportItems.save(item);
-        touchExercise(exerciseId);
+        touchExercise(exerciseId, "Production Support added: " + supportLabel(item) + ".");
         return toSupport(item, exerciseId);
     }
 
@@ -275,7 +276,7 @@ public class AssociatedDataService {
                 request.unitOfMeasure(), request.workloadPerUnitMinutes(),
                 request.comments(), ownerCcgid, now);
         supportItems.save(item);
-        touchExercise(exerciseId);
+        touchExercise(exerciseId, "Production Support changed: " + supportLabel(item) + ".");
         return toSupport(item, exerciseId);
     }
 
@@ -294,7 +295,7 @@ public class AssociatedDataService {
                         HttpStatus.NOT_FOUND, "support-item-not-found", "The support item was not found."));
         item.softDelete(ownerCcgid, clock.instant());
         supportItems.save(item);
-        touchExercise(exerciseId);
+        touchExercise(exerciseId, "Production Support deleted: " + supportLabel(item) + ".");
     }
 
     /**
@@ -392,6 +393,7 @@ public class AssociatedDataService {
                 "SUPPORT_IMPORT",
                 "support-import.xlsx",
                 ManualImportStore.Module.SUPPORT);
+        touchExercise(exerciseId, imported("Production Support", accepted, fileName));
         return listSupport(ownerCcgid, exerciseId);
     }
 
@@ -460,7 +462,8 @@ public class AssociatedDataService {
                         exerciseId, holiday.holidayDate(), name, holiday.holidayType()));
             }
         }
-        touchExercise(exerciseId);
+        int count = request.holidays() == null ? 0 : request.holidays().size();
+        touchExercise(exerciseId, "Calendar saved: " + counted(count, "holiday") + ".");
         return getCalendar(ownerCcgid, exerciseId);
     }
 
@@ -541,6 +544,7 @@ public class AssociatedDataService {
                 "HOLIDAY_IMPORT",
                 "holiday-import.xlsx",
                 ManualImportStore.Module.CALENDAR);
+        touchExercise(exerciseId, imported("Calendar", accepted, fileName));
         return getCalendar(ownerCcgid, exerciseId);
     }
 
@@ -594,7 +598,9 @@ public class AssociatedDataService {
     @Transactional
     public List<MonthlyVolumeView> putMonthlyVolumes(
             String ownerCcgid, UUID exerciseId, List<MonthlyVolumeRequest> request) {
-        return replaceMonthlyVolumes(ownerCcgid, exerciseId, request, "MANUAL", null);
+        List<MonthlyVolumeView> saved = replaceMonthlyVolumes(ownerCcgid, exerciseId, request, "MANUAL", null);
+        touchExercise(exerciseId, "Monthly Volume saved: " + counted(saved.size(), "row") + ".");
+        return saved;
     }
 
     /**
@@ -641,7 +647,10 @@ public class AssociatedDataService {
         List<MonthlyVolumeRequest> parsed = volumeExcel.parseMonthly(new ByteArrayInputStream(content));
         MonthlyImportPlan plan = planMonthlyImport(exercise, parsed);
         UUID batchId = recordImportBatch(ownerCcgid, exerciseId, "MONTHLY_VOLUME", fileName, content, parsed.size());
-        return replaceMonthlyVolumes(ownerCcgid, exerciseId, plan.merged(), "IMPORT", batchId);
+        List<MonthlyVolumeView> saved =
+                replaceMonthlyVolumes(ownerCcgid, exerciseId, plan.merged(), "IMPORT", batchId);
+        touchExercise(exerciseId, imported("Monthly Volume", parsed.size(), fileName));
+        return saved;
     }
 
     /**
@@ -676,7 +685,9 @@ public class AssociatedDataService {
     @Transactional
     public List<DailyVolumeView> putDailyVolumes(
             String ownerCcgid, UUID exerciseId, List<DailyVolumeRequest> request) {
-        return replaceDailyVolumes(ownerCcgid, exerciseId, request, "MANUAL", null);
+        List<DailyVolumeView> saved = replaceDailyVolumes(ownerCcgid, exerciseId, request, "MANUAL", null);
+        touchExercise(exerciseId, "Daily Volume saved: " + counted(saved.size(), "row") + ".");
+        return saved;
     }
 
     /**
@@ -721,7 +732,10 @@ public class AssociatedDataService {
         List<DailyVolumeRequest> parsed = volumeExcel.parseDaily(new ByteArrayInputStream(content));
         DailyImportPlan plan = planDailyImport(exercise, parsed);
         UUID batchId = recordImportBatch(ownerCcgid, exerciseId, "DAILY_VOLUME", fileName, content, parsed.size());
-        return replaceDailyVolumes(ownerCcgid, exerciseId, plan.merged(), "IMPORT", batchId);
+        List<DailyVolumeView> saved =
+                replaceDailyVolumes(ownerCcgid, exerciseId, plan.merged(), "IMPORT", batchId);
+        touchExercise(exerciseId, imported("Daily Volume", parsed.size(), fileName));
+        return saved;
     }
 
     /**
@@ -756,7 +770,9 @@ public class AssociatedDataService {
     @Transactional
     public List<SlotVolumeView> putSlotVolumes(
             String ownerCcgid, UUID exerciseId, List<SlotVolumeRequest> request) {
-        return replaceSlotVolumes(ownerCcgid, exerciseId, request, "MANUAL", null);
+        List<SlotVolumeView> saved = replaceSlotVolumes(ownerCcgid, exerciseId, request, "MANUAL", null);
+        touchExercise(exerciseId, "Per-slot Volume saved: " + counted(saved.size(), "row") + ".");
+        return saved;
     }
 
     /**
@@ -815,6 +831,7 @@ public class AssociatedDataService {
             String ownerCcgid, UUID exerciseId, byte[] content, String fileName) {
         RstExercise exercise = editable(ownerCcgid, exerciseId);
         SlotImportPlan plan = volumeValidator.planSlotImport(volumeExcel.parseSlot(new ByteArrayInputStream(content)));
+        String previousPeriod = slotPeriod(exercise.getSlotStartDate(), exercise.getSlotWeeks());
         exercise.updateSlotPeriod(plan.startDate(), plan.weeks());
         exerciseRepository.saveAndFlush(exercise);
         UUID batchId = recordImportBatch(ownerCcgid, exerciseId, "SLOT_VOLUME", fileName, content, plan.fileRowCount());
@@ -839,6 +856,11 @@ public class AssociatedDataService {
         if (cleared > 0) {
             notices.add(ResultClearScope.SLOT.notice(cleared));
         }
+        touchExercise(exerciseId, AuditDetail.builder()
+                .change("Slot Period", previousPeriod, slotPeriod(plan.startDate(), plan.weeks()))
+                .note(imported("Per-slot Volume", plan.fileRowCount(), fileName))
+                .note(cleared > 0 ? ResultClearScope.SLOT.notice(cleared) : null)
+                .build());
         return new SlotImportResult(
                 plan.startDate(),
                 plan.weeks(),
@@ -874,7 +896,6 @@ public class AssociatedDataService {
                     now));
         }
         monthlyVolumes.saveAll(rows);
-        touchExercise(exerciseId);
         return getMonthlyVolumes(ownerCcgid, exerciseId);
     }
 
@@ -902,7 +923,6 @@ public class AssociatedDataService {
                     now));
         }
         dailyVolumes.saveAll(rows);
-        touchExercise(exerciseId);
         return getDailyVolumes(ownerCcgid, exerciseId);
     }
 
@@ -933,7 +953,6 @@ public class AssociatedDataService {
                     now));
         }
         slotVolumes.saveAll(rows);
-        touchExercise(exerciseId);
         return getSlotVolumes(ownerCcgid, exerciseId);
     }
 
@@ -1060,12 +1079,33 @@ public class AssociatedDataService {
         }
     }
 
-    private void touchExercise(UUID exerciseId) {
+    private void touchExercise(UUID exerciseId, String note) {
+        touchExercise(exerciseId, AuditDetail.ofNote(note));
+    }
+
+    private void touchExercise(UUID exerciseId, AuditDetail detail) {
         exerciseRepository.findById(exerciseId).ifPresent(exercise -> {
             exercise.setLatestAuditEventId(audits.record(
-                    AuditEntityType.EXERCISE, exercise.getId(), AuditAction.UPDATE, "SUPERVISOR").getId());
+                    AuditObject.exercise(exercise), AuditAction.UPDATE, "SUPERVISOR", detail).getId());
             exerciseRepository.save(exercise);
         });
+    }
+
+    private static String imported(String section, int rows, String fileName) {
+        return section + " imported: " + counted(rows, "row")
+                + (fileName == null || fileName.isBlank() ? "" : " from " + fileName.trim()) + ".";
+    }
+
+    private static String counted(int count, String noun) {
+        return count + " " + noun + (count == 1 ? "" : "s");
+    }
+
+    private static String supportLabel(ExerciseProductionSupportItem item) {
+        return item.getCategory() + " · " + item.getActivity();
+    }
+
+    private static String slotPeriod(LocalDate start, Short weeks) {
+        return start == null || weeks == null ? null : start + ", " + counted(weeks, "week");
     }
 
     private UUID recordImportBatch(
@@ -1106,11 +1146,6 @@ public class AssociatedDataService {
                 0,
                 "{\"accepted\":" + rowCount + "}",
                 now));
-        exerciseRepository.findById(exerciseId).ifPresent(exercise -> {
-            exercise.setLatestAuditEventId(audits.record(
-                    AuditEntityType.EXERCISE, exercise.getId(), AuditAction.UPDATE, "SUPERVISOR").getId());
-            exerciseRepository.save(exercise);
-        });
         return batch.getId();
     }
 

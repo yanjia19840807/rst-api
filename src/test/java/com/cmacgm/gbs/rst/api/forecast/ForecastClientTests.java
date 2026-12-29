@@ -1,15 +1,51 @@
 package com.cmacgm.gbs.rst.api.forecast;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
+import java.util.List;
+import java.util.concurrent.atomic.AtomicReference;
 
 import com.cmacgm.gbs.rst.api.common.error.ApiException;
+import com.cmacgm.gbs.rst.api.common.logging.RequestId;
+import com.cmacgm.gbs.rst.api.forecast.ForecastApiModels.MonthlyForecastRequest;
+import com.sun.net.httpserver.HttpServer;
 import org.junit.jupiter.api.Test;
+import org.slf4j.MDC;
 import org.springframework.http.HttpStatus;
 import org.springframework.web.client.RestClientResponseException;
+import tools.jackson.databind.json.JsonMapper;
 
 class ForecastClientTests {
+
+    @Test
+    void sendsTheRequestNumberToTheForecastService() throws Exception {
+        AtomicReference<String> received = new AtomicReference<>();
+        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/", exchange -> {
+            received.set(exchange.getRequestHeaders().getFirst("X-Request-ID"));
+            exchange.sendResponseHeaders(500, -1);
+            exchange.close();
+        });
+        server.start();
+        MDC.put(RequestId.MDC_KEY, "abc123");
+        try {
+            ForecastClient client = new ForecastClient(
+                    new ForecastProperties(
+                            "http://127.0.0.1:" + server.getAddress().getPort(), 2000, 2000, true, 0.95, ""),
+                    JsonMapper.builder().build(),
+                    false);
+
+            assertThatThrownBy(() -> client.forecastMonthly(new MonthlyForecastRequest(List.of(), List.of(), 0.95)))
+                    .isInstanceOf(ApiException.class);
+            assertThat(received.get()).isEqualTo("abc123");
+        } finally {
+            MDC.remove(RequestId.MDC_KEY);
+            server.stop(0);
+        }
+    }
 
     @Test
     void passesUnprocessableDetailThrough() {

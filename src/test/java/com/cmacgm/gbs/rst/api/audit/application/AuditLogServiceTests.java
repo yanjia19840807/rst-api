@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 import java.time.Instant;
@@ -12,6 +13,7 @@ import java.util.UUID;
 
 import com.cmacgm.gbs.rst.api.audit.api.dto.AuditEventRow;
 import com.cmacgm.gbs.rst.api.audit.domain.AuditAction;
+import com.cmacgm.gbs.rst.api.audit.domain.AuditDetail;
 import com.cmacgm.gbs.rst.api.audit.domain.AuditEntityType;
 import com.cmacgm.gbs.rst.api.audit.domain.AuditEvent;
 import com.cmacgm.gbs.rst.api.audit.persistence.AuditEventRepository;
@@ -23,6 +25,7 @@ import com.cmacgm.gbs.rst.api.domainhead.persistence.CenterLthRepository;
 import com.cmacgm.gbs.rst.api.exercise.domain.RstExercise;
 import com.cmacgm.gbs.rst.api.exercise.persistence.RstExerciseRepository;
 import com.cmacgm.gbs.rst.api.supportcategory.persistence.SupportCategoryRepository;
+import com.cmacgm.gbs.rst.api.timesheet.domain.SourceSnapshot;
 import com.cmacgm.gbs.rst.api.timesheet.persistence.SourceSnapshotRepository;
 import com.cmacgm.gbs.rst.api.tms.persistence.TmsSessionRepository;
 import com.cmacgm.gbs.rst.api.toolkit.persistence.ToolkitRepository;
@@ -108,6 +111,78 @@ class AuditLogServiceTests {
         assertThat(page.items().get(1).actor().subjectName()).isEqualTo("Subject One");
         assertThat(page.items().get(1).actor().actorCcgid()).isEqualTo("del1");
         assertThat(page.items().get(1).action()).isEqualTo("APPROVE");
+    }
+
+    @Test
+    void storedNameWinsAndADelegationShowsWhoSavedIt() {
+        AuditDetail detail = AuditDetail.builder().change("Name", "Old", "New").build();
+        AuditEvent renamed = AuditEvent.record(
+                AuditEntityType.TOOLKIT, UUID.randomUUID(), AuditAction.UPDATE,
+                "sub1", "Subject One", "sub1", "Subject One", null, NOW).describe("New", detail);
+        AuditEvent assigned = AuditEvent.record(
+                AuditEntityType.DELEGATION, UUID.randomUUID(), AuditAction.CREATE,
+                "sub1", "Subject One", "adm1", "Admin One", "POS-9", NOW);
+        AuditEventRepository events = mock(AuditEventRepository.class);
+        ToolkitRepository toolkits = mock(ToolkitRepository.class);
+        when(events.findAll(anySpecification(), any(Pageable.class)))
+                .thenReturn(new PageImpl<>(List.of(renamed, assigned)));
+
+        List<AuditEventRow> rows = service(events, toolkits, mock(SourceSnapshotRepository.class))
+                .search(null, null, null, null, null, 1, 10).items();
+
+        assertThat(rows.get(0).objectLabel()).isEqualTo("New");
+        assertThat(rows.get(0).detail()).isEqualTo(detail);
+        assertThat(rows.get(1).actor().actorCcgid()).isEqualTo("adm1");
+        assertThat(rows.get(1).actor().delegated()).isFalse();
+        verifyNoInteractions(toolkits);
+    }
+
+    @Test
+    void aSyncShowsItsCurrentResult() {
+        UUID done = UUID.randomUUID();
+        UUID failed = UUID.randomUUID();
+        List<SourceSnapshot> runs = List.of(
+                run(done, "SHARED_KPI", "ACTIVE", 12, null), run(failed, "DAILY", "FAILED", null, "Bad header"));
+        List<AuditEvent> rows = List.of(sync(done), sync(failed), sync(UUID.randomUUID()));
+        AuditEventRepository events = mock(AuditEventRepository.class);
+        SourceSnapshotRepository snapshots = mock(SourceSnapshotRepository.class);
+        when(events.findAll(anySpecification(), any(Pageable.class))).thenReturn(new PageImpl<>(rows));
+        when(snapshots.findAllById(any())).thenReturn(runs);
+
+        assertThat(service(events, mock(ToolkitRepository.class), snapshots)
+                .search(null, null, null, null, null, 1, 10).items())
+                .extracting(row -> row.detail() == null ? null : row.detail().note())
+                .containsExactly("SKPI: Completed, 12 rows.", "Timesheet Daily: Failed: Bad header", null);
+    }
+
+    private static AuditEvent sync(UUID id) {
+        return AuditEvent.record(
+                AuditEntityType.TIMESHEET_SYNC, id, AuditAction.CREATE,
+                "adm1", "Admin One", "adm1", "Admin One", null, NOW);
+    }
+
+    private static SourceSnapshot run(UUID id, String kind, String status, Integer rows, String error) {
+        SourceSnapshot run = mock(SourceSnapshot.class);
+        when(run.getId()).thenReturn(id);
+        when(run.getKind()).thenReturn(kind);
+        when(run.getStatus()).thenReturn(status);
+        when(run.getRowCount()).thenReturn(rows);
+        when(run.getErrorMessage()).thenReturn(error);
+        return run;
+    }
+
+    private static AuditLogService service(
+            AuditEventRepository events, ToolkitRepository toolkits, SourceSnapshotRepository snapshots) {
+        return new AuditLogService(
+                events,
+                mock(TmsSessionRepository.class),
+                mock(RstExerciseRepository.class),
+                toolkits,
+                snapshots,
+                mock(CenterLthRepository.class),
+                mock(CenterDomainHeadRepository.class),
+                mock(SupportCategoryRepository.class),
+                mock(DelegationRepository.class));
     }
 
     @SuppressWarnings("unchecked")

@@ -3,7 +3,11 @@ package com.cmacgm.gbs.rst.api.common.error;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import com.cmacgm.gbs.rst.api.common.logging.RequestId;
 import org.junit.jupiter.api.Test;
+import org.slf4j.MDC;
+import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.ProblemDetail;
 import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.security.access.AccessDeniedException;
@@ -48,5 +52,29 @@ class GlobalExceptionHandlerTests {
 
         assertThatThrownBy(() -> handler.handleUnexpected(missing, request)).isSameAs(missing);
         assertThatThrownBy(() -> handler.handleUnexpected(denied, request)).isSameAs(denied);
+    }
+
+    @Test
+    void namesTheRequestOnSystemErrorsOnly() throws Exception {
+        GlobalExceptionHandler handler = new GlobalExceptionHandler(false);
+        MockHttpServletRequest request = new MockHttpServletRequest("POST", "/api/v1/exercises");
+        MDC.put(RequestId.MDC_KEY, "abc123");
+        try {
+            assertThat(handler.handleUnexpected(new IllegalStateException("boom"), request).getProperties())
+                    .containsEntry("requestId", "abc123");
+            assertThat(handler.handleDataIntegrity(new DataIntegrityViolationException("dup"), request)
+                    .getProperties())
+                    .containsEntry("requestId", "abc123");
+            assertThat(handler.handleApiException(
+                    new ApiException(HttpStatus.BAD_GATEWAY, "forecast-service-error", "Down."), request)
+                    .getProperties())
+                    .containsEntry("requestId", "abc123");
+            assertThat(handler.handleApiException(
+                    new ApiException(HttpStatus.NOT_FOUND, "region-not-found", "Missing."), request)
+                    .getProperties())
+                    .isNull();
+        } finally {
+            MDC.remove(RequestId.MDC_KEY);
+        }
     }
 }
