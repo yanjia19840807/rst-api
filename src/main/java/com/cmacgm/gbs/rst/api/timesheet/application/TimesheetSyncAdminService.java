@@ -4,6 +4,8 @@ import java.time.Clock;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
@@ -57,6 +59,8 @@ import com.cmacgm.gbs.rst.api.timesheet.persistence.SourceSnapshotSpecification;
 public class TimesheetSyncAdminService {
 
     private static final Logger log = LoggerFactory.getLogger(TimesheetSyncAdminService.class);
+    private static final int MAX_ISSUE_QUERY_LENGTH = 80;
+    private static final Pattern ISSUE_CODE_TOKEN = Pattern.compile("[A-Za-z][A-Za-z0-9_]{0,39}");
     private static final Pattern EMAIL = Pattern.compile("^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$");
     private static final Pattern MISSING_FIELD = Pattern.compile("(?i)^Missing (.+)\\.$");
     private static final int MAX_RECIPIENTS = 20;
@@ -184,21 +188,26 @@ public class TimesheetSyncAdminService {
      * @param id run
      * @param page 1-based page
      * @param pageSize page size
-     * @return detail with a page of issues
+     * @param q optional text filter (row, message, CCGID, position, PL3)
+     * @param code optional issue-code chip
+     * @return detail with a page of issues and code counts
      */
     @Transactional(readOnly = true)
-    public RunDetail run(UUID id, int page, int pageSize, RstPrincipal principal) {
+    public RunDetail run(UUID id, int page, int pageSize, String q, String code, RstPrincipal principal) {
         SourceSnapshot run = syncRuns.findById(id)
                 .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "NOT_FOUND", "Source data run not found."));
         SourceDataAccess.requireOwnSnapshot(principal, run.getKind(), run.getCenter());
-        int safePageSize = Math.min(100, Math.max(1, pageSize));
-        int safePage = Math.max(1, page);
         List<IssueView> merged = mergeBySourceRow(issues.findBySyncRunIdOrderBySourceRowAscCreatedAtAsc(id));
-        PageResponse<IssueView> issuePage = PageResponse.ofList(merged, safePage, safePageSize);
-        if (issuePage.total() == 0 && run.getErrorCode() != null) {
-            issuePage = PageResponse.ofList(List.of(runLevelIssue(run)), 1, safePageSize);
+        if (merged.isEmpty() && run.getErrorCode() != null) {
+            merged = List.of(runLevelIssue(run));
         }
-        return new RunDetail(toHeader(run), issuePage);
+        List<IssueView> byQuery = filterIssues(merged, q, null);
+        List<IssueView> filtered = filterIssues(byQuery, null, code);
+        return new RunDetail(
+                toHeader(run),
+                PageResponse.ofList(filtered, page, pageSize),
+                summarizeCodes(byQuery),
+                byQuery.size());
     }
 
     private IssueView runLevelIssue(SourceSnapshot run) {
@@ -531,6 +540,123 @@ public class TimesheetSyncAdminService {
     }
 
     /**
+     * Filters merged issue rows by optional text and code. Text matches row,
+     * message, CCGID, position, PL3, or code.
+     *
+     * @param issues merged rows
+     * @param q optional text
+     * @param code optional issue code token
+     * @return matching rows in the original order
+     */
+    static List<IssueView> filterIssues(List<IssueView> issues, String q, String code) {
+        String query = normalizeIssueQuery(q);
+        String codeFilter = normalizeIssueCode(code);
+        List<IssueView> source = issues == null ? List.of() : issues;
+        if (query.isEmpty() && codeFilter.isEmpty()) {
+            return List.copyOf(source);
+        }
+        List<IssueView> matched = new ArrayList<>();
+        for (IssueView issue : source) {
+            if (!query.isEmpty() && !matchesIssueQuery(issue, query)) {
+                continue;
+            }
+            if (!codeFilter.isEmpty() && !hasIssueCode(issue, codeFilter)) {
+                continue;
+            }
+            matched.add(issue);
+        }
+        return List.copyOf(matched);
+    }
+
+    /**
+     * Counts distinct issue-code tokens. Combined codes such as
+     * {@code MISSING_FIELD, INVALID_HC} increment both tokens.
+     *
+     * @param issues rows after the text filter
+     * @return counts, highest first
+     */
+    static List<IssueCodeCount> summarizeCodes(List<IssueView> issues) {
+        Map<String, Long> counts = new LinkedHashMap<>();
+        for (IssueView issue : issues == null ? List.<IssueView>of() : issues) {
+            for (String token : codesOf(issue)) {
+                counts.merge(token, 1L, Long::sum);
+            }
+        }
+        List<IssueCodeCount> summaries = new ArrayList<>();
+        counts.forEach((token, count) -> summaries.add(new IssueCodeCount(token, count)));
+        summaries.sort(
+                Comparator.comparingLong(IssueCodeCount::count)
+                        .reversed()
+                        .thenComparing(IssueCodeCount::code));
+        return List.copyOf(summaries);
+    }
+
+    static String normalizeIssueQuery(String q) {
+        if (q == null) {
+            return "";
+        }
+        String trimmed = q.trim();
+        if (trimmed.length() > MAX_ISSUE_QUERY_LENGTH) {
+            return trimmed.substring(0, MAX_ISSUE_QUERY_LENGTH);
+        }
+        return trimmed;
+    }
+
+    static String normalizeIssueCode(String code) {
+        if (code == null) {
+            return "";
+        }
+        String trimmed = code.trim();
+        if (trimmed.isEmpty() || !ISSUE_CODE_TOKEN.matcher(trimmed).matches()) {
+            return "";
+        }
+        return trimmed.toUpperCase(Locale.ROOT);
+    }
+
+    static boolean matchesIssueQuery(IssueView issue, String query) {
+        if (issue == null || query == null || query.isEmpty()) {
+            return true;
+        }
+        String needle = query.toLowerCase(Locale.ROOT);
+        return containsFolded(issue.code(), needle)
+                || containsFolded(issue.message(), needle)
+                || containsFolded(issue.empCcgid(), needle)
+                || containsFolded(issue.positionId(), needle)
+                || containsFolded(issue.pl3Code(), needle)
+                || (issue.sourceRow() != null && String.valueOf(issue.sourceRow()).contains(needle));
+    }
+
+    static boolean hasIssueCode(IssueView issue, String code) {
+        if (code == null || code.isEmpty()) {
+            return true;
+        }
+        for (String token : codesOf(issue)) {
+            if (token.equalsIgnoreCase(code)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    static List<String> codesOf(IssueView issue) {
+        if (issue == null || issue.code() == null || issue.code().isBlank()) {
+            return List.of();
+        }
+        List<String> tokens = new ArrayList<>();
+        for (String part : issue.code().split(",")) {
+            String token = part.trim();
+            if (!token.isEmpty() && !tokens.contains(token)) {
+                tokens.add(token);
+            }
+        }
+        return tokens;
+    }
+
+    private static boolean containsFolded(String value, String needle) {
+        return value != null && value.toLowerCase(Locale.ROOT).contains(needle);
+    }
+
+    /**
      * One display row per Excel source row. File-level issues stay separate.
      *
      * @param rows persisted issues in source-row order
@@ -712,7 +838,14 @@ public class TimesheetSyncAdminService {
     public record AlertConfig(boolean enabled, List<String> recipients) {
     }
 
-    public record RunDetail(RunHeader run, PageResponse<IssueView> issues) {
+    public record RunDetail(
+            RunHeader run,
+            PageResponse<IssueView> issues,
+            List<IssueCodeCount> summaries,
+            long queryTotal) {
+    }
+
+    public record IssueCodeCount(String code, long count) {
     }
 
     public record FileDownload(String fileName, byte[] content) {

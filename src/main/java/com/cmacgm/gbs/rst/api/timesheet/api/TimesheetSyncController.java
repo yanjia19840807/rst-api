@@ -226,8 +226,10 @@ public class TimesheetSyncController {
             @AuthenticationPrincipal RstPrincipal principal,
             @PathVariable UUID id,
             @RequestParam(defaultValue = "1") int page,
-            @RequestParam(defaultValue = "10") int pageSize) {
-        return admin.run(id, page, pageSize, principal);
+            @RequestParam(defaultValue = "10") int pageSize,
+            @RequestParam(required = false) String q,
+            @RequestParam(required = false) String code) {
+        return admin.run(id, page, pageSize, q, code, principal);
     }
 
     @PostMapping(consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
