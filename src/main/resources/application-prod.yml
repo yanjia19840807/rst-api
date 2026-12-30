@@ -32,9 +32,6 @@ timesheet:
   sync:
     enabled: true
 
-process:
-  remote: true
-
 mail:
   enabled: ${MAIL_ENABLED:true}
   redirect-to:

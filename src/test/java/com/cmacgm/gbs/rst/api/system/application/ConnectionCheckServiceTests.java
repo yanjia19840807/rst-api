@@ -55,7 +55,6 @@ class ConnectionCheckServiceTests {
         when(folder.folder()).thenReturn(mock(GraphFolder.class));
         when(folder.isFolder()).thenReturn(true);
         when(graph.getDriveItem(anyString())).thenReturn(folder);
-        process.setRemote(true);
         service = service(true, Duration.ofSeconds(5));
     }
 
@@ -120,13 +119,12 @@ class ConnectionCheckServiceTests {
 
     @Test
     void marksWhatThisEnvironmentDoesNotUse() {
-        process.setRemote(false);
         service.close();
         service = service(false, Duration.ofSeconds(5));
 
         List<ConnectionRow> rows = service.check(false);
 
-        assertThat(row(rows, "gbs-process").status()).isEqualTo(Status.NOT_USED);
+        assertThat(row(rows, "gbs-process").status()).isEqualTo(Status.AVAILABLE);
         assertThat(row(rows, "forecast").status()).isEqualTo(Status.NOT_USED);
     }
 

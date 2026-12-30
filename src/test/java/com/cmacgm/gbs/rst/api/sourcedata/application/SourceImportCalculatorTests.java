@@ -226,13 +226,28 @@ class SourceImportCalculatorTests {
 
     @Test
     void skpiMapsSiteSumsHcAndSkipsTimesheetCenters() {
-        GbsProcessCatalog catalog = GbsProcessCatalog.parse(new java.io.ByteArrayInputStream(
-                """
-                ID,RST Applicability,Level 1,Level 2,Level 3,Domain
-                768,Yes,Ocean,Booking,Standard Bookings,Finance
-                4507,Yes,Buy,Qualify,Supplier Qualification - Loi Sapin 2,Procurement
-                100,No,Ocean,Booking,Closed Bookings,Finance
-                """.getBytes(java.nio.charset.StandardCharsets.UTF_8)));
+        GbsProcessCatalog catalog = GbsProcessCatalog.fromSharePointFields(List.of(
+                Map.of(
+                        "ID", "768",
+                        "RSTApplicability", "Yes",
+                        "ProcessLEVEL1DEPT2022", "Ocean",
+                        "ProcessLEVEL2", "Booking",
+                        "Level_x0020_3", "Standard Bookings",
+                        "Domain", "Finance"),
+                Map.of(
+                        "ID", "4507",
+                        "RSTApplicability", "Yes",
+                        "ProcessLEVEL1DEPT2022", "Buy",
+                        "ProcessLEVEL2", "Qualify",
+                        "Level_x0020_3", "Supplier Qualification - Loi Sapin 2",
+                        "Domain", "Procurement"),
+                Map.of(
+                        "ID", "100",
+                        "RSTApplicability", "No",
+                        "ProcessLEVEL1DEPT2022", "Ocean",
+                        "ProcessLEVEL2", "Booking",
+                        "Level_x0020_3", "Closed Bookings",
+                        "Domain", "Finance")));
         Map<String, SiteRef> sites = Map.of(
                 "CHENNAI-1", new SiteRef("INMAA", RstCenters.GBS_INDIA),
                 "CHENNAI-3", new SiteRef("INMAA", RstCenters.GBS_INDIA),

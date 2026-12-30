@@ -3,31 +3,23 @@ package com.cmacgm.gbs.rst.api.timesheet.application;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
-import java.io.ByteArrayInputStream;
-import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.Map;
 
 import com.cmacgm.gbs.rst.api.common.error.ApiException;
 import com.cmacgm.gbs.rst.api.process.ProcessProperties;
 import org.junit.jupiter.api.Test;
-import org.springframework.core.io.DefaultResourceLoader;
 
 class GbsProcessCatalogTests {
 
     @Test
-    void parseKeepsYesIdsAndIgnoresNoAndBlank() {
-        String csv =
-                """
-                Domain,Process,RST Applicability,ID
-                Finance,AP Helpdesk,Yes,320
-                Finance,AP Payment,No,321
-                Finance,Blank,,322
-                Customer Care,Booking Amendments,YES,367
-                Shipping,Project EIT,yes,497.0
-                """;
-
-        GbsProcessCatalog catalog = GbsProcessCatalog.parse(new ByteArrayInputStream(csv.getBytes(StandardCharsets.UTF_8)));
+    void fromSharePointFieldsKeepsYesIdsAndIgnoresNoAndBlank() {
+        GbsProcessCatalog catalog = GbsProcessCatalog.fromSharePointFields(List.of(
+                Map.of("ID", "320", "RST Applicability", "Yes", "Domain", "Finance"),
+                Map.of("ID", "321", "RST Applicability", "No", "Domain", "Finance"),
+                Map.of("ID", "322", "Domain", "Finance"),
+                Map.of("ID", "367", "RST Applicability", "YES", "Domain", "Customer Care"),
+                Map.of("ID", "497.0", "RST Applicability", "yes", "Domain", "Shipping")));
 
         assertThat(catalog.rstYesPl3Codes()).containsExactlyInAnyOrder("320", "367", "497");
         assertThat(catalog.applies("320")).isTrue();
@@ -41,20 +33,13 @@ class GbsProcessCatalogTests {
 
     @Test
     void level3NameSuppliesCodeAndKeepsSkpiDomainSpelling() {
-        String csv =
-                """
-                ID,RST Applicability,Level 1,Level 2,Level 3,Domain
-                4507,Yes,PL1,PL2,Supplier Qualification - Loi Sapin 2,Procurement
-                768,Yes,,,Standard Bookings,Finance
-                769,Yes,A,B,Standard Bookings,Finance
-                321,No,A,B,Closed Process,Finance
-                """;
+        GbsProcessCatalog catalog = GbsProcessCatalog.fromSharePointFields(List.of(
+                sharePointRow("4507", "Yes", "PL1", "PL2", "Supplier Qualification - Loi Sapin 2", "Procurement"),
+                sharePointRow("768", "Yes", "", "", "Standard Bookings", "Finance"),
+                sharePointRow("769", "Yes", "A", "B", "Standard Bookings", "Finance"),
+                sharePointRow("321", "No", "A", "B", "Closed Process", "Finance")));
 
-        GbsProcessCatalog catalog = GbsProcessCatalog.parse(
-                new ByteArrayInputStream(csv.getBytes(StandardCharsets.UTF_8)));
-
-        assertThat(catalog.level3ByName("standard bookings"))
-                .isEmpty();
+        assertThat(catalog.level3ByName("standard bookings")).isEmpty();
         assertThat(catalog.level3Ambiguous("Standard Bookings")).isTrue();
         assertThat(catalog.level3ByName("Supplier Qualification - Loi Sapin 2"))
                 .get()
@@ -63,9 +48,8 @@ class GbsProcessCatalogTests {
         assertThat(catalog.level3ByName("Closed Process")).isEmpty();
         assertThat(catalog.canonicalDomain("FINANCE")).isEqualTo("Finance");
         assertThat(catalog.level3ByName("Standard Bookings".toLowerCase())).isEmpty();
-        GbsProcessCatalog.Level3 blankLevels = GbsProcessCatalog.parse(new ByteArrayInputStream(
-                "ID,RST Applicability,Level 3,Domain,Level 1,Level 2\n768,Yes,Standard Bookings,Finance,,\n"
-                        .getBytes(StandardCharsets.UTF_8)))
+        GbsProcessCatalog.Level3 blankLevels = GbsProcessCatalog.fromSharePointFields(List.of(
+                        sharePointRow("768", "Yes", "", "", "Standard Bookings", "Finance")))
                 .level3ByName("Standard Bookings")
                 .orElseThrow();
         assertThat(blankLevels.pl1()).isEmpty();
@@ -74,15 +58,9 @@ class GbsProcessCatalogTests {
 
     @Test
     void level3DomainAndNameDisambiguatesSharedProcessNames() {
-        String csv =
-                """
-                ID,RST Applicability,Level 1,Level 2,Level 3,Domain
-                100,Yes,Ocean,Booking,Shared Name,Finance
-                200,Yes,Air,Docs,Shared Name,Customer Care
-                """;
-
-        GbsProcessCatalog catalog = GbsProcessCatalog.parse(
-                new ByteArrayInputStream(csv.getBytes(StandardCharsets.UTF_8)));
+        GbsProcessCatalog catalog = GbsProcessCatalog.fromSharePointFields(List.of(
+                sharePointRow("100", "Yes", "Ocean", "Booking", "Shared Name", "Finance"),
+                sharePointRow("200", "Yes", "Air", "Docs", "Shared Name", "Customer Care")));
 
         assertThat(catalog.level3Ambiguous("Shared Name")).isTrue();
         assertThat(catalog.level3ByName("Shared Name")).isEmpty();
@@ -102,14 +80,6 @@ class GbsProcessCatalogTests {
     }
 
     @Test
-    void parseRejectsMissingApplicabilityHeader() {
-        String csv = "ID,Process\n320,AP\n";
-        assertThatThrownBy(() -> GbsProcessCatalog.parse(new ByteArrayInputStream(csv.getBytes(StandardCharsets.UTF_8))))
-                .isInstanceOf(ApiException.class)
-                .hasMessageContaining("RST Applicability");
-    }
-
-    @Test
     void fromSharePointFieldsAcceptsInternalNames() {
         GbsProcessCatalog catalog = GbsProcessCatalog.fromSharePointFields(List.of(
                 Map.of("id", 313, "RSTApplicability", "Yes"),
@@ -122,19 +92,19 @@ class GbsProcessCatalogTests {
     }
 
     @Test
-    void fromSharePointFieldsReadsEncodedLevelNames() {
+    void fromSharePointFieldsReadsSept2022InternalNames() {
         GbsProcessCatalog catalog = GbsProcessCatalog.fromSharePointFields(List.of(Map.of(
                 "id", "768",
                 "RSTApplicability", "Yes",
                 "Level_x0020_3", "Standard Bookings",
-                "Level_x0020_1", "Ocean",
-                "Level_x0020_2", "Booking",
+                "ProcessLEVEL1DEPT2022", "Service Delivery",
+                "ProcessLEVEL2", "Booking",
                 "Domain", "Finance")));
 
         GbsProcessCatalog.Level3 level3 = catalog.level3ByDomainAndName("Finance", "standard bookings")
                 .orElseThrow();
         assertThat(level3.pl3Code()).isEqualTo("768");
-        assertThat(level3.pl1()).isEqualTo("Ocean");
+        assertThat(level3.pl1()).isEqualTo("Service Delivery");
         assertThat(level3.pl2()).isEqualTo("Booking");
         assertThat(level3.domain()).isEqualTo("Finance");
         assertThat(catalog.level3ByName("standard bookings")).contains(level3);
@@ -148,47 +118,12 @@ class GbsProcessCatalogTests {
     }
 
     @Test
-    void loadClasspathMockIncludesKnownRstProcess() {
+    void loadWithoutGraphFailsClearly() {
         ProcessProperties properties = new ProcessProperties();
-        GbsProcessCatalog catalog = new GbsProcessCatalogSource(
-                properties, new DefaultResourceLoader(), null).load();
 
-        assertThat(catalog.applies("497")).isTrue();
-        assertThat(catalog.rstYesPl3Codes()).isNotEmpty();
-    }
-
-    @Test
-    void remoteTrueWithoutGraphFailsClearly() {
-        ProcessProperties properties = new ProcessProperties();
-        properties.setRemote(true);
-
-        assertThatThrownBy(() -> new GbsProcessCatalogSource(
-                        properties, new DefaultResourceLoader(), null)
-                .load())
+        assertThatThrownBy(() -> new GbsProcessCatalogSource(properties, null).load())
                 .isInstanceOf(ApiException.class)
                 .hasMessageContaining("Microsoft Graph");
-    }
-
-    @Test
-    void browseKeepsRowsSyncWouldDrop() {
-        String csv =
-                """
-                ID,RST Applicability,Level 3,Domain,Level 1,Level 2,Status
-                320,Yes,AP Helpdesk,Finance,Pay,Accounts,Active
-                321,No,AP Payment,Finance,Pay,Accounts,Inactive
-                322,,,Finance,Pay,Accounts,Active
-                ,,, ,,,
-                """;
-
-        List<GbsProcessCatalog.BrowseRow> rows = GbsProcessCatalog.browse(
-                new ByteArrayInputStream(csv.getBytes(StandardCharsets.UTF_8)));
-
-        assertThat(rows).extracting(GbsProcessCatalog.BrowseRow::pl3Code).containsExactly("320", "321", "322");
-        assertThat(rows.get(0).rstApplicable()).isTrue();
-        assertThat(rows.get(0).level3()).isEqualTo("AP Helpdesk");
-        assertThat(rows.get(1).rstApplicable()).isFalse();
-        assertThat(rows.get(1).status()).isEqualTo("Inactive");
-        assertThat(rows.get(2).rstApplicable()).isFalse();
     }
 
     @Test
@@ -199,15 +134,27 @@ class GbsProcessCatalogTests {
                         "RSTApplicability", "Yes",
                         "Level_x0020_3", "AP Helpdesk",
                         "Domain", "Finance",
-                        "Level_x0020_1", "Pay",
-                        "Level_x0020_2", "Accounts",
+                        "ProcessLEVEL1DEPT2022", "Procure to pay",
+                        "ProcessLEVEL2", "Accounts Payable Helpdesk",
                         "Status", "Active"),
                 Map.of("ID", 321, "RSTApplicability", false, "Status", "Inactive")));
 
         assertThat(rows).hasSize(2);
-        assertThat(rows.get(0).pl1()).isEqualTo("Pay");
+        assertThat(rows.get(0).pl1()).isEqualTo("Procure to pay");
+        assertThat(rows.get(0).pl2()).isEqualTo("Accounts Payable Helpdesk");
         assertThat(rows.get(0).rstApplicable()).isTrue();
         assertThat(rows.get(1).applicability()).isEqualTo("No");
         assertThat(rows.get(1).rstApplicable()).isFalse();
+    }
+
+    private static Map<String, Object> sharePointRow(
+            String id, String applicability, String pl1, String pl2, String level3, String domain) {
+        return Map.of(
+                "ID", id,
+                "RSTApplicability", applicability,
+                "ProcessLEVEL1DEPT2022", pl1,
+                "ProcessLEVEL2", pl2,
+                "Level_x0020_3", level3,
+                "Domain", domain);
     }
 }

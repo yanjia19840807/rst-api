@@ -186,13 +186,11 @@ registers both the Daily and Monthly jobs. dev, uat, pre, and prod turn it on an
 | `timesheet.sync.enabled` | `false` (`TIMESHEET_SYNC_ENABLED`) | Register both Daily and Monthly Quartz jobs |
 | `timesheet.sync.daily.cron` | `0 0 6 * * ?` | Daily Quartz cron |
 | `timesheet.sync.monthly.cron` | `0 30 6 * * ?` | Monthly Quartz cron |
-| `process.remote` | `true` in dev / pre / prod (`PROCESS_REMOTE`) | GBS Process from SharePoint list via Graph when true |
-| `process.classpath-location` | `timesheet/GBS Process.csv` | Local catalog; ignored when `remote=true` |
 | `process.sharepoint.site` | `…/sites/CMA-GlobalBusinessServices` | Site that hosts the GBS Process list |
 | `process.sharepoint.list` | `GBS Process` | SharePoint list display name |
 
-Remote Process catalog uses the same Graph app as Timesheet (`MS_GRAPH_*`).
-That app already reaches `CMA-SharedKPIAutomation`; for `process.remote=true` it
+The Process catalog uses the same Graph app as Timesheet (`MS_GRAPH_*`).
+That app already reaches `CMA-SharedKPIAutomation`; it
 also needs site access on `CMA-GlobalBusinessServices` (`Sites.Selected` grant
 or `Sites.Read.All`). Live check:
 `MicrosoftGraphProcessListIT`.

@@ -167,8 +167,7 @@ public class ConnectionCheckService {
                         () -> folder(timesheet.dailyFolder())),
                 new Probe("timesheet-monthly", "Timesheet Monthly", null, true,
                         () -> folder(timesheet.monthlyFolder())),
-                new Probe("gbs-process", "GBS Process",
-                        process.isRemote() ? null : "This environment reads the list from a local file.", true,
+                new Probe("gbs-process", "GBS Process", null, true,
                         () -> graph.requireList(
                                 process.getSharepoint().getSite(), process.getSharepoint().getList())),
                 new Probe("customer-country", "Customer Country", null, true,

@@ -3,7 +3,6 @@
 # AZURE_CLIENT_ID AZURE_CLIENT_SECRET
 # MS_GRAPH_CLIENT_ID MS_GRAPH_CLIENT_SECRET
 # TIMESHEET_SYNC_ENABLED
-# PROCESS_REMOTE
 # MAIL_ENABLED
 # FORECAST_ENABLED FORECAST_API_KEY
 # DATABASE_RESTORE_ENABLED DATABASE_ENVIRONMENT
@@ -116,8 +115,6 @@ country:
     folder: 4.RST/3.Production/Country Mapping
 
 process:
-  remote: ${PROCESS_REMOTE:false}
-  classpath-location: timesheet/GBS Process.csv
   sharepoint:
     site: https://cmacgmgroup.sharepoint.com/sites/CMA-GlobalBusinessServices
     list: GBS Process

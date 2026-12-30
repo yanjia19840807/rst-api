@@ -18,7 +18,6 @@ import com.cmacgm.gbs.rst.api.process.ProcessProperties;
 import com.cmacgm.gbs.rst.api.timesheet.application.GbsProcessCatalog;
 import com.cmacgm.gbs.rst.api.timesheet.application.GbsProcessCatalogSource;
 import com.cmacgm.gbs.rst.api.timesheet.config.TimesheetSharePointProperties;
-import org.springframework.core.io.DefaultResourceLoader;
 
 /**
  * Live Graph read of the GBS Process SharePoint list. Skips when credentials are absent.
@@ -80,8 +79,7 @@ class MicrosoftGraphProcessListIT {
                 .as("expected id/ID on at least one row")
                 .isTrue();
 
-        GbsProcessCatalog catalog = new GbsProcessCatalogSource(
-                properties, new DefaultResourceLoader(), graph).load();
+        GbsProcessCatalog catalog = new GbsProcessCatalogSource(properties, graph).load();
 
         assertThat(catalog.rstYesPl3Codes()).isNotEmpty();
         assertThat(catalog.applies("497")).isTrue();
@@ -112,7 +110,6 @@ class MicrosoftGraphProcessListIT {
 
     private static ProcessProperties liveProcessProperties() {
         ProcessProperties properties = new ProcessProperties();
-        properties.setRemote(true);
         properties.getSharepoint().setSite(envOr(
                 "PROCESS_SHAREPOINT_SITE",
                 "https://cmacgmgroup.sharepoint.com/sites/CMA-GlobalBusinessServices"));

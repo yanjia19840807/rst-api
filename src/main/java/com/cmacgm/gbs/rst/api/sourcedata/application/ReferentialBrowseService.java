@@ -87,7 +87,7 @@ public class ReferentialBrowseService {
     }
 
     /**
-     * @param origin {@code sharepoint}, {@code classpath}, or {@code workbook}
+     * @param origin {@code sharepoint} or {@code workbook}
      * @param label where the rows were read from
      * @param fileName workbook name when this snapshot is a file
      * @param modifiedAt workbook modified time

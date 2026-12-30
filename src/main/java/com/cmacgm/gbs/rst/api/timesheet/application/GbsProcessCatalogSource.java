@@ -1,14 +1,9 @@
 package com.cmacgm.gbs.rst.api.timesheet.application;
 
-import java.io.IOException;
-import java.io.InputStream;
 import java.util.List;
 import java.util.Map;
 
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.core.io.DefaultResourceLoader;
-import org.springframework.core.io.Resource;
-import org.springframework.core.io.ResourceLoader;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Component;
 
@@ -18,28 +13,22 @@ import com.cmacgm.gbs.rst.api.process.ProcessProperties;
 import com.cmacgm.gbs.rst.api.timesheet.domain.TimesheetSyncErrorCode;
 
 /**
- * Loads the GBS Process catalog from classpath CSV or the SharePoint list.
+ * Loads the GBS Process catalog from the SharePoint list.
  */
 @Component
 public class GbsProcessCatalogSource {
 
     private final ProcessProperties properties;
-    private final ResourceLoader resources;
     private final MicrosoftGraphService graph;
     private final GbsProcessCatalog fixed;
 
     /**
-     * @param properties catalog location
-     * @param resources Spring resources
-     * @param graph Microsoft Graph client used when {@code process.remote=true}
+     * @param properties SharePoint list location
+     * @param graph Microsoft Graph client
      */
     @Autowired
-    public GbsProcessCatalogSource(
-            ProcessProperties properties,
-            ResourceLoader resources,
-            MicrosoftGraphService graph) {
+    public GbsProcessCatalogSource(ProcessProperties properties, MicrosoftGraphService graph) {
         this.properties = properties;
-        this.resources = resources;
         this.graph = graph;
         this.fixed = null;
     }
@@ -56,7 +45,6 @@ public class GbsProcessCatalogSource {
 
     private GbsProcessCatalogSource(GbsProcessCatalog catalog) {
         this.properties = new ProcessProperties();
-        this.resources = new DefaultResourceLoader();
         this.graph = null;
         this.fixed = catalog;
     }
@@ -70,10 +58,7 @@ public class GbsProcessCatalogSource {
         if (fixed != null) {
             return fixed;
         }
-        if (properties.isRemote()) {
-            return loadSharePoint();
-        }
-        return loadClasspath();
+        return loadSharePoint();
     }
 
     /**
@@ -87,15 +72,7 @@ public class GbsProcessCatalogSource {
         if (fixed != null) {
             return fixed;
         }
-        if (!properties.isRemote()) {
-            return loadClasspath();
-        }
-        if (graph == null) {
-            throw new ApiException(
-                    HttpStatus.SERVICE_UNAVAILABLE,
-                    TimesheetSyncErrorCode.SOURCE_UNAVAILABLE.code(),
-                    "Microsoft Graph is not available for GBS Process.");
-        }
+        requireGraph();
         ProcessProperties.SharePoint sharePoint = properties.getSharepoint();
         try {
             List<Map<String, Object>> rows = graph.getListItemFields(
@@ -103,7 +80,7 @@ public class GbsProcessCatalogSource {
                     sharePoint.getList(),
                     new String[]{
                             "id", "ID", "RSTApplicability", "Title", "LinkTitle",
-                            "Level_x0020_3", "Level_x0020_1", "Level_x0020_2", "Domain"});
+                            "Level_x0020_3", "ProcessLEVEL1DEPT2022", "ProcessLEVEL2", "Domain"});
             return GbsProcessCatalog.fromSharePointFields(rows);
         } catch (ApiException ex) {
             throw ex;
@@ -124,71 +101,19 @@ public class GbsProcessCatalogSource {
         if (fixed != null) {
             return new CatalogBrowse("fixed", "Test catalog", List.of());
         }
-        if (properties.isRemote()) {
-            return browseSharePoint();
-        }
-        return browseClasspath();
+        return browseSharePoint();
     }
 
     /**
-     * @param origin {@code sharepoint}, {@code classpath}, or {@code fixed}
-     * @param label list name or file location
+     * @param origin {@code sharepoint} or {@code fixed}
+     * @param label list name
      * @param rows catalog rows
      */
     public record CatalogBrowse(String origin, String label, List<GbsProcessCatalog.BrowseRow> rows) {
     }
 
-    private GbsProcessCatalog loadClasspath() {
-        String location = properties.getClasspathLocation();
-        Resource resource = resources.getResource(
-                location.startsWith("classpath:") ? location : "classpath:" + location);
-        if (!resource.exists()) {
-            throw new ApiException(
-                    HttpStatus.CONFLICT,
-                    TimesheetSyncErrorCode.SOURCE_UNAVAILABLE.code(),
-                    "GBS Process catalog not found: " + location);
-        }
-        try (InputStream in = resource.getInputStream()) {
-            return GbsProcessCatalog.parse(in);
-        } catch (ApiException ex) {
-            throw ex;
-        } catch (IOException ex) {
-            throw new ApiException(
-                    HttpStatus.CONFLICT,
-                    TimesheetSyncErrorCode.SOURCE_UNAVAILABLE.code(),
-                    "Unable to read GBS Process catalog: " + ex.getMessage());
-        }
-    }
-
-    private CatalogBrowse browseClasspath() {
-        String location = properties.getClasspathLocation();
-        Resource resource = resources.getResource(
-                location.startsWith("classpath:") ? location : "classpath:" + location);
-        if (!resource.exists()) {
-            throw new ApiException(
-                    HttpStatus.CONFLICT,
-                    TimesheetSyncErrorCode.SOURCE_UNAVAILABLE.code(),
-                    "GBS Process catalog not found: " + location);
-        }
-        try (InputStream in = resource.getInputStream()) {
-            return new CatalogBrowse("classpath", "Local file · " + location, GbsProcessCatalog.browse(in));
-        } catch (ApiException ex) {
-            throw ex;
-        } catch (IOException ex) {
-            throw new ApiException(
-                    HttpStatus.CONFLICT,
-                    TimesheetSyncErrorCode.SOURCE_UNAVAILABLE.code(),
-                    "Unable to read GBS Process catalog: " + ex.getMessage());
-        }
-    }
-
     private GbsProcessCatalog loadSharePoint() {
-        if (graph == null) {
-            throw new ApiException(
-                    HttpStatus.SERVICE_UNAVAILABLE,
-                    TimesheetSyncErrorCode.SOURCE_UNAVAILABLE.code(),
-                    "Microsoft Graph is not available for GBS Process.");
-        }
+        requireGraph();
         ProcessProperties.SharePoint sharePoint = properties.getSharepoint();
         try {
             // Default Graph $expand=fields omits custom columns such as RSTApplicability.
@@ -223,12 +148,7 @@ public class GbsProcessCatalogSource {
     }
 
     private CatalogBrowse browseSharePoint() {
-        if (graph == null) {
-            throw new ApiException(
-                    HttpStatus.SERVICE_UNAVAILABLE,
-                    TimesheetSyncErrorCode.SOURCE_UNAVAILABLE.code(),
-                    "Microsoft Graph is not available for GBS Process.");
-        }
+        requireGraph();
         ProcessProperties.SharePoint sharePoint = properties.getSharepoint();
         try {
             List<Map<String, Object>> rows = graph.getListItemFields(
@@ -236,7 +156,7 @@ public class GbsProcessCatalogSource {
                     sharePoint.getList(),
                     new String[]{
                             "id", "ID", "RSTApplicability", "Title", "LinkTitle",
-                            "Level_x0020_3", "Level_x0020_1", "Level_x0020_2", "Domain", "Status"});
+                            "Level_x0020_3", "ProcessLEVEL1DEPT2022", "ProcessLEVEL2", "Domain", "Status"});
             return new CatalogBrowse(
                     "sharepoint",
                     "SharePoint · " + sharePoint.getList(),
@@ -263,6 +183,15 @@ public class GbsProcessCatalogSource {
                             + sharePoint.getList()
                             + ": "
                             + ex.getMessage());
+        }
+    }
+
+    private void requireGraph() {
+        if (graph == null) {
+            throw new ApiException(
+                    HttpStatus.SERVICE_UNAVAILABLE,
+                    TimesheetSyncErrorCode.SOURCE_UNAVAILABLE.code(),
+                    "Microsoft Graph is not available for GBS Process.");
         }
     }
 }
