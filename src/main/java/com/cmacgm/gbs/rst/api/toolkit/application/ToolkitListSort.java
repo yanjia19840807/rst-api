@@ -22,12 +22,14 @@ public final class ToolkitListSort {
             "pl2",
             "pl3",
             "combineSubtasksTime",
+            "referenceRequired",
             "subtasks",
             "createdAt",
             "enabled");
 
     public static final Set<String> TEXT = Set.of(
-            "name", "center", "domain", "pl1", "pl2", "pl3", "combineSubtasksTime", "enabled");
+            "name", "center", "domain", "pl1", "pl2", "pl3", "combineSubtasksTime",
+            "referenceRequired", "enabled");
 
     private static final Map<String, Function<ToolkitResponse, ?>> KEYS = Map.ofEntries(
             Map.entry("name", ToolkitResponse::name),
@@ -37,6 +39,7 @@ public final class ToolkitListSort {
             Map.entry("pl2", ToolkitResponse::pl2),
             Map.entry("pl3", ToolkitResponse::pl3Name),
             Map.entry("combineSubtasksTime", ToolkitResponse::combineSubtasksTime),
+            Map.entry("referenceRequired", ToolkitResponse::referenceRequired),
             Map.entry("subtasks", ToolkitListSort::activeSubtaskCount),
             Map.entry("createdAt", ToolkitResponse::createdAt),
             Map.entry("enabled", ToolkitResponse::enabled));

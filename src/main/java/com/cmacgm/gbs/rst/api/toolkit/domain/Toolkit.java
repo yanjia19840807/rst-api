@@ -64,6 +64,10 @@ public class Toolkit {
     @Column(name = "combine_subtasks_time", nullable = false)
     private boolean combineSubtasksTime;
 
+    /** When true, TMS sessions for this Toolkit must include a non-blank Reference. */
+    @Column(name = "reference_required", nullable = false)
+    private boolean referenceRequired;
+
     @Column(nullable = false)
     private boolean enabled;
 
@@ -102,6 +106,7 @@ public class Toolkit {
             String pl3Code,
             String pl3Name,
             boolean combineSubtasksTime,
+            boolean referenceRequired,
             String ownerCcgid,
             Instant now) {
         Toolkit toolkit = new Toolkit();
@@ -115,16 +120,19 @@ public class Toolkit {
         toolkit.primaryPl3Code = pl3Code;
         toolkit.pl3Name = pl3Name;
         toolkit.combineSubtasksTime = combineSubtasksTime;
+        toolkit.referenceRequired = referenceRequired;
         toolkit.enabled = true;
         toolkit.ownerCcgid = ownerCcgid;
         toolkit.createdAt = now;
         return toolkit;
     }
 
-    public void update(String name, String description, boolean combineSubtasksTime) {
+    public void update(
+            String name, String description, boolean combineSubtasksTime, boolean referenceRequired) {
         this.name = name.trim();
         this.description = normalize(description);
         this.combineSubtasksTime = combineSubtasksTime;
+        this.referenceRequired = referenceRequired;
     }
 
     public ToolkitSubtask addSubtask(String name, String description, int displayOrder, Instant now) {
@@ -192,6 +200,10 @@ public class Toolkit {
 
     public boolean isCombineSubtasksTime() {
         return combineSubtasksTime;
+    }
+
+    public boolean isReferenceRequired() {
+        return referenceRequired;
     }
 
     public boolean isEnabled() {

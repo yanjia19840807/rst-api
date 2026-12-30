@@ -792,6 +792,7 @@ class SupervisorApiIntegrationTests {
                   "name": "Updated Toolkit",
                   "description": "Updated atomically",
                   "combineSubtasksTime": true,
+                  "referenceRequired": true,
                   "version": %d,
                   "sharedKpiSelections": [
                     {
@@ -810,6 +811,7 @@ class SupervisorApiIntegrationTests {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.name").value("Updated Toolkit"))
                 .andExpect(jsonPath("$.combineSubtasksTime").value(true))
+                .andExpect(jsonPath("$.referenceRequired").value(true))
                 .andExpect(jsonPath("$.enabled").value(true))
                 .andExpect(jsonPath("$.version").value(greaterThan(oldVersion.intValue())))
                 .andExpect(jsonPath("$.subtasks[0].id").value(oldSubtaskId))
@@ -1772,9 +1774,9 @@ class SupervisorApiIntegrationTests {
                 """
                 insert into toolkit
                     (id, name, supervisor_position_id, center, domain, pl1, pl2,
-                     pl3_name, primary_pl3_code, combine_subtasks_time, enabled,
+                     pl3_name, primary_pl3_code, combine_subtasks_time, reference_required, enabled,
                      is_deleted, owner_ccgid, created_at, version)
-                values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, true, false, ?, ?, ?)
+                values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, false, true, false, ?, ?, ?)
                 """,
                 toolkitWithoutKpi,
                 "Legacy Toolkit Without KPI",
@@ -2233,10 +2235,10 @@ class SupervisorApiIntegrationTests {
                 """
                 insert into toolkit
                     (id, name, supervisor_position_id, center, domain, pl1, pl2,
-                     pl3_name, primary_pl3_code, combine_subtasks_time, enabled,
+                     pl3_name, primary_pl3_code, combine_subtasks_time, reference_required, enabled,
                      is_deleted, owner_ccgid, created_at, version)
                 values (?, ?, ?, 'GBS INDIA', ?, 'Accounting', 'Record to Report',
-                        'Bank Reconciliation', ?, false, true, false, ?, ?, 0)
+                        'Bank Reconciliation', ?, false, false, true, false, ?, ?, 0)
                 """,
                 id,
                 name,

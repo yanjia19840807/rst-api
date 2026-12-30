@@ -94,9 +94,9 @@ class TmsSessionApiIntegrationTests {
                 """
                 insert into toolkit
                     (id, name, supervisor_position_id, center, domain, pl1, pl2,
-                     pl3_name, primary_pl3_code, combine_subtasks_time, enabled,
+                     pl3_name, primary_pl3_code, combine_subtasks_time, reference_required, enabled,
                      is_deleted, owner_ccgid, created_at, version)
-                values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, true, false, ?, ?, ?)
+                values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, false, true, false, ?, ?, ?)
                 """,
                 TOOLKIT_ID,
                 "Bank Rec Manual Check",
@@ -505,6 +505,89 @@ class TmsSessionApiIntegrationTests {
                 .andExpect(status().isUnprocessableEntity())
                 .andExpect(jsonPath("$.type")
                         .value("https://rst.cmacgm.com/problems/subtask-required"));
+    }
+
+    @Test
+    void rejectsBlankReferenceWhenToolkitRequiresIt() throws Exception {
+        jdbcTemplate.update("update toolkit set reference_required = true where id = ?", TOOLKIT_ID);
+
+        mockMvc.perform(post("/api/v1/tms/sessions")
+                        .header("X-Dev-Ccgid", "AGENT001")
+                        .header("X-Dev-Role", "AGENT")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "toolkitId": "%s",
+                                  "subtaskId": "%s",
+                                  "processedVolume": 1,
+                                  "reference": "  "
+                                }
+                                """.formatted(TOOLKIT_ID, SUBTASK_ID)))
+                .andExpect(status().isUnprocessableEntity())
+                .andExpect(jsonPath("$.type")
+                        .value("https://rst.cmacgm.com/problems/reference-required"));
+
+        String started = mockMvc.perform(post("/api/v1/tms/sessions")
+                        .header("X-Dev-Ccgid", "AGENT001")
+                        .header("X-Dev-Role", "AGENT")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "toolkitId": "%s",
+                                  "subtaskId": "%s",
+                                  "processedVolume": 1,
+                                  "reference": "INV-REQ"
+                                }
+                                """.formatted(TOOLKIT_ID, SUBTASK_ID)))
+                .andExpect(status().isCreated())
+                .andReturn()
+                .getResponse()
+                .getContentAsString();
+        String sessionId = JsonPath.read(started, "$.id");
+
+        mockMvc.perform(post("/api/v1/tms/sessions/{id}/pause", sessionId)
+                        .header("X-Dev-Ccgid", "AGENT001")
+                        .header("X-Dev-Role", "AGENT")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "subtaskId": "%s",
+                                  "processedVolume": 1,
+                                  "reference": ""
+                                }
+                                """.formatted(SUBTASK_ID)))
+                .andExpect(status().isUnprocessableEntity())
+                .andExpect(jsonPath("$.type")
+                        .value("https://rst.cmacgm.com/problems/reference-required"));
+
+        mockMvc.perform(post("/api/v1/tms/sessions/{id}/end", sessionId)
+                        .header("X-Dev-Ccgid", "AGENT001")
+                        .header("X-Dev-Role", "AGENT")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "subtaskId": "%s",
+                                  "processedVolume": 1,
+                                  "reference": ""
+                                }
+                                """.formatted(SUBTASK_ID)))
+                .andExpect(status().isUnprocessableEntity())
+                .andExpect(jsonPath("$.type")
+                        .value("https://rst.cmacgm.com/problems/reference-required"));
+
+        mockMvc.perform(post("/api/v1/tms/sessions/{id}/end", sessionId)
+                        .header("X-Dev-Ccgid", "AGENT001")
+                        .header("X-Dev-Role", "AGENT")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "subtaskId": "%s",
+                                  "processedVolume": 1,
+                                  "reference": "INV-REQ"
+                                }
+                                """.formatted(SUBTASK_ID)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("completed"));
     }
 
     @Test
@@ -1202,10 +1285,10 @@ class TmsSessionApiIntegrationTests {
                 """
                 insert into toolkit
                     (id, name, supervisor_position_id, center, domain, pl1, pl2,
-                     pl3_name, primary_pl3_code, combine_subtasks_time, enabled,
+                     pl3_name, primary_pl3_code, combine_subtasks_time, reference_required, enabled,
                      is_deleted, owner_ccgid, created_at, version)
                 values (?, ?, ?, ?, 'Finance', 'Accounting', 'Record to Report',
-                        ?, ?, false, true, false, 'S01029104', ?, 0)
+                        ?, ?, false, false, true, false, 'S01029104', ?, 0)
                 """,
                 id,
                 "Toolkit " + pl3Code + " " + center,

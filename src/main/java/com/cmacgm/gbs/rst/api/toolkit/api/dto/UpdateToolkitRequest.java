@@ -14,6 +14,7 @@ public record UpdateToolkitRequest(
         @NotBlank @Size(max = 200) String name,
         String description,
         boolean combineSubtasksTime,
+        Boolean referenceRequired,
         List<@Valid EditableSubtask> subtasks,
         List<@Valid SharedKpiSelectionRequest> sharedKpiSelections,
         @NotNull Long version) {

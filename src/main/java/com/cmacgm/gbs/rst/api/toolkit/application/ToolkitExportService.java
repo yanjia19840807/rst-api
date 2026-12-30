@@ -186,6 +186,7 @@ public class ToolkitExportService {
         add(sheet, "supervisor_position_id", toolkit.getSupervisorPositionId());
         add(sheet, "owner_ccgid", toolkit.getOwnerCcgid());
         add(sheet, "combine_subtasks_time", String.valueOf(toolkit.isCombineSubtasksTime()));
+        add(sheet, "reference_required", String.valueOf(toolkit.isReferenceRequired()));
         autosize(sheet, 2);
     }
 

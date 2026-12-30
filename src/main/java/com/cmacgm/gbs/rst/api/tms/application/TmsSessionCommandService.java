@@ -82,6 +82,8 @@ public class TmsSessionCommandService {
         }
         var subtask = resolveSubtask(toolkit, request.subtaskId(), true);
         requireWholeVolume(request.processedVolume());
+        String reference = normalize(request.reference());
+        requireReference(toolkit, reference);
 
         var now = clock.instant();
         TmsSession session = TmsSession.start(
@@ -91,7 +93,7 @@ public class TmsSessionCommandService {
                 toolkit,
                 subtask,
                 request.processedVolume(),
-                normalize(request.reference()),
+                reference,
                 normalize(request.remarks()),
                 now);
         TmsSession saved = insertRunning(session);
@@ -194,6 +196,7 @@ public class TmsSessionCommandService {
                 ? currentSubtask
                 : resolveSubtask(toolkit, requestedSubtaskId, false);
         String reference = request == null ? session.getReference() : normalize(request.reference());
+        requireReference(toolkit, reference);
         if (request == null) {
             return;
         }
@@ -204,6 +207,15 @@ public class TmsSessionCommandService {
                 reference,
                 normalize(request.remarks()),
                 now);
+    }
+
+    private static void requireReference(Toolkit toolkit, String reference) {
+        if (toolkit.isReferenceRequired() && (reference == null || reference.isBlank())) {
+            throw new ApiException(
+                    HttpStatus.UNPROCESSABLE_ENTITY,
+                    "reference-required",
+                    "Enter a Reference. This Toolkit requires Reference.");
+        }
     }
 
     private ToolkitSubtask resolveSubtask(Toolkit toolkit, UUID subtaskId, boolean requireEnabled) {

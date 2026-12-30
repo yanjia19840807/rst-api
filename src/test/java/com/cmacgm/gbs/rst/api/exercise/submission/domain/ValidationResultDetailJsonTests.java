@@ -29,15 +29,19 @@ class ValidationResultDetailJsonTests {
     @Test
     void tmsRatioJsonKeepsMissingDates() {
         ValidationResult.Detail written = ValidationResult.Detail.tmsRatio(
-                "incomplete-coverage",
+                "monthly-volume-missing",
                 null,
                 null,
                 null,
                 2,
                 List.of("2026-08-02", "2026-08-03"),
-                new BigDecimal("0.80"));
+                new BigDecimal("0.80"),
+                "monthly-average",
+                0);
         ValidationResult.Detail parsed =
                 mapper.readValue(mapper.writeValueAsString(written), ValidationResult.Detail.class);
         assertThat(parsed.missingDates()).containsExactly("2026-08-02", "2026-08-03");
+        assertThat(parsed.denominatorSource()).isEqualTo("monthly-average");
+        assertThat(parsed.monthlyMonthCount()).isEqualTo(0);
     }
 }

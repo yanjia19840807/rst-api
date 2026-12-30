@@ -254,7 +254,8 @@ public class ToolkitService {
         Toolkit toolkit = Toolkit.create(
                 name, request.description(), request.supervisorPositionId(),
                 request.center(), request.domain(), request.pl1(), request.pl2(),
-                request.pl3Code(), request.pl3Name(), request.combineSubtasksTime(), ccgid, now);
+                request.pl3Code(), request.pl3Name(), request.combineSubtasksTime(),
+                Boolean.TRUE.equals(request.referenceRequired()), ccgid, now);
         if (request.subtasks() != null) {
             request.subtasks().forEach(item ->
                     toolkit.addSubtask(item.name(), item.description(), item.displayOrder(), now));
@@ -276,6 +277,9 @@ public class ToolkitService {
         String name = request.name().trim();
         ensureNameAvailable(toolkit.getSupervisorPositionId(), name, toolkitId);
         Instant now = clock.instant();
+        boolean referenceRequired = request.referenceRequired() == null
+                ? toolkit.isReferenceRequired()
+                : request.referenceRequired();
         AuditDetail detail = AuditDetail.builder()
                 .change("Name", toolkit.getName(), name)
                 .change("Description", toolkit.getDescription(), request.description())
@@ -283,9 +287,10 @@ public class ToolkitService {
                         "Combine subtask time",
                         toolkit.isCombineSubtasksTime(),
                         request.combineSubtasksTime())
+                .change("Reference required", toolkit.isReferenceRequired(), referenceRequired)
                 .members("Shared KPI", kpiLabels(toolkit), requestedKpiLabels(request.sharedKpiSelections()))
                 .build();
-        toolkit.update(name, request.description(), request.combineSubtasksTime());
+        toolkit.update(name, request.description(), request.combineSubtasksTime(), referenceRequired);
         if (detail != null) {
             toolkit.setLatestAuditEventId(audits.record(
                     AuditObject.toolkit(toolkit), AuditAction.UPDATE, "SUPERVISOR", detail).getId());

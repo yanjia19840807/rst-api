@@ -36,7 +36,7 @@ class TmsSessionTests {
         Toolkit toolkit = Toolkit.create(
                 "Bank Reconciliation", null, "POS-SUP-1", "Center", "Finance",
                 "Accounting", "Record to Report", "BANK_REC", "Bank Reconciliation",
-                false, "AGENT001", START);
+                false, false, "AGENT001", START);
         ToolkitSubtask subtask = toolkit.addSubtask("Manual match", null, 1, START);
 
         assertThatThrownBy(() -> TmsSession.start(
@@ -78,7 +78,7 @@ class TmsSessionTests {
         Toolkit toolkit = Toolkit.create(
                 "Bank Reconciliation", null, "POS-SUP-1", "Center", "Finance",
                 "Accounting", "Record to Report", "BANK_REC", "Bank Reconciliation",
-                false, "AGENT001", START);
+                false, false, "AGENT001", START);
         ToolkitSubtask subtask = toolkit.addSubtask("Manual match", null, 1, START);
 
         assertThatThrownBy(() -> TmsSession.start(
@@ -173,7 +173,7 @@ class TmsSessionTests {
         Toolkit toolkit = Toolkit.create(
                 "Bank Reconciliation", null, "POS-SUP-1", "Center", "Finance",
                 "Accounting", "Record to Report", "BANK_REC", "Bank Reconciliation",
-                false, "AGENT001", START);
+                false, false, "AGENT001", START);
         ToolkitSubtask subtask = toolkit.addSubtask("Manual match", null, 1, START);
         return TmsSession.start(
                 "TMS-AGENT001-20260805-0001",

@@ -24,6 +24,7 @@ public record ToolkitResponse(
         String pl3Code,
         String pl3Name,
         boolean combineSubtasksTime,
+        boolean referenceRequired,
         boolean enabled,
         long version,
         List<SubtaskResponse> subtasks,
@@ -72,6 +73,7 @@ public record ToolkitResponse(
                 toolkit.getPrimaryPl3Code(),
                 toolkit.getPl3Name(),
                 toolkit.isCombineSubtasksTime(),
+                toolkit.isReferenceRequired(),
                 toolkit.isEnabled(),
                 toolkit.getVersion(),
                 toolkit.getAllSubtasks().stream()
@@ -127,6 +129,7 @@ public record ToolkitResponse(
                 pl3Code,
                 pl3Name,
                 combineSubtasksTime,
+                referenceRequired,
                 enabled,
                 version,
                 subtasks,

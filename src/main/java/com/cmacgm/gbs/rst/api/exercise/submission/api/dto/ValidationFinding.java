@@ -41,7 +41,9 @@ public record ValidationFinding(
                                 detail.dailyVolumeSum(),
                                 detail.missingDateCount(),
                                 detail.missingDates(),
-                                detail.threshold()));
+                                detail.threshold(),
+                                detail.denominatorSource(),
+                                detail.monthlyMonthCount()));
     }
 
     /**
@@ -56,7 +58,9 @@ public record ValidationFinding(
             BigDecimal dailyVolumeSum,
             Integer missingDateCount,
             List<String> missingDates,
-            BigDecimal threshold) {
+            BigDecimal threshold,
+            String denominatorSource,
+            Integer monthlyMonthCount) {
 
         public Detail {
             mismatches = mismatches == null ? List.of() : List.copyOf(mismatches);
@@ -73,7 +77,8 @@ public record ValidationFinding(
          */
         public static Detail dailyVsMonthly(
                 String reason, int comparedMonths, List<MonthMismatch> mismatches) {
-            return new Detail(reason, comparedMonths, mismatches, null, null, null, null, List.of(), null);
+            return new Detail(
+                    reason, comparedMonths, mismatches, null, null, null, null, List.of(), null, null, null);
         }
 
         /**
@@ -82,10 +87,12 @@ public record ValidationFinding(
          * @param reason comparison outcome
          * @param ratio TMS / Daily when computable
          * @param tmsVolumeSum included TMS volume
-         * @param dailyVolumeSum Daily volume in the TMS period
+         * @param dailyVolumeSum period volume used as the denominator
          * @param missingDateCount dates without Daily actuals
          * @param missingDates dates without Daily actuals
          * @param threshold warning threshold
+         * @param denominatorSource {@code daily} or {@code monthly-average}
+         * @param monthlyMonthCount months used for the monthly average
          * @return detail
          */
         public static Detail tmsRatio(
@@ -95,7 +102,9 @@ public record ValidationFinding(
                 BigDecimal dailyVolumeSum,
                 Integer missingDateCount,
                 List<String> missingDates,
-                BigDecimal threshold) {
+                BigDecimal threshold,
+                String denominatorSource,
+                Integer monthlyMonthCount) {
             return new Detail(
                     reason,
                     0,
@@ -105,7 +114,9 @@ public record ValidationFinding(
                     dailyVolumeSum,
                     missingDateCount,
                     missingDates,
-                    threshold);
+                    threshold,
+                    denominatorSource,
+                    monthlyMonthCount);
         }
     }
 

@@ -493,7 +493,9 @@ public class SubmissionService {
                         ratio.dailyVolumeSum(),
                         ratio.missingDateCount(),
                         ratio.missingDates(),
-                        TmsRatioMath.THRESHOLD),
+                        TmsRatioMath.THRESHOLD,
+                        ratio.denominatorSource(),
+                        ratio.monthlyMonthCount()),
                 actorCcgid,
                 clock.instant());
     }

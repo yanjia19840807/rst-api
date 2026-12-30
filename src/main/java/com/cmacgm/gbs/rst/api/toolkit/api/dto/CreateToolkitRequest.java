@@ -17,6 +17,7 @@ public record CreateToolkitRequest(
         @NotBlank String pl3Code,
         @NotBlank String pl3Name,
         boolean combineSubtasksTime,
+        Boolean referenceRequired,
         List<@Valid ToolkitSubtaskWriteRequest> subtasks,
         List<@Valid SharedKpiSelectionRequest> sharedKpiSelections) {
 }

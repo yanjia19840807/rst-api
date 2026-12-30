@@ -6,6 +6,7 @@ import java.util.Objects;
 
 import com.cmacgm.gbs.rst.api.exercise.associateddata.domain.TmsRatioMath;
 import com.cmacgm.gbs.rst.api.exercise.associateddata.persistence.ExerciseVolumeDailyInputRepository;
+import com.cmacgm.gbs.rst.api.exercise.associateddata.persistence.ExerciseVolumeMonthlyInputRepository;
 import com.cmacgm.gbs.rst.api.exercise.cycletime.api.dto.TmsRatioView;
 import com.cmacgm.gbs.rst.api.exercise.cycletime.persistence.ExerciseTmsSessionRepository;
 import com.cmacgm.gbs.rst.api.exercise.cycletime.persistence.ExerciseTmsSessionRepository.ExerciseTmsSessionRow;
@@ -13,24 +14,28 @@ import com.cmacgm.gbs.rst.api.exercise.domain.RstExercise;
 import org.springframework.stereotype.Service;
 
 /**
- * Loads Daily volume and included TMS sessions, then computes {@link TmsRatioMath}.
+ * Loads Daily volume, Monthly volume and included TMS sessions, then computes {@link TmsRatioMath}.
  */
 @Service
 public class TmsRatioCalculator {
 
     private final ExerciseVolumeDailyInputRepository dailyVolumes;
+    private final ExerciseVolumeMonthlyInputRepository monthlyVolumes;
     private final ExerciseTmsSessionRepository exerciseTmsSessions;
 
     /**
      * Creates the calculator.
      *
      * @param dailyVolumes Daily volume rows
+     * @param monthlyVolumes Monthly volume rows
      * @param exerciseTmsSessions linked TMS sessions
      */
     public TmsRatioCalculator(
             ExerciseVolumeDailyInputRepository dailyVolumes,
+            ExerciseVolumeMonthlyInputRepository monthlyVolumes,
             ExerciseTmsSessionRepository exerciseTmsSessions) {
         this.dailyVolumes = dailyVolumes;
+        this.monthlyVolumes = monthlyVolumes;
         this.exerciseTmsSessions = exerciseTmsSessions;
     }
 
@@ -66,6 +71,7 @@ public class TmsRatioCalculator {
                 exercise.getTmsFrom(),
                 exercise.getTmsTo(),
                 dailyVolumes.findByExerciseIdOrderByVolumeDateAsc(exercise.getId()),
+                monthlyVolumes.findByExerciseIdOrderByMonthAsc(exercise.getId()),
                 tmsVolumeSum);
     }
 }

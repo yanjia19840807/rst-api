@@ -90,10 +90,12 @@ public class ValidationResult {
      * @param mismatches months whose daily sum disagrees with monthly actual
      * @param ratio TMS / Daily when computable
      * @param tmsVolumeSum included TMS volume
-     * @param dailyVolumeSum Daily volume in the TMS period
+     * @param dailyVolumeSum period volume used as the TMS ratio denominator
      * @param missingDateCount dates in the TMS period without Daily actuals
      * @param missingDates dates in the TMS period without Daily actuals
      * @param threshold TMS ratio warning threshold
+     * @param denominatorSource {@code daily} or {@code monthly-average}
+     * @param monthlyMonthCount months used for the monthly average
      */
     public record Detail(
             String reason,
@@ -104,7 +106,9 @@ public class ValidationResult {
             BigDecimal dailyVolumeSum,
             Integer missingDateCount,
             List<String> missingDates,
-            BigDecimal threshold) {
+            BigDecimal threshold,
+            String denominatorSource,
+            Integer monthlyMonthCount) {
         public Detail {
             mismatches = mismatches == null ? List.of() : List.copyOf(mismatches);
             missingDates = missingDates == null ? List.of() : List.copyOf(missingDates);
@@ -120,7 +124,8 @@ public class ValidationResult {
          */
         public static Detail dailyVsMonthly(
                 String reason, int comparedMonths, List<MonthMismatch> mismatches) {
-            return new Detail(reason, comparedMonths, mismatches, null, null, null, null, List.of(), null);
+            return new Detail(
+                    reason, comparedMonths, mismatches, null, null, null, null, List.of(), null, null, null);
         }
 
         /**
@@ -129,19 +134,22 @@ public class ValidationResult {
          * @return detail
          */
         public static Detail dailyForecastOmitted() {
-            return new Detail("daily-forecast-omitted", 0, List.of(), null, null, null, null, List.of(), null);
+            return new Detail(
+                    "daily-forecast-omitted", 0, List.of(), null, null, null, null, List.of(), null, null, null);
         }
 
         /**
          * TMS ratio payload.
          *
          * @param reason comparison outcome
-         * @param ratio TMS / Daily when computable
+         * @param ratio TMS / period volume when computable
          * @param tmsVolumeSum included TMS volume
-         * @param dailyVolumeSum Daily volume in the TMS period
+         * @param dailyVolumeSum period volume used as the denominator
          * @param missingDateCount dates without Daily actuals
          * @param missingDates dates without Daily actuals
          * @param threshold warning threshold
+         * @param denominatorSource {@code daily} or {@code monthly-average}
+         * @param monthlyMonthCount months used for the monthly average
          * @return detail
          */
         public static Detail tmsRatio(
@@ -151,7 +159,9 @@ public class ValidationResult {
                 BigDecimal dailyVolumeSum,
                 Integer missingDateCount,
                 List<String> missingDates,
-                BigDecimal threshold) {
+                BigDecimal threshold,
+                String denominatorSource,
+                Integer monthlyMonthCount) {
             return new Detail(
                     reason,
                     0,
@@ -161,7 +171,9 @@ public class ValidationResult {
                     dailyVolumeSum,
                     missingDateCount,
                     missingDates,
-                    threshold);
+                    threshold,
+                    denominatorSource,
+                    monthlyMonthCount);
         }
     }
 

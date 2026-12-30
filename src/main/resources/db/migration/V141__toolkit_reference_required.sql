@@ -1,0 +1,2 @@
+ALTER TABLE toolkit
+    ADD COLUMN reference_required BOOLEAN NOT NULL DEFAULT FALSE;

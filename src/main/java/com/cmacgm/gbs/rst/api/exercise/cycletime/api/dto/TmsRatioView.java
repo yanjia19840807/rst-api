@@ -13,7 +13,9 @@ public record TmsRatioView(
         BigDecimal tmsVolumeSum,
         BigDecimal dailyVolumeSum,
         int missingDateCount,
-        BigDecimal threshold) {
+        BigDecimal threshold,
+        String denominatorSource,
+        int monthlyMonthCount) {
 
     /**
      * Maps a computed ratio result.
@@ -28,6 +30,8 @@ public record TmsRatioView(
                 result.tmsVolumeSum(),
                 result.dailyVolumeSum(),
                 result.missingDateCount(),
-                TmsRatioMath.THRESHOLD);
+                TmsRatioMath.THRESHOLD,
+                result.denominatorSource(),
+                result.monthlyMonthCount());
     }
 }
